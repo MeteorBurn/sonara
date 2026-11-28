@@ -69,9 +69,9 @@
     },
     {
       "path": "tests/python/test_onset_bands.py",
-      "base_sha256": "d1bb486a4718886f863883300be7f771e0793d448d4f68d031b59df211984dac",
-      "head_sha256": "3c7a98a7497d33bc6236a4255d8b1eae564ceb3c27df3ff01326db94942e737d",
-      "reason": "full mode now computes every opt-in feature (2026-11-26): the absence check is narrowed to compact and playlist and a presence check in full is added; no analysis value changes"
+      "base_sha256": "3c7a98a7497d33bc6236a4255d8b1eae564ceb3c27df3ff01326db94942e737d",
+      "head_sha256": null,
+      "reason": "removed with the onset_bands feature by the owner's decision (2026-11-28): every check in the file covered only that feature"
     },
     {
       "path": "sonara/src/core/audio.rs",
@@ -99,9 +99,9 @@
     },
     {
       "path": "tests/python/test_rhythmic_regularity.py",
-      "base_sha256": "b0111a42313a72e771638d011e5dfb6b818dc2e3b50a0b6660ada88c7e83a965",
-      "head_sha256": "1d244c6c3030f7db4f140f6a04e6f3cc3a401ee9ad6de480c050f39f30da16cc",
-      "reason": "full mode now computes every opt-in feature (2026-11-26): the absence check is narrowed to compact and playlist and a presence check in full is added; no analysis value changes"
+      "base_sha256": "1d244c6c3030f7db4f140f6a04e6f3cc3a401ee9ad6de480c050f39f30da16cc",
+      "head_sha256": null,
+      "reason": "removed with the rhythmic_regularity feature by the owner's decision (2026-11-28): every check in the file covered only that feature"
     },
     {
       "path": "tests/python/test_fingerprint.py",
@@ -159,9 +159,9 @@
     },
     {
       "path": "sonara/src/beatgrid.rs",
-      "base_sha256": "1ffca7252c50058fd5c1603e651b6a4b2e1f09ea69923bda63276e66aea32b97",
-      "head_sha256": "9f65d811636dd9f366d563f1768a84b388ffafb79c9813c0c623a78e90b7e7ea",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "9f65d811636dd9f366d563f1768a84b388ffafb79c9813c0c623a78e90b7e7ea",
+      "head_sha256": "c929f43a3e3fccf0d575e86590cdaa986218b2d22cf569c3a72e248580d3bfeb",
+      "reason": "one doc comment reworded (2026-11-28): 'onset bands' reads 'onset envelopes'; no code change"
     },
     {
       "path": "sonara/src/genre.rs",
@@ -237,15 +237,15 @@
     },
     {
       "path": "sonara/src/onset.rs",
-      "base_sha256": "5d3e3b89362296dd66f8517b4214d43ca645f9e9128a14557d03ee6c00e6c31e",
-      "head_sha256": "bb62c4673e7f55956c0a9fb74207833ff354ca580d1f33a4d0b6cc525b785e07",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "bb62c4673e7f55956c0a9fb74207833ff354ca580d1f33a4d0b6cc525b785e07",
+      "head_sha256": "dc14cfe07b911100142798710028300bd7fea802c190e0c83d8e04ec567d55a9",
+      "reason": "the onset_bands feature is removed by the owner's decision (2026-11-28): OnsetBands, default_onset_band_edges, onset_strength_bands and their tests are gone, onset_strength_multi keeps its 128 mel bands as a literal, comments no longer refer to the feature; the 60-track snapshot (playlist, full, all_features) measured every remaining value identical on 60/60 tracks"
     },
     {
       "path": "sonara/src/rhythmic_regularity.rs",
-      "base_sha256": "3010f796aa2c2f23968a38d2e2d0d8556c3b81727a3c8f7263d60f93f6e28f03",
-      "head_sha256": "a18dd86df51598dbd2930d3c1cd705ff5e4b30472650d8424dab757658dbbc19",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "a18dd86df51598dbd2930d3c1cd705ff5e4b30472650d8424dab757658dbbc19",
+      "head_sha256": null,
+      "reason": "the rhythmic_regularity feature is removed by the owner's decision (2026-11-28); only the analyzer read this module; the 60-track snapshot (playlist, full, all_features) measured every remaining value identical on 60/60 tracks"
     },
     {
       "path": "sonara/src/types.rs",
@@ -261,9 +261,9 @@
     },
     {
       "path": "sonara/src/vocal.rs",
-      "base_sha256": "77eb618bb404ffb35e4e6e5333d14a2aac4ad07af5c325a2944efd511a9eeb1a",
-      "head_sha256": "4d8d3c917779f88e84894bb8c05824c83ecae61425be8cf0ced0b1e7ad6b57e9",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "4d8d3c917779f88e84894bb8c05824c83ecae61425be8cf0ced0b1e7ad6b57e9",
+      "head_sha256": "13a6df01d433e42c61ce76924786725a71f0e9b043f6c1ebeb8f977e9484843a",
+      "reason": "doc comment indentation only (2026-11-28): six continuation lines of the module doc list; no code change"
     },
     {
       "path": "sonara/src/vocal_model.rs",
@@ -282,6 +282,12 @@
       "base_sha256": "97aa52f847b19efbc4e38fe47db6772f031da9a72b62ba2c2d8b35e4787569a6",
       "head_sha256": "f1a5edb022359bf3f588e8a884b16efae7f5d8c74d152101cea5fcbaa23a58a2",
       "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara-python/src/onset.rs",
+      "base_sha256": "ec78e3acf0838c3c6de16b459148cddcff59ccca0ed44f181005cc856011e197",
+      "head_sha256": "b482ce8ce95d6842d4d2c680baa49732eb18b2afc6c8ada84a334a542578a6eb",
+      "reason": "the Python onset_strength_bands function is removed with the onset_bands feature by the owner's decision (2026-11-28); the other functions are unchanged"
     }
   ],
   "domains": {
@@ -306,9 +312,6 @@
     },
     "beatgrid": {
       "blocked": "no mandatory labeled real-music beat-grid gate is available"
-    },
-    "rhythmic_regularity": {
-      "blocked": "the labeled straight/broken-beat corpus is local-only and must be run explicitly"
     },
     "similarity": {
       "command": ["{python}", "tests/python/test_similarity_frozen.py"]
@@ -401,13 +404,6 @@
     },
     {
       "paths": [
-        "sonara/src/rhythmic_regularity.rs",
-        "tests/python/test_rhythmic_regularity.py"
-      ],
-      "domains": ["rhythmic_regularity"]
-    },
-    {
-      "paths": [
         "sonara/src/similarity.rs",
         "sonara-python/src/similarity.rs",
         "tests/python/test_similarity.py",
@@ -492,7 +488,6 @@
         "tests/python/test_batch_errors.py",
         "tests/python/test_loudness.py",
         "tests/python/test_native_dynamics.py",
-        "tests/python/test_onset_bands.py",
         "tests/python/test_structure.py"
       ],
       "domains": ["cross_cutting"]

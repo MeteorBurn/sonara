@@ -8,7 +8,7 @@ fn main() {
     let file_list = std::fs::File::open("/tmp/sonara_test_200.txt").expect("open file list");
     let paths: Vec<String> = std::io::BufReader::new(file_list)
         .lines()
-        .filter_map(|l| l.ok())
+        .map_while(Result::ok)
         .filter(|l| !l.is_empty())
         .collect();
 
@@ -173,7 +173,7 @@ fn main() {
             }
         }
         let mut key_vec: Vec<_> = key_counts.into_iter().collect();
-        key_vec.sort_by(|a, b| b.1.cmp(&a.1));
+        key_vec.sort_by_key(|k| std::cmp::Reverse(k.1));
         print!("  Keys:         ");
         for (k, c) in key_vec.iter().take(8) {
             print!("{}: {}  ", k, c);

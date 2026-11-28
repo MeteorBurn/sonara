@@ -20,7 +20,6 @@ mod mood;
 pub mod native_dynamics;
 pub mod onset;
 pub mod perceptual;
-pub mod rhythmic_regularity;
 pub mod segment;
 pub mod sequence;
 pub mod similarity;

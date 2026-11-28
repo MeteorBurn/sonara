@@ -97,12 +97,6 @@ fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound
     d.set_item("spectral_centroid_mean", r.spectral_centroid_mean)?;
     d.set_item("zero_crossing_rate", r.zero_crossing_rate)?;
     d.set_item("onset_density", r.onset_density)?;
-    if let Some(ref v) = r.onset_band_edges_hz {
-        d.set_item("onset_band_edges_hz", v.clone())?;
-    }
-    if let Some(ref v) = r.onset_strength_bands {
-        d.set_item("onset_strength_bands", v.clone())?;
-    }
 
     // Spectral (playlist/full modes)
     if let Some(v) = r.spectral_bandwidth_mean {
@@ -194,7 +188,7 @@ fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound
     // Tuning (MIR_FEATURES group 5.2): travels with `tuning`. Keyed on the
     // confidence, which is present whenever the measure ran: on abstention the
     // offset is emitted as None rather than dropped, so a caller can tell "not
-    // measured" from "could not tell" (mirrors rhythmic_regularity).
+    // measured" from "could not tell".
     if let Some(confidence) = r.tuning_confidence {
         d.set_item("tuning_offset_cents", r.tuning_offset_cents)?;
         d.set_item("tuning_confidence", confidence)?;
@@ -317,26 +311,10 @@ fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound
         d.set_item("grid_stability", v)?;
     }
 
-    // --- rhythmic regularity --- (opt-in: features=["rhythmic_regularity"])
-    // Keyed on the confidence, which is present whenever the measure ran: on
-    // abstention the other three are emitted as None rather than dropped, so a
-    // caller can tell "not regular" from "could not tell" (mirrors aggression).
-    if let Some(confidence) = r.rhythmic_regularity_confidence {
-        d.set_item("rhythmic_regularity", r.rhythmic_regularity)?;
-        d.set_item(
-            "rhythmic_regularity_label",
-            r.rhythmic_regularity_label.as_deref(),
-        )?;
-        d.set_item("rhythmic_regularity_confidence", confidence)?;
-        d.set_item(
-            "rhythmic_regularity_candidates",
-            r.rhythmic_regularity_candidates.clone(),
-        )?;
-    }
     // --- rhythm levels --- (opt-in: features=["rhythm_levels"])
     // Keyed on the confidence, which is present whenever the measure ran: on
-    // abstention the two ratios are emitted as None rather than dropped
-    // (mirrors rhythmic_regularity).
+    // abstention the two ratios are emitted as None rather than dropped, so a
+    // caller can tell "not measured" from "could not tell".
     if let Some(confidence) = r.rhythm_level_confidence {
         d.set_item("rhythm_level_double_ratio", r.rhythm_level_double_ratio)?;
         d.set_item(
@@ -788,18 +766,6 @@ fn pair_f32(v: &Bound<'_, PyAny>) -> Option<(f32, f32)> {
     (items.len() == 2).then(|| (items[0], items[1]))
 }
 
-/// A `(label, score)` pair from a Python tuple or list.
-fn label_score(v: &Bound<'_, PyAny>) -> Option<(String, f32)> {
-    if let Ok(pair) = v.extract::<(String, f32)>() {
-        return Some(pair);
-    }
-    let items = v.extract::<Vec<Bound<'_, PyAny>>>().ok()?;
-    if items.len() != 2 {
-        return None;
-    }
-    Some((items[0].extract().ok()?, items[1].extract().ok()?))
-}
-
 /// A `(key, camelot, score)` triple from a Python tuple or list.
 fn key_candidate(v: &Bound<'_, PyAny>) -> Option<(String, String, f32)> {
     if let Ok(triple) = v.extract::<(String, String, f32)>() {
@@ -995,25 +961,6 @@ fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis>
             )
         }
     };
-    let rhythmic_regularity_candidates = match cached.get_item("rhythmic_regularity_candidates")? {
-        None => None,
-        Some(v) if v.is_none() => None,
-        Some(v) => {
-            let expected = "a list of (label, score) pairs";
-            let items = v
-                .extract::<Vec<Bound<'_, PyAny>>>()
-                .map_err(|_| bad_field("rhythmic_regularity_candidates", expected))?;
-            Some(
-                items
-                    .iter()
-                    .map(|item| {
-                        label_score(item)
-                            .ok_or_else(|| bad_field("rhythmic_regularity_candidates", expected))
-                    })
-                    .collect::<PyResult<Vec<_>>>()?,
-            )
-        }
-    };
     // The dict stores the fingerprint as base64 + a format version; the struct
     // stores decoded sub-fingerprints in this build's format.
     let fingerprint = match opt_field!(cached, "fingerprint", String, "a base64 string") {
@@ -1094,18 +1041,6 @@ fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis>
         spectral_centroid_mean: core_field!(cached, "spectral_centroid_mean", f32, "a float", 0.0),
         zero_crossing_rate: core_field!(cached, "zero_crossing_rate", f32, "a float", 0.0),
         onset_density: core_field!(cached, "onset_density", f32, "a float", 0.0),
-        onset_band_edges_hz: opt_field!(
-            cached,
-            "onset_band_edges_hz",
-            Vec<f32>,
-            "a list of floats"
-        ),
-        onset_strength_bands: opt_field!(
-            cached,
-            "onset_strength_bands",
-            Vec<Vec<f32>>,
-            "a list of lists of floats"
-        ),
         spectral_bandwidth_mean: opt_field!(cached, "spectral_bandwidth_mean", f32, "a float"),
         spectral_rolloff_mean: opt_field!(cached, "spectral_rolloff_mean", f32, "a float"),
         spectral_flatness_mean: opt_field!(cached, "spectral_flatness_mean", f32, "a float"),
@@ -1222,20 +1157,6 @@ fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis>
         grid_offset_sec: opt_field!(cached, "grid_offset_sec", f32, "a float"),
         downbeats: opt_field!(cached, "downbeats", Vec<usize>, "a list of ints"),
         grid_stability: opt_field!(cached, "grid_stability", f32, "a float"),
-        rhythmic_regularity: opt_field!(cached, "rhythmic_regularity", f32, "a float"),
-        rhythmic_regularity_label: opt_field!(
-            cached,
-            "rhythmic_regularity_label",
-            String,
-            "a string"
-        ),
-        rhythmic_regularity_confidence: opt_field!(
-            cached,
-            "rhythmic_regularity_confidence",
-            f32,
-            "a float"
-        ),
-        rhythmic_regularity_candidates,
         // Emitted together, keyed on a present confidence; the two ratios may
         // be a stored None (abstain), which reads back as None.
         rhythm_level_double_ratio: opt_field!(

@@ -190,11 +190,11 @@ def sonara_rows(db: Path) -> dict[int, dict]:
     hop, sr = int(run["hop_length"]), int(run["sample_rate"])
     out = {}
     # bpm_raw = Sonara's bpm at full precision; bpm_unfolded = Sonara's own bpm_raw (before folding)
-    for idx, path, status, bpm, bpm_raw, conf, reg, reg_conf, stability, duration in con.execute(
-            "SELECT idx, path, status, bpm_raw, bpm_unfolded, bpm_confidence, rhythmic_regularity, "
-            "rhythmic_regularity_confidence, grid_stability, duration_sec FROM tracks"):
+    for idx, path, status, bpm, bpm_raw, conf, stability, duration in con.execute(
+            "SELECT idx, path, status, bpm_raw, bpm_unfolded, bpm_confidence, "
+            "grid_stability, duration_sec FROM tracks"):
         row = {"path": path, "status": status, "error": None, "bpm": bpm, "bpm_raw": bpm_raw,
-               "bpm_conf": conf, "reg": reg, "reg_conf": reg_conf, "grid_stability": stability,
+               "bpm_conf": conf, "grid_stability": stability,
                "duration": duration}
         arrays = {n: np.frombuffer(zlib.decompress(d), dtype=dt).reshape(json.loads(sh))
                   for n, dt, sh, d in con.execute(
@@ -452,7 +452,6 @@ def build_rows(sets=SETS):
                 "beat_phase": phase, "phase_class": phase_class(phase),
                 "downbeat_f": down_f, "bar_phase_ok": bar_ok,
                 "grid_stability": s.get("grid_stability"),
-                "regularity": s.get("reg"), "regularity_conf": s.get("reg_conf"),
                 "duration_sec": s.get("duration"),
                 "rb_bpm": r_bpm, "rb_dynamic": r_dynamic,
                 "rb_octave_vs_mik": octave_label(r_bpm, m_bpm),
@@ -800,7 +799,7 @@ def main() -> int:
         ("rb_phase_class", "Phase vs RB", None), ("rb_phase", "Phase RB (beats)", "+0.00;-0.00;0.00"),
         ("rb_phase_ms", "Phase RB ms", "+0;-0;0"),
         ("sonara_bpm_conf", "BPM conf", "0.00"), ("grid_stability", "Grid stab.", "0.00"),
-        ("regularity", "Regularity", "0.00"), ("duration_sec", "Duration s", "0"),
+        ("duration_sec", "Duration s", "0"),
         ("sonara_status", "Sonara status", None), ("sonara_error", "Sonara error", None),
         ("path", "Path", None),
     ]
@@ -888,7 +887,7 @@ def main() -> int:
             _, rng = col("bar_phase_ok")
             cf.add(rng, CellIsRule(operator="equal", formula=["TRUE"], fill=green))
             cf.add(rng, CellIsRule(operator="equal", formula=["FALSE"], fill=red))
-            for key in ("sonara_bpm_conf", "grid_stability", "regularity", "bt_grid_fit"):
+            for key in ("sonara_bpm_conf", "grid_stability", "bt_grid_fit"):
                 cf.add(col(key)[1], ColorScaleRule(**score_scale))
             L, rng = col("sonara_status")
             cf.add(rng, CellIsRule(operator="equal", formula=['"ok"'], fill=green))

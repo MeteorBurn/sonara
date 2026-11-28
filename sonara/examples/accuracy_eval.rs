@@ -20,7 +20,7 @@
 //!   - `path`     — path to an audio file (no commas in the path).
 //!   - `bpm_ref`  — reference tempo in BPM (float). Use empty to skip a row's BPM.
 //!   - `key_ref`  — optional reference key, e.g. "A minor", "Db major", "F#m".
-//!                  Enharmonic spellings (Db == C#) are normalized before compare.
+//!     Enharmonic spellings (Db == C#) are normalized before compare.
 //!
 //! ## Usage
 //!

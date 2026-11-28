@@ -1,10 +1,7 @@
 """Extract SONARA rhythm data for a reference playlist into SQLite + JSON.
 
-Temporary tool for tuning `rhythmic_regularity`. For every track it stores
-every feature the Python bindings extract (Mixed In Key BPM range 79-192),
-including the raw inputs the measure is computed from (multiband onset
-envelopes, beats, downbeats), so the algorithm can later be re-run offline
-without decoding audio again.
+For every track it stores every feature the Python bindings extract (Mixed
+In Key BPM range 79-192).
 
 Writes into data/1_sonara/: run-<name>.sqlite (the full run: every scalar and
 array; it is what makes the run resumable) and json_<name>/ (one JSON per
@@ -67,20 +64,18 @@ PRESET = {
         "mfcc", "chroma", "chords", "dissonance", "energy", "danceability",
         "key", "valence", "acousticness", "tempo_curve",
         # opt-in-only features
-        "beatgrid", "onset_bands", "rhythmic_regularity", "structure",
+        "beatgrid", "structure",
         "embedding", "aggression", "fingerprint", "loudness", "silence",
         "key_candidates", "vocalness", "mood", "instrumentalness", "tags",
     ],
     # Second pass: `time_signature` is requested apart from the main list.
-    # beatgrid and rhythmic_regularity do not use the detected meter, so the
-    # `meter_`-prefixed copies of their outputs equal the main-pass values.
-    "meter_pass": ["time_signature", "beatgrid", "rhythmic_regularity"],
+    # beatgrid does not use the detected meter, so the `meter_`-prefixed
+    # copies of its outputs equal the main-pass values.
+    "meter_pass": ["time_signature", "beatgrid"],
 }
 
 # Lists longer than this are stored as compressed binary arrays, not JSON.
 ARRAY_MIN_LEN = 64
-# Stored in SQLite only (too large for the JSON file).
-DB_ONLY_ARRAYS = {"onset_strength_bands"}
 
 
 # ---------------------------------------------------------------------------
@@ -126,14 +121,12 @@ def analyze_one(path: str, preset: dict):
         for key, value in meter.items():
             if key in ("time_signature", "time_signature_confidence"):
                 result[key] = value
-            elif key in ("downbeats", "grid_offset_sec", "grid_stability") \
-                    or key.startswith("rhythmic_regularity"):
+            elif key in ("downbeats", "grid_offset_sec", "grid_stability"):
                 result[f"meter_{key}"] = value
         scalars, arrays = {}, []
         for key, value in result.items():
             big = _is_numeric_list(value) and (
-                key in DB_ONLY_ARRAYS or len(value) > ARRAY_MIN_LEN
-                or isinstance(value[0], list))
+                len(value) > ARRAY_MIN_LEN or isinstance(value[0], list))
             if big:
                 dtype, shape, blob = _encode_array(value)
                 arrays.append((key, dtype, shape, blob))
@@ -164,9 +157,6 @@ CREATE TABLE IF NOT EXISTS tracks (
     bpm_confidence       REAL,
     duration_sec         REAL,
     grid_stability       REAL,
-    regularity           REAL,
-    regularity_label     TEXT,
-    regularity_confidence REAL,
     scalars_json TEXT
 );
 CREATE TABLE IF NOT EXISTS arrays (
@@ -194,14 +184,12 @@ def store(con: sqlite3.Connection, idx: int, res: dict) -> None:
         con.execute("DELETE FROM arrays WHERE path = ?", (res["path"],))
         con.execute(
             """INSERT OR REPLACE INTO tracks VALUES
-               (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (?,?,?,?,?,?,?,?,?,?,?)""",
             (res["path"], idx, res["status"], res.get("error"),
              round(res["elapsed"], 3),
              datetime.now(timezone.utc).isoformat(timespec="seconds"),
              s.get("bpm"), s.get("bpm_confidence"), s.get("duration_sec"),
-             s.get("grid_stability"), s.get("rhythmic_regularity"),
-             s.get("rhythmic_regularity_label"),
-             s.get("rhythmic_regularity_confidence"),
+             s.get("grid_stability"),
              json.dumps(s, ensure_ascii=False) if s else None))
         con.executemany(
             "INSERT INTO arrays VALUES (?,?,?,?,?)",
@@ -237,9 +225,6 @@ def write_track_json(con: sqlite3.Connection, json_dir: Path, path: str) -> None
     for name, dtype, shape, data in con.execute(
             "SELECT name, dtype, shape, data FROM arrays WHERE path = ?",
             (path,)):
-        if name in DB_ONLY_ARRAYS:
-            entry[name] = {"stored_in": "sqlite", "shape": json.loads(shape)}
-            continue
         arr = np.frombuffer(zlib.decompress(data), dtype=dtype)
         entry[name] = arr.reshape(json.loads(shape)).tolist()
     target = track_json_path(json_dir, idx, path)
@@ -445,11 +430,7 @@ def main() -> int:
                 name = Path(res["path"]).name
                 if res["status"] == "ok":
                     s = res["scalars"]
-                    reg = s.get("rhythmic_regularity")
-                    reg_txt = ("abstain  " if reg is None
-                               else f"{reg:.3f} {s.get('rhythmic_regularity_label', ''):<9}")
-                    info = (f"reg {reg_txt} conf {s.get('rhythmic_regularity_confidence', 0):.2f}"
-                            f"  bpm {s.get('bpm', 0):6.1f}")
+                    info = f"bpm {s.get('bpm', 0):6.1f}"
                 else:
                     info = f"{res['status'].upper()}: {res.get('error', '')}"[:60]
                 print(f"[{n:4d}/{len(todo)}] {n / len(todo):6.1%}  {res['elapsed']:5.1f}s  "

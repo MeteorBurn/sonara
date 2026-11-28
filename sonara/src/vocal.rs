@@ -32,15 +32,15 @@
 //!
 //! - `er`    = mean(vocal-band energy) / mean(total energy)          (energy ratio)
 //! - `fl`    = **energy-weighted** per-frame spectral flatness within the vocal
-//!             band (weighting by frame energy stops near-silent frames from
-//!             diluting the estimate)
+//!   band (weighting by frame energy stops near-silent frames from
+//!   diluting the estimate)
 //! - `tonal` = clamp(1 − fl / FLATNESS_REF, 0, 1)                    (harmonicity)
 //! - `mod48` = fraction of the vocal-band energy envelope's AC power that lies in
-//!             the 4–8 Hz modulation band (syllabic rate)
+//!   the 4–8 Hz modulation band (syllabic rate)
 //! - `depth` = rms(AC envelope) / mean envelope — **relative** modulation depth.
-//!             `mod48` is a ratio of AC powers, so a near-constant envelope's
-//!             numerical ripple could otherwise dominate it; `mod48` only counts
-//!             when the modulation is meaningfully deep (see `DEPTH_LO/HI`).
+//!   `mod48` is a ratio of AC powers, so a near-constant envelope's
+//!   numerical ripple could otherwise dominate it; `mod48` only counts
+//!   when the modulation is meaningfully deep (see `DEPTH_LO/HI`).
 //! - `cv`    = std(vocal-band energy) / mean(vocal-band energy)      (temporal variance)
 //!
 //! Then, with each component scaled to `[0, 1]`:

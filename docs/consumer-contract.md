@@ -130,8 +130,8 @@ schema-7 values differ from a fresh run:
   and what a supplied genre or vocalness model derives from the embedding.
   `SIMILARITY_VERSION` stays 2: the layout and the meaning of every dimension
   are unchanged.
-- `downbeats` and `rhythmic_regularity*`, in a record whose request also
-  computed `time_signature`. Both always use a 4-beat bar.
+- `downbeats`, in a record whose request also computed `time_signature`.
+  They always use a 4-beat bar.
 - `time_signature` and `time_signature_confidence`. The field answers one
   question, whether the beats group in twos or in threes, from the recurrence
   of beat-segment descriptors over the tracked beats (Gouyon & Herrera, AES
@@ -151,36 +151,33 @@ schema-7 values differ from a fresh run:
   ten. The field is also `"N/A"`, without a confidence, when the metre cannot
   be measured: fewer than 18 beats yield descriptors (at least 20 tracked
   beats). This is the one string a consumer has to expect besides the two
-  metres; unlike `rhythmic_regularity`, the undecided value is not `None`. A
+  metres; the undecided value is not `None`. A
   stored schema-7 value comes from another routine and may read `"2/4"`,
   `"5/4"`, `"6/4"` or `"7/4"`. Measured on samples of public sets with a known
   metre (30-second clips of METER2800 and FMA, two-minute excerpts of
   GiantSteps): the field names a metre for 6 to 8 recordings in 10 and is
   `"N/A"` for the rest; of the named metres, 97-100 % are right on quadruple
-  music and about 77 % on triple music. The beat grid and
-  `rhythmic_regularity*` do not read it.
+  music and about 77 % on triple music. The beat grid does not read it.
 - `tempo_curve`, `tempo_variability` and `grid_stability`. The intervals
   between beats are measured between the beats' sub-frame positions (the
   vertex of a parabola through the tracker's score, within half a frame), not
   between the whole frames stored in `beats`: at 22050 Hz and hop 512 whole
   frames allow only 123.05 or 129.2 BPM around 128. A sequenced track with one
   tempo reads a `tempo_variability` of about 0.01 and a `grid_stability` of
-  about 0.99, not 0 and 1. `rhythmic_regularity_confidence` has the grid
-  stability as one factor and moves with it; the regularity score and label
-  do not read it. A record does not keep the sub-frame positions, so
+  about 0.99, not 0 and 1. A record does not keep the sub-frame positions, so
   `tempo_curve` is a `frame_curves` feature: `augment_analysis` recomputes it
   only with the audio. `bpm`, `beats`, `downbeats` and `grid_offset_sec` are
   unchanged.
-- The scores in `bpm_candidates`, `bpm_confidence` and
-  `rhythmic_regularity_confidence`. A candidate's score is the mean lagged
+- The scores in `bpm_candidates` and `bpm_confidence`. A candidate's score is
+  the mean lagged
   product of the onset envelope (its autocorrelation divided by the number of
   frames) times `1 / (2 sqrt 2)` and the tempo prior, so the same music scores
   the same at any length. A stored schema-7 score also carries a factor
   between 1/4 and 1/2 that depends on the length of the track and halves at
   1:35, 3:10, 6:20, 12:41 and every further doubling (at 22050 Hz and hop
   512); it differs from a fresh one by up to `sqrt 2` either way.
-  `bpm_confidence` reads the top score and moves with it by up to about 0.04,
-  and `rhythmic_regularity_confidence` has it as one factor. Only a track
+  `bpm_confidence` reads the top score and moves with it by up to about 0.04.
+  Only a track
   whose strongest candidate lies at 90-95 BPM with a score near 4.0, the
   threshold of the rule that may lift it by one and a half, can get another
   tempo, and with it other beats, another grid and everything read from them;
@@ -213,7 +210,7 @@ reported value, so the tempo ignoring octave does not depend on the range. On a
 switched track, `bpm`, `bpm_raw` and `beats` follow the new level;
 `bpm_candidates` do not change.
 The onset envelope is padded one frame less than librosa's
-`lag + n_fft / (2 * hop_length)`, so `onset_frames`, `onset_strength_bands`,
+`lag + n_fft / (2 * hop_length)`, so `onset_frames`,
 `beats` and `downbeats` sit one frame (about 23 ms) earlier than in schema 6,
 on the audible onset; every analysis path shares that padding. The public
 `onset_strength_method` keeps librosa's padding. `downbeats` (beatgrid) now
@@ -613,20 +610,6 @@ Before, a request without `dissonance` scored that term as 0, so stored
 `0.20·dissonance` (about 0.002–0.005 on real music). Requests that included
 `dissonance`, and `augment_analysis`, already used the full formula.
 
-`rhythmic_regularity` is additive and therefore ships without a schema bump,
-but it carries a shape consumers must handle explicitly: it **abstains**. When
-a track has no measurable rhythmic evidence (silence, ambient, drumless), the
-result carries `rhythmic_regularity_confidence` while `rhythmic_regularity`,
-`rhythmic_regularity_label` and `rhythmic_regularity_candidates` are all
-`None` together (the Python result includes all four keys when the feature is
-computed).
-A stored `None` therefore means "measured, could not
-tell", not "not yet computed" — key freshness on the presence of the
-*confidence*, not of the score. The confidence is evidence quality, never a
-class probability, and the two candidate scores are complementary DSP
-measurements (`r` and `1 - r`), not model posteriors. The feature is
-`FrameCurves`-class, so `augment_analysis` always needs the audio again.
-
 Similarity weighting profiles version independently of the vector layout:
 `SIMILARITY_VERSION` (unchanged at 2) still identifies the stored vector and
 the default metric, while each named profile (e.g. `timbre`) carries its own
@@ -635,42 +618,6 @@ query time and never change stored vectors, so a profile bump forces no
 re-keying. This shape was communicated to sonagram on 2026-08-17 (sonagram
 inbox, `2026-08-17-from-sonara-augment-api-shape-genre-nogo-and-a-question.md`);
 this section records the standing policy.
-
-### Backfilling onset bands and regularity in 0.3.7
-
-`augment_analysis` rejects a record of an earlier schema (schema 7 of fork
-release `v0.3.7-bpm-precision-20261005`, schema 6 before it) with
-`schema version mismatch`:
-re-analyse such tracks, requesting these groups along with the rest. The
-backfill below applies to records of the current schema.
-
-These additions do not invalidate existing 0.3.6 schema-v6 results. Consumers
-can preserve the old analysis and fill only the missing feature groups, but
-must re-read the audio: both groups are `FrameCurves` dependencies. In 0.3.7,
-even a record containing onset bands cannot be augmented with regularity
-decode-free. `can_augment == false` describes that limitation, not a prohibition
-on augmentation with an audio path.
-
-- For a complete cached Sonara result, request both groups together through
-  `augment_analysis` with the original audio path. The result is a copy with
-  the requested groups merged in; unrelated fields are preserved.
-- For a custom database mapping, either reconstruct the full Sonara input
-  contract or call targeted `analyze_file` and persist only the new groups.
-  Do not pass an arbitrary database row as a cached Sonara result, or replace
-  a rich stored analysis with the narrower targeted result.
-- Use the original effective sample rate and BPM-range configuration. Persist
-  the new timeline's sample rate and hop length, checking compatibility before
-  merging it under existing shared metadata. Band frame `k` has time
-  `k * hop_length / sample_rate`; `energy_curve` uses its own hop in seconds.
-- Store `onset_strength_bands` and `onset_band_edges_hz` together. Store all four
-  regularity fields, allowing a null score, label and candidates. A non-null
-  confidence (including zero) marks a completed measurement, not a pending job.
-- Database migrations, merging, checkpoints and error handling belong to the
-  consumer. Sonara never updates the database itself. Benchmark storage and
-  throughput on representative files before scheduling a whole-library run.
-
-Python call examples are in the README's
-[0.3.7 backfill guide](../README.md#adding-the-037-rhythm-features-to-an-existing-library).
 
 ## Notification obligations
 

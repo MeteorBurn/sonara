@@ -48,6 +48,12 @@ All notable changes to sonara are documented in this file.
 - Rust: `perceptual::loudness_lufs` and, in `loudness_ext`, `loudness_metrics`,
   `LoudnessMetrics`, `loudness_curve`, `loudness_momentary_max_db` and
   `loudness_range_lu`. `native_dynamics::ebur128` is the loudness measurement.
+- The `rhythmic_regularity` and `onset_bands` features and their keys:
+  `rhythmic_regularity`, `rhythmic_regularity_label`,
+  `rhythmic_regularity_confidence`, `rhythmic_regularity_candidates`,
+  `onset_strength_bands` and `onset_band_edges_hz`; and the standalone
+  `onset_strength_bands()` function. Either name in `features=[...]` is an
+  unknown feature name. No other output changes.
 
 ## [0.3.7-bpm-precision-20261005] - 2026-10-05
 

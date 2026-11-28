@@ -20,7 +20,7 @@ SONARA — библиотека анализа музыки на Rust с Python-
 |---|---|
 | [API и конвейер](api.md) | Установка, примеры Rust/Python, режимы и полный реестр групп, формы данных, ошибки, JSON, кеш и augment |
 | [Численное ядро и DSP](dsp.md) | Загрузка/ресэмплинг, FFT/STFT/CQT, фильтры, MFCC/chroma, pitch, разделение, эффекты и последовательности |
-| [Ритм, темп и гармония](rhythm-tonality.md) | Onset, ACF/DP, beat grid, rhythmic regularity, tempogram, размер, HPCP, аккорды, тональность, диссонанс |
+| [Ритм, темп и гармония](rhythm-tonality.md) | Onset, ACF/DP, beat grid, tempogram, размер, HPCP, аккорды, тональность, диссонанс |
 | [Признаки, структура и модели](descriptors-models.md) | LUFS/true peak, энергия и настроение, структура, similarity/fingerprint, вокальность, жанр и aggression |
 
 Если задача — проанализировать музыкальную библиотеку, начните с API.
@@ -91,10 +91,9 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [feature/spectral.rs](../../sonara/src/feature/spectral.rs) | Mel/MFCC/chroma/tonnetz, спектральные статистики, RMS и ZCR | [DSP](dsp.md) |
 | [feature/inverse.rs](../../sonara/src/feature/inverse.rs) | Приближённое восстановление спектра/аудио из mel/MFCC | [DSP](dsp.md#13-спектральные-признаки) |
 | [feature/rhythm.rs](../../sonara/src/feature/rhythm.rs) | Темпограммы, metrogram и музыкальный размер | [Ритм](rhythm-tonality.md) |
-| [onset.rs](../../sonara/src/onset.rs) | Сила атак, многополосные огибающие, выбор пиков | [Ритм](rhythm-tonality.md) |
+| [onset.rs](../../sonara/src/onset.rs) | Сила атак, выбор пиков | [Ритм](rhythm-tonality.md) |
 | [beat.rs](../../sonara/src/beat.rs) | Кандидаты темпа, ACF, DP beat tracking, кривая темпа и PLP | [Ритм](rhythm-tonality.md) |
 | [beatgrid.rs](../../sonara/src/beatgrid.rs) | Якорь сетки, начала тактов и устойчивость междолевых интервалов | [Ритм](rhythm-tonality.md) |
-| [rhythmic_regularity.rs](../../sonara/src/rhythmic_regularity.rs) | Распределение атак внутри метрической сетки и отказ при недостатке данных | [Ритм](rhythm-tonality.md) |
 | [tonal.rs](../../sonara/src/tonal.rs) | HPCP, распознавание аккордов и сенсорный диссонанс | [Гармония](rhythm-tonality.md) |
 | [perceptual.rs](../../sonara/src/perceptual.rs) | Энергия, danceability, key/Camelot, valence, acousticness | [Признаки](descriptors-models.md) и [гармония](rhythm-tonality.md) |
 | [native_dynamics.rs](../../sonara/src/native_dynamics.rs) | Громкость по BS.1770 / EBU R128 по каналам, пик по отсчётам, крест-фактор, огибающая | [Признаки](descriptors-models.md) |
@@ -128,7 +127,7 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [analyze.rs](../../sonara-python/src/analyze.rs) | Анализ, конфигурация, result → dict, batch/progress, fingerprint match, augment |
 | [aggression.rs](../../sonara-python/src/aggression.rs) | Legacy scorer и отдельные вызовы анализа aggression |
 | [beat.rs](../../sonara-python/src/beat.rs) | Beat tracker, tempo curve и variability |
-| [onset.rs](../../sonara-python/src/onset.rs) | Атаки, полосы и выбор метода onset strength |
+| [onset.rs](../../sonara-python/src/onset.rs) | Атаки и выбор метода onset strength |
 | [tonal.rs](../../sonara-python/src/tonal.rs) | HPCP, аккорды, дескрипторы и диссонанс |
 | [similarity.rs](../../sonara-python/src/similarity.rs) | Расстояние, similarity, константы версии и профилей |
 | [effects.rs](../../sonara-python/src/effects.rs) | `trim`, `split`, `split_with_constraints`, `melody_separate` |

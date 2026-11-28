@@ -1050,9 +1050,7 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     // Reads the beats' sub-frame positions, which a record does not keep.
     feature("tempo_curve", true, false, true, C, &[]),
     feature("time_signature", true, false, true, C, &[]),
-    feature("onset_bands", false, true, false, C, &[]),
     feature("beatgrid", false, true, false, C, &[]),
-    feature("rhythmic_regularity", false, true, false, C, &[]),
     // Reads the magnitude column every pass computes, so no extended pass.
     feature("hpss", false, true, false, C, &[]),
     // Reads the onset envelope and the tempo every pass computes.
@@ -1241,8 +1239,6 @@ pub struct AnalysisConfig {
     ///
     /// **Opt-in (Full mode or explicit request):**
     /// `beatgrid` (grid offset, downbeats, grid stability),
-    /// `rhythmic_regularity` (how straight the pattern sits in the metric grid),
-    /// `onset_bands` (onset strength per frequency band),
     /// `hpss` (percussive share of the energy),
     /// `structure` (energy curve, segments, intro/outro, energy level),
     /// `embedding` (similarity vector; auto-pulls the features it is built from),
@@ -1391,13 +1387,6 @@ impl AnalysisConfig {
         if self.needs_aggression() && AGGRESSION_DEPS.contains(&name) {
             return true;
         }
-        // Rhythmic regularity reads the banded onset envelopes and the bar
-        // phase, so it computes them even when the caller did not ask for
-        // those groups — they are then scrubbed from the result (mirrors how
-        // an embedding model computes its inputs without leaking them).
-        if self.needs_rhythmic_regularity() && RHYTHMIC_REGULARITY_DEPS.contains(&name) {
-            return true;
-        }
         // mood_aggressive weighs dissonance; computing it whenever mood is wanted
         // keeps the score independent of whether dissonance was also requested.
         if name == "dissonance" && self.wants("mood") {
@@ -1452,12 +1441,6 @@ impl AnalysisConfig {
     #[cfg(feature = "aggression")]
     fn needs_aggression(&self) -> bool {
         self.emits("aggression")
-    }
-
-    /// True when `rhythmic_regularity` is computed: an explicit request or
-    /// Full mode (it is opt-in, so no other mode turns it on).
-    fn needs_rhythmic_regularity(&self) -> bool {
-        self.emits("rhythmic_regularity")
     }
 
     /// True if the similarity embedding must be computed: either the feature
@@ -1529,13 +1512,6 @@ const EMBEDDING_COMPONENTS: &[&str] = &[
 #[cfg(feature = "aggression")]
 const AGGRESSION_DEPS: &[&str] = &["energy", "danceability", "dissonance"];
 
-/// Feature groups `rhythmic_regularity` is measured from: the per-band onset
-/// envelopes supply the accents, the beat grid supplies the bar phase and the
-/// grid-quality term of its confidence. Requesting it implies computing these
-/// (see `AnalysisConfig::wants`), but not emitting them — they are scrubbed
-/// afterwards unless separately requested.
-const RHYTHMIC_REGULARITY_DEPS: &[&str] = &["onset_bands", "beatgrid"];
-
 /// Version of the `TrackAnalysis` result schema. Bump whenever the meaning,
 /// unit, or time base of an existing field changes (e.g. a different
 /// `HOP_LENGTH`, a re-derived curve, renamed/retyped fields) — additions of
@@ -1583,8 +1559,8 @@ const RHYTHMIC_REGULARITY_DEPS: &[&str] = &["onset_bands", "beatgrid"];
 /// v8 (2026-11-26): the chord HPCP weights a peak just below C like a peak
 /// just below any other note, so stored `chord_sequence`, `chord_events`,
 /// `chord_change_rate` and `predominant_chord` differ, and with the change
-/// rate dimension 42 of `embedding`. `downbeats` and `rhythmic_regularity*`
-/// always use a 4-beat bar, so a record computed together with
+/// rate dimension 42 of `embedding`. `downbeats` always use a 4-beat bar, so a
+/// record computed together with
 /// `time_signature` differs. `loudness_lufs` no longer reads long signals as
 /// quieter (the mean square is summed in f64): stored values are low by a few
 /// hundredths of a dB on a track and by about a dB on an hour-long mix, and
@@ -1594,15 +1570,15 @@ const RHYTHMIC_REGULARITY_DEPS: &[&str] = &["onset_bands", "beatgrid"];
 /// `acousticness`, the heuristic `vocalness`/`instrumentalness` and dimensions
 /// 25-30 and 34 of `embedding`. `tempo_curve`, `tempo_variability` and
 /// `grid_stability` are measured between the beats' sub-frame positions
-/// instead of whole frames, so all three differ, and with the grid stability
-/// `rhythmic_regularity_confidence`; `tempo_curve` is no longer recomputed
+/// instead of whole frames, so all three differ; `tempo_curve` is no longer
+/// recomputed
 /// from a record without the audio. `time_signature` comes from the
 /// recurrence of beat descriptors and reads only "4/4" (duple or quadruple),
 /// "3/4" (triple) or "N/A" (undecided); a stored value may read "2/4", "5/4",
 /// "6/4" or "7/4". The scores in `bpm_candidates` no longer carry a factor
 /// that depends on the length of the track (1/4 to 1/2, halving at every
-/// power of two of the frame count), so they, `bpm_confidence` and
-/// `rhythmic_regularity_confidence` differ; a track whose strongest candidate
+/// power of two of the frame count), so they and `bpm_confidence` differ; a
+/// track whose strongest candidate
 /// lies at 90-95 BPM with a score near 4.0 can get another tempo and other
 /// beats. The other fields keep their meaning and units.
 pub const ANALYSIS_SCHEMA_VERSION: u32 = 8;
@@ -1871,14 +1847,6 @@ pub struct TrackAnalysis {
     pub spectral_centroid_mean: Float,
     pub zero_crossing_rate: Float,
     pub onset_density: Float,
-
-    // --- onset bands ---
-    /// Frequency boundaries in Hz for `onset_strength_bands`. Opt-in via
-    /// `features=["onset_bands"]` or Full mode; `None` in Compact and Playlist.
-    pub onset_band_edges_hz: Option<Vec<Float>>,
-    /// Raw mean positive log-mel flux per frequency band. Each inner vector is
-    /// frame-aligned through `provenance.hop_length` and `sample_rate`.
-    pub onset_strength_bands: Option<Vec<Vec<Float>>>,
 
     // -- Extended (extended or full) --
     pub spectral_bandwidth_mean: Option<Float>,
@@ -2171,30 +2139,6 @@ pub struct TrackAnalysis {
     /// `1 - MAD / median` of the intervals between the beats' sub-frame
     /// positions. A sequenced track reads about 0.99, not exactly 1.
     pub grid_stability: Option<Float>,
-
-    // --- rhythmic regularity ---
-    // Opt-in (Full mode or features=["rhythmic_regularity"]). All four fields
-    // populate together, and are `None` both in Compact and Playlist and
-    // when the track carries no metric grid to measure against (see
-    // [`crate::rhythmic_regularity::analyze`]).
-    /// How straight the percussive pattern sits inside the metric grid, in
-    /// `[0, 1]`: `1.0` a regular house/techno-style pattern on the pulse
-    /// lattice, `0.0` a syncopated, polyrhythmic or breakbeat-driven one. This
-    /// is a deterministic DSP measure, not a model output, and it is
-    /// independent of `grid_stability` (which describes drift *of* the grid,
-    /// not the distribution of events *within* it). See
-    /// [`crate::rhythmic_regularity`].
-    pub rhythmic_regularity: Option<Float>,
-    /// `"regular"` when `rhythmic_regularity >= 0.5`, else `"irregular"`.
-    pub rhythmic_regularity_label: Option<String>,
-    /// Quality of the rhythmic evidence behind the score, in `[0, 1]` — how
-    /// far the tempo, beat grid, observed bar count and accent contrast
-    /// support the measurement. **Not** a class probability.
-    pub rhythmic_regularity_confidence: Option<Float>,
-    /// Both labels with their DSP scores, ranked by score descending. The
-    /// scores are complementary measurements (`r` and `1 - r`), not model
-    /// probabilities.
-    pub rhythmic_regularity_candidates: Option<Vec<(String, Float)>>,
 
     // --- rhythm levels ---
     // Playlist, Full or features=["rhythm_levels"]; all three `None`
@@ -3473,7 +3417,7 @@ fn analyze_signal_inner(
 
     // Tempo and its candidates follow the broadband envelope, the beat tracker
     // the mel bins below 3.2 kHz, and downbeats weigh the kick (below 200 Hz)
-    // against the snare body (200-800 Hz): one loop, no onset bands needed.
+    // against the snare body (200-800 Hz): one loop feeds all four.
     let rhythm = crate::onset::rhythm_envelopes_from_log_mel(s_db.view(), sr, n_fft, hop_length);
     #[cfg(feature = "bench-internals")]
     capture_rhythm_envelopes(&rhythm);
@@ -3483,29 +3427,6 @@ fn analyze_signal_inner(
         low: low_env_padded,
         mid: mid_env_padded,
     } = rhythm;
-
-    let onset_bands = if config.wants("onset_bands") {
-        Some(crate::onset::onset_strength_bands_from_log_mel(
-            s_db.view(),
-            sr,
-            hop_length,
-            n_fft,
-            None,
-        )?)
-    } else {
-        None
-    };
-    let onset_band_edges_hz = onset_bands
-        .as_ref()
-        .map(|bands| bands.band_edges_hz.clone());
-    let onset_strength_bands = onset_bands.as_ref().map(|bands| {
-        bands
-            .envelopes
-            .rows()
-            .into_iter()
-            .map(|row| row.to_vec())
-            .collect()
-    });
 
     // ================================================================
     // BEAT TRACKING + ONSET DETECTION
@@ -3599,7 +3520,9 @@ fn analyze_signal_inner(
         // dct_matrix is (N_MFCC, n_mels), s_db is (n_mels, n_frames)
         // Compute MFCC mean = mean over frames of (dct_matrix @ s_db[:, t])
         let mut mfcc_avg = vec![0.0_f32; N_MFCC];
-        mfcc_frames = vec![Vec::with_capacity(n_frames); N_MFCC];
+        mfcc_frames = (0..N_MFCC)
+            .map(|_| Vec::with_capacity(n_frames))
+            .collect();
         let dct_raw = dct_matrix.as_slice().unwrap();
         for t in 0..n_frames {
             for k in 0..N_MFCC {
@@ -3629,7 +3552,7 @@ fn analyze_signal_inner(
     let mut chroma_frames: Vec<Vec<Float>> = Vec::new();
     let chroma_mean = if extended && n_frames > 0 {
         let mut chroma_avg = vec![0.0_f32; 12];
-        chroma_frames = vec![Vec::with_capacity(n_frames); 12];
+        chroma_frames = (0..12).map(|_| Vec::with_capacity(n_frames)).collect();
         for t in 0..n_frames {
             let mut frame_chroma = [0.0_f32; 12];
             for c in 0..12 {
@@ -3947,53 +3870,6 @@ fn analyze_signal_inner(
     } else {
         (None, None, None)
     };
-
-    // ================================================================
-    // RHYTHMIC REGULARITY: where accents land inside the metric grid
-    // (opt-in via features). Reuses the banded onset envelopes, tracked
-    // beats and bar phase computed above; the added work is one
-    // bar-length DFT per band.
-    // ================================================================
-
-    let rhythmic_regularity_analysis = if config.wants("rhythmic_regularity") {
-        onset_bands.as_ref().map(|bands| {
-            crate::rhythmic_regularity::analyze(
-                bands.envelopes.view(),
-                &beats,
-                downbeats.as_deref().unwrap_or(&[]),
-                beats_per_bar,
-                bpm_confidence,
-                grid_stability
-                    .unwrap_or_else(|| crate::beatgrid::grid_stability_at(&beat_positions)),
-                // No meter evidence: the bar length above is assumed, not detected.
-                None,
-            )
-        })
-    } else {
-        None
-    };
-    // The confidence is reported whenever the feature ran, including when the
-    // measure abstained — that is what lets a caller tell "not regular" from
-    // "could not tell".
-    let rhythmic_regularity = rhythmic_regularity_analysis
-        .as_ref()
-        .and_then(|measured| measured.regularity);
-    let rhythmic_regularity_label = rhythmic_regularity_analysis
-        .as_ref()
-        .and_then(|measured| measured.label)
-        .map(str::to_owned);
-    let rhythmic_regularity_confidence = rhythmic_regularity_analysis
-        .as_ref()
-        .map(|measured| measured.confidence);
-    let rhythmic_regularity_candidates = rhythmic_regularity_analysis
-        .as_ref()
-        .and_then(|measured| measured.candidates.as_ref())
-        .map(|candidates| {
-            candidates
-                .iter()
-                .map(|&(label, score)| (label.to_owned(), score))
-                .collect()
-        });
 
     // ================================================================
     // RHYTHM LEVELS: strength of the eighth-note and one-and-a-half
@@ -4440,8 +4316,6 @@ fn analyze_signal_inner(
         spectral_centroid_mean: centroid_mean,
         zero_crossing_rate: zcr,
         onset_density,
-        onset_band_edges_hz,
-        onset_strength_bands,
         spectral_bandwidth_mean,
         spectral_rolloff_mean,
         spectral_flatness_mean,
@@ -4540,11 +4414,6 @@ fn analyze_signal_inner(
         grid_offset_sec,
         downbeats,
         grid_stability,
-        // --- rhythmic regularity ---
-        rhythmic_regularity,
-        rhythmic_regularity_label,
-        rhythmic_regularity_confidence,
-        rhythmic_regularity_candidates,
         // --- rhythm levels ---
         rhythm_level_double_ratio,
         rhythm_level_one_and_half_ratio,
@@ -4624,28 +4493,8 @@ fn analyze_signal_inner(
             result.dissonance = None;
         }
     }
-    if config.needs_rhythmic_regularity() {
-        suppress_internal_rhythm_components(&mut result, config);
-    }
 
     Ok(result)
-}
-
-/// Drop the rhythm groups `rhythmic_regularity` computed for its own use.
-///
-/// Requesting the measure forces `onset_bands` and `beatgrid` through
-/// `AnalysisConfig::wants`; only groups the caller actually asked for belong
-/// in the returned result.
-fn suppress_internal_rhythm_components(result: &mut TrackAnalysis, config: &AnalysisConfig) {
-    if !config.emits("onset_bands") {
-        result.onset_band_edges_hz = None;
-        result.onset_strength_bands = None;
-    }
-    if !config.emits("beatgrid") {
-        result.grid_offset_sec = None;
-        result.downbeats = None;
-        result.grid_stability = None;
-    }
 }
 
 /// Drop the spectral summaries the extended pass computed but nobody requested.
@@ -5482,20 +5331,10 @@ fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysis, name: &s
             out.time_signature = fresh.time_signature.clone();
             out.time_signature_confidence = fresh.time_signature_confidence;
         }
-        "onset_bands" => {
-            out.onset_band_edges_hz = fresh.onset_band_edges_hz.clone();
-            out.onset_strength_bands = fresh.onset_strength_bands.clone();
-        }
         "beatgrid" => {
             out.grid_offset_sec = fresh.grid_offset_sec;
             out.downbeats = fresh.downbeats.clone();
             out.grid_stability = fresh.grid_stability;
-        }
-        "rhythmic_regularity" => {
-            out.rhythmic_regularity = fresh.rhythmic_regularity;
-            out.rhythmic_regularity_label = fresh.rhythmic_regularity_label.clone();
-            out.rhythmic_regularity_confidence = fresh.rhythmic_regularity_confidence;
-            out.rhythmic_regularity_candidates = fresh.rhythmic_regularity_candidates.clone();
         }
         "hpss" => out.hpss_percussive_ratio = fresh.hpss_percussive_ratio,
         "rhythm_levels" => {
@@ -5804,7 +5643,12 @@ pub fn augment_analysis(
     // recorded request stays untouched (`genre_model_id` records the model).
     if !requested.is_empty() {
         let mut names: Vec<String> = match &cached.provenance.requested_features {
-            Some(list) => list.clone(),
+            // A name this build no longer registers describes no field of the record.
+            Some(list) => list
+                .iter()
+                .filter(|name| canonical_feature_name(name).is_some())
+                .cloned()
+                .collect(),
             None => {
                 // Mode-driven record: expand to the mode's default feature
                 // set, which describes the same emitted fields (an explicit
@@ -5953,9 +5797,7 @@ mod tests {
             "acousticness",
             "tempo_curve",
             "time_signature",
-            "onset_bands",
             "beatgrid",
-            "rhythmic_regularity",
             "hpss",
             "rhythm_levels",
             "structure",
@@ -6039,11 +5881,6 @@ mod tests {
         assert_eq!(class_of("chroma"), DependencyClass::FrameCurves);
         assert_eq!(class_of("silence"), DependencyClass::FrameCurves);
         assert_eq!(class_of("structure"), DependencyClass::FrameCurves);
-        assert_eq!(class_of("onset_bands"), DependencyClass::FrameCurves);
-        assert_eq!(
-            class_of("rhythmic_regularity"),
-            DependencyClass::FrameCurves
-        );
         assert_eq!(class_of("key"), DependencyClass::Scalars);
         assert_eq!(class_of("energy"), DependencyClass::Scalars);
         assert_eq!(class_of("vocalness"), DependencyClass::Scalars);
@@ -6058,12 +5895,6 @@ mod tests {
         assert!(dep_of("key").needs_extended);
         assert!(!dep_of("bpm").needs_extended);
         assert!(dep_of("beatgrid").opt_in_only && !dep_of("beatgrid").needs_extended);
-        assert!(dep_of("onset_bands").opt_in_only && !dep_of("onset_bands").needs_extended);
-        assert!(
-            dep_of("rhythmic_regularity").opt_in_only
-                && !dep_of("rhythmic_regularity").needs_extended
-                && !dep_of("rhythmic_regularity").full_only
-        );
         assert!(
             !dep_of("rhythm_levels").opt_in_only
                 && !dep_of("rhythm_levels").needs_extended
@@ -6178,39 +6009,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn onset_bands_are_absent_by_default_and_aligned_when_requested() {
-        let y = sine(440.0, 22050, 2.0);
-        for config in [compact(), playlist()] {
-            let result = analyze_signal(y.view(), 22050, &config).unwrap();
-            assert!(result.onset_band_edges_hz.is_none());
-            assert!(result.onset_strength_bands.is_none());
-        }
-
-        let config = AnalysisConfig {
-            features: Some(["onset_bands".to_string()].into_iter().collect()),
-            ..Default::default()
-        };
-        let result = analyze_signal(y.view(), 22050, &config).unwrap();
-        let edges = result.onset_band_edges_hz.unwrap();
-        let envelopes = result.onset_strength_bands.unwrap();
-        assert_eq!(edges, vec![0.0, 200.0, 800.0, 3200.0, 8000.0, 11025.0]);
-        assert_eq!(envelopes.len(), edges.len() - 1);
-        assert!(envelopes
-            .iter()
-            .all(|band| band.len() == envelopes[0].len()));
-        assert!(envelopes
-            .iter()
-            .flatten()
-            .all(|value| value.is_finite() && *value >= 0.0));
-        assert_eq!(
-            result.provenance.requested_features.as_deref(),
-            Some(&["onset_bands".to_string()][..])
-        );
-    }
-
     /// Four-on-the-floor kick with offbeat hats at a fixed tempo — a straight
-    /// pattern whose kick and hat land in different onset bands.
+    /// pattern whose kick and hat land in different frequency ranges.
     fn four_on_the_floor(sr: u32, bpm: Float, bars: usize) -> Array1<Float> {
         let sr_f = sr as Float;
         let beat_sec = 60.0 / bpm;
@@ -6241,58 +6041,11 @@ mod tests {
         y
     }
 
+    // Bars are computed in 4/4 whether or not `time_signature` runs in the same
+    // pass (it always does in Full): the meter detector does not set the bar
+    // length.
     #[test]
-    fn rhythmic_regularity_is_absent_by_default_and_complete_when_requested() {
-        let y = four_on_the_floor(22050, 128.0, 16);
-        for config in [compact(), playlist()] {
-            let result = analyze_signal(y.view(), 22050, &config).unwrap();
-            assert!(result.rhythmic_regularity.is_none());
-            assert!(result.rhythmic_regularity_label.is_none());
-            assert!(result.rhythmic_regularity_confidence.is_none());
-            assert!(result.rhythmic_regularity_candidates.is_none());
-        }
-
-        let config = AnalysisConfig {
-            features: Some(["rhythmic_regularity".to_string()].into_iter().collect()),
-            ..Default::default()
-        };
-        let result = analyze_signal(y.view(), 22050, &config).unwrap();
-
-        let score = result.rhythmic_regularity.expect("score");
-        let label = result.rhythmic_regularity_label.clone().expect("label");
-        let confidence = result.rhythmic_regularity_confidence.expect("confidence");
-        let candidates = result
-            .rhythmic_regularity_candidates
-            .clone()
-            .expect("candidates");
-        assert!((0.0..=1.0).contains(&score), "score {score} out of range");
-        assert!(
-            (0.0..=1.0).contains(&confidence),
-            "confidence {confidence} out of range"
-        );
-        assert_eq!(
-            label,
-            if score >= 0.5 { "regular" } else { "irregular" }
-        );
-        assert_eq!(candidates.len(), 2);
-        assert!(candidates[0].1 >= candidates[1].1, "candidates must rank");
-        assert_eq!(candidates[0].0, label);
-        assert_eq!(
-            label, "regular",
-            "a four-on-the-floor kick must read as regular, got {score}"
-        );
-
-        assert_eq!(
-            result.provenance.requested_features.as_deref(),
-            Some(&["rhythmic_regularity".to_string()][..])
-        );
-    }
-
-    // Bars and regularity are computed in 4/4 whether or not `time_signature`
-    // runs in the same pass (it always does in Full): the meter detector does
-    // not set the bar length.
-    #[test]
-    fn beat_grid_and_regularity_do_not_follow_the_detected_meter() {
+    fn beat_grid_does_not_follow_the_detected_meter() {
         // An accent on every third beat, so the detector answers "3/4" and a
         // grid that followed it would differ from the 4-beat one.
         let mut y = four_on_the_floor(22050, 128.0, 16);
@@ -6303,101 +6056,13 @@ mod tests {
                 y[onset + k] += (2.0 * PI * 110.0 * t).sin() * (-t / 0.045).exp();
             }
         }
-        let alone = analyze_signal(
-            y.view(),
-            22050,
-            &feature_config(&["beatgrid", "rhythmic_regularity"]),
-        )
-        .unwrap();
+        let alone = analyze_signal(y.view(), 22050, &feature_config(&["beatgrid"])).unwrap();
         assert!(alone.downbeats.as_ref().is_some_and(|d| d.len() >= 2));
-        assert!(alone.rhythmic_regularity.is_some());
-        for with_meter in [
-            feature_config(&["beatgrid", "rhythmic_regularity", "time_signature"]),
-            full(),
-        ] {
+        for with_meter in [feature_config(&["beatgrid", "time_signature"]), full()] {
             let r = analyze_signal(y.view(), 22050, &with_meter).unwrap();
             assert_eq!(r.time_signature.as_deref(), Some("3/4"));
             assert_eq!(r.downbeats, alone.downbeats);
-            assert_eq!(r.rhythmic_regularity, alone.rhythmic_regularity);
-            assert_eq!(r.rhythmic_regularity_label, alone.rhythmic_regularity_label);
-            assert_eq!(
-                r.rhythmic_regularity_confidence,
-                alone.rhythmic_regularity_confidence
-            );
-            assert_eq!(
-                r.rhythmic_regularity_candidates,
-                alone.rhythmic_regularity_candidates
-            );
         }
-    }
-
-    #[test]
-    fn rhythmic_regularity_abstains_on_drumless_audio_but_reports_confidence() {
-        // A pure tone has no percussive structure to distribute in a grid.
-        let y = sine(440.0, 22050, 20.0);
-        let config = AnalysisConfig {
-            features: Some(["rhythmic_regularity".to_string()].into_iter().collect()),
-            ..Default::default()
-        };
-        let result = analyze_signal(y.view(), 22050, &config).unwrap();
-        assert!(
-            result.rhythmic_regularity.is_none(),
-            "a drumless tone must not be scored: {:?}",
-            result.rhythmic_regularity
-        );
-        assert!(result.rhythmic_regularity_label.is_none());
-        assert!(result.rhythmic_regularity_candidates.is_none());
-        let confidence = result
-            .rhythmic_regularity_confidence
-            .expect("confidence is reported even when the measure abstains");
-        assert!(
-            (0.0..=1.0).contains(&confidence),
-            "confidence {confidence} out of range"
-        );
-        assert!(
-            confidence < 0.5,
-            "abstention must come with low confidence, got {confidence}"
-        );
-    }
-
-    #[test]
-    fn rhythmic_regularity_does_not_leak_the_groups_it_reads() {
-        let y = four_on_the_floor(22050, 128.0, 16);
-        let alone = AnalysisConfig {
-            features: Some(["rhythmic_regularity".to_string()].into_iter().collect()),
-            ..Default::default()
-        };
-        let result = analyze_signal(y.view(), 22050, &alone).unwrap();
-        assert!(result.rhythmic_regularity.is_some());
-        assert!(
-            result.onset_strength_bands.is_none() && result.onset_band_edges_hz.is_none(),
-            "onset bands are an internal input here, not a requested output"
-        );
-        assert!(
-            result.grid_stability.is_none()
-                && result.downbeats.is_none()
-                && result.grid_offset_sec.is_none(),
-            "the beat grid is an internal input here, not a requested output"
-        );
-
-        let co_requested = AnalysisConfig {
-            features: Some(
-                [
-                    "rhythmic_regularity".to_string(),
-                    "onset_bands".to_string(),
-                    "beatgrid".to_string(),
-                ]
-                .into_iter()
-                .collect(),
-            ),
-            ..Default::default()
-        };
-        let both = analyze_signal(y.view(), 22050, &co_requested).unwrap();
-        assert!(both.onset_strength_bands.is_some() && both.grid_stability.is_some());
-        assert_eq!(
-            both.rhythmic_regularity, result.rhythmic_regularity,
-            "emitting the inputs must not change the measurement"
-        );
     }
 
     fn fixture(name: &str) -> std::path::PathBuf {
@@ -7296,13 +6961,8 @@ mod tests {
         assert!(r.embedding.is_some(), "embedding");
         assert!(r.fingerprint.is_some(), "fingerprint");
         assert!(r.true_peak_db.is_some(), "loudness");
-        assert!(r.onset_strength_bands.is_some(), "onset_bands");
         assert!(r.hpss_percussive_ratio.is_some(), "hpss");
         assert!(r.rhythm_level_confidence.is_some(), "rhythm_levels");
-        assert!(
-            r.rhythmic_regularity_confidence.is_some(),
-            "rhythmic_regularity"
-        );
         // A mode-driven run records no feature list.
         assert!(r.provenance.requested_features.is_none());
 
@@ -9319,7 +8979,6 @@ mod tests {
                 "spectral_texture",
                 "tuning",
                 "key",
-                "onset_bands",
             ],
         ];
         for names in requests {

@@ -221,7 +221,8 @@ fn phase_means(beats: &[usize], env: ArrayView1<Float>, beats_per_bar: usize) ->
         .collect()
 }
 
-/// Detect downbeats from the low (kick) and low-mid (snare body) onset bands.
+/// Detect downbeats from the low (kick) and low-mid (snare body) onset
+/// envelopes.
 ///
 /// The loudest broadband accent of a bar is often the snare on beats two and
 /// four, so [`detect_downbeats`] tends to pick a back beat. Here the kick

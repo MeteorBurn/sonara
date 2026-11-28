@@ -3,21 +3,16 @@
 For every program folder in data/ (1_sonara, 2_mixed_in_key, 3_rekordbox,
 4_beat_this) and set (broken, straight) this writes <prog>-<set>.sqlite (tables
 run, fields, tracks, arrays) and <prog>-<set>.xlsx (per-track values, formatted).
-The input is json_<set>/ only, which is never modified. One exception: the JSON
-does not carry Sonara's onset_strength_bands, so they are copied from the
-existing sonara-<set>.sqlite.
+The input is json_<set>/ only, which is never modified.
 
 A Sonara revision run (--sonara-run <set>_<rev>, written by extract_reference.py
-as json_<name>/ + run-<name>.sqlite) builds only sonara-<name>.{sqlite,xlsx} in
-data/1_sonara/. Its tracks are read from json_<name>/ exactly like json_<set>/;
-its onset_strength_bands come from run-<name>.sqlite (arrays keyed by path,
-idx = tracks.playlist_idx + 1). Its run table keeps the baseline keys (set = the
-set prefix) and adds run_name. The bare names broken and straight are refused:
-they would overwrite the baseline tables.
+as json_<name>/) builds only sonara-<name>.{sqlite,xlsx} in data/1_sonara/. Its
+tracks are read from json_<name>/ exactly like json_<set>/. Its run table keeps
+the baseline keys (set = the set prefix) and adds run_name. The bare names
+broken and straight are refused: they would overwrite the baseline tables.
 
 A Sonara track whose analysis failed (status not ok) keeps its row, with no
-arrays and no onset_strength_bands; the run table's provenance comes from the
-first track that is ok.
+arrays; the run table's provenance comes from the first track that is ok.
 
 BPM fields are named the same for every program:
     bpm           the program's BPM rounded to 2 decimals
@@ -58,7 +53,6 @@ SETS = ("broken", "straight")
 RUN_NAME = re.compile(r"(broken|straight)_[A-Za-z0-9._-]+")   # --sonara-run: <set>_<rev>
 BPM_LO, BPM_HI = 79.0, 192.0
 AMBER = PatternFill("solid", fgColor="FCE8B2")
-GREEN = PatternFill("solid", fgColor="D9EAD3")
 BAND = PatternFill("solid", fgColor="EEF3F8")
 WHITE_LINE = Side(style="thin", color="FFFFFF")
 
@@ -98,58 +92,19 @@ def r2(x):
 # ---------------------------------------------------------------------------
 SONARA_COPY = ("bpm_confidence", "n_beats", "tempo_variability", "grid_offset_sec", "grid_stability",
                "time_signature", "time_signature_confidence", "meter_grid_offset_sec",
-               "meter_grid_stability", "rhythmic_regularity", "rhythmic_regularity_label",
-               "rhythmic_regularity_confidence", "meter_rhythmic_regularity",
-               "meter_rhythmic_regularity_label", "meter_rhythmic_regularity_confidence",
-               "duration_sec")
+               "meter_grid_stability", "duration_sec")
 SONARA_ARRAYS = {"beats": "<i4", "downbeats": "<i4", "meter_downbeats": "<i4",
                  "tempo_curve": "<f4", "onset_frames": "<i4"}
 SONARA_RUN_KEYS = ("sonara_version", "sonara_repo_head", "wheel_sha256", "playlist",
                    "playlist_sha256", "playlist_tracks", "last_started_at")
 
 
-def run_bands(db: Path) -> tuple[dict, dict]:
-    """onset_strength_bands of an extract_reference.py run database.
-
-    Returns ({idx: path}, {idx: (dtype, shape, data)}) with idx = tracks.playlist_idx + 1.
-    """
-    if not db.is_file():
-        sys.exit(f"{db} is missing: a revision run takes its onset_strength_bands from its run database")
-    wal = db.with_name(db.name + "-wal")
-    if wal.is_file() and wal.stat().st_size > 0:
-        sys.exit(f"{wal} is not empty: the run database has writes that are not checkpointed yet, and the "
-                 "read-only (immutable) open would skip them. Let extract_reference.py finish, or rerun it "
-                 "to close the database cleanly, then retry.")
-    # immutable: a read-only open of a WAL database would leave -wal/-shm files
-    con = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True)
-    found = con.execute(
-        "SELECT t.playlist_idx + 1, t.path, a.dtype, a.shape, a.data FROM arrays a "
-        "JOIN tracks t ON t.path = a.path WHERE a.name = 'onset_strength_bands'").fetchall()
-    con.close()
-    paths = {i: p for i, p, *_ in found}
-    if len(paths) != len(found):
-        sys.exit(f"{db}: several tracks share a playlist_idx; remove the replaced tracks' rows and rerun")
-    return paths, {i: (d, s, b) for i, _, d, s, b in found}
-
-
 def load_sonara(set_name: str, folder: Path, run_name: str | None = None):
     """Sonara tables of a set from json_<set>/, or of a revision run from json_<run_name>/."""
     jdir = folder / f"json_{run_name or set_name}"
     meta = read_meta(jdir)
-    if run_name is None:
-        bands_db = folder / f"sonara-{set_name}.sqlite"
-        if not bands_db.is_file():
-            sys.exit(f"{bands_db} is missing: it is the only copy of onset_strength_bands")
-        con = sqlite3.connect(f"file:{bands_db}?mode=ro&immutable=1", uri=True)
-        bands = {i: (d, s, b) for i, d, s, b in con.execute(
-            "SELECT idx, dtype, shape, data FROM arrays WHERE name = 'onset_strength_bands'")}
-        con.close()
-        band_paths = None
-    else:
-        if not any(jdir.glob("[0-9][0-9][0-9][0-9] - *.json")):
-            sys.exit(f"{jdir} holds no per-track JSON: run extract_reference.py --name {run_name} first")
-        bands_db = folder / f"run-{run_name}.sqlite"
-        band_paths, bands = run_bands(bands_db)
+    if run_name is not None and not any(jdir.glob("[0-9][0-9][0-9][0-9] - *.json")):
+        sys.exit(f"{jdir} holds no per-track JSON: run extract_reference.py --name {run_name} first")
     run, rows, arrays = None, [], {}
     for idx, t in track_files(jdir):
         prov = t.get("provenance") or {}
@@ -159,7 +114,6 @@ def load_sonara(set_name: str, folder: Path, run_name: str | None = None):
                    "schema_version": prov.get("schema_version"), "mode": prov.get("mode"),
                    "sample_rate": prov.get("sample_rate"), "hop_length": prov.get("hop_length"),
                    "bpm_min": prov.get("bpm_min"), "bpm_max": prov.get("bpm_max"),
-                   "onset_band_edges_hz": t.get("onset_band_edges_hz"),
                    "frame_to_sec": "sec = frame * hop_length / sample_rate"}
         row = {"idx": idx, "file_name": file_name(t["path"]), "path": t["path"], "status": t.get("status"),
                "bpm": r2(t.get("bpm")), "bpm_raw": t.get("bpm"), "bpm_unfolded": t.get("bpm_raw"),
@@ -167,32 +121,18 @@ def load_sonara(set_name: str, folder: Path, run_name: str | None = None):
         cands = t.get("bpm_candidates") or []
         for i in range(5):
             row[f"cand{i + 1}_bpm"], row[f"cand{i + 1}_score"] = cands[i] if i < len(cands) else (None, None)
-        for k in ("rhythmic_regularity_candidates", "meter_rhythmic_regularity_candidates"):
-            row[k] = None if t.get(k) is None else json.dumps(t[k], ensure_ascii=False)
         rows.append(row)
         if t.get("status") != "ok":
-            continue        # a failed track keeps its row; it has no arrays and needs no onset bands
+            continue        # a failed track keeps its row; it has no arrays
         arrays[idx] = {n: encode(t[n], d) for n, d in SONARA_ARRAYS.items() if isinstance(t.get(n), list)}
-        if idx not in bands:
-            sys.exit(f"no onset_strength_bands for {run_name or set_name} idx {idx} in {bands_db}")
-        if band_paths is not None and band_paths[idx] != t["path"]:
-            sys.exit(f"{run_name} idx {idx}: {bands_db.name} holds {band_paths[idx]}, the JSON {t['path']}")
-        arrays[idx]["onset_strength_bands"] = bands[idx]
-    if run_name is None:
-        run["source"] = f"{jdir.name}/ + onset_strength_bands from the previous {bands_db.name}"
-    else:
-        orphans = sorted(set(bands) - set(arrays))
-        if orphans:
-            sys.exit(f"{bands_db} has onset_strength_bands for idx {orphans[:10]} "
-                     f"({len(orphans)} tracks) with no JSON in {jdir}")
-        run["source"] = f"{jdir.name}/ + onset_strength_bands from {bands_db.name}"
+    run["source"] = f"{jdir.name}/"
     return run, rows, arrays
 
 
 SONARA = {
     "prefix": "sonara", "dir": P.SONARA_DIR, "load": load_sonara,
     "groups": {"Track": "1F4E78", "BPM": "2E75B6", "Tempo candidates": "5B9BD5", "Beat grid": "548235",
-               "Meter": "7F6000", "Rhythmic regularity": "7030A0", "File": "595959"},
+               "Meter": "7F6000", "File": "595959"},
     "columns": [
         ("idx", "Track", "bench playlist position (1-1000)", "0"),
         ("file_name", "Track", "file name", None),
@@ -211,26 +151,15 @@ SONARA = {
         ("time_signature_confidence", "Meter", "time signature confidence", "0.000"),
         ("meter_grid_offset_sec", "Meter", "meter grid start, s", "0.000"),
         ("meter_grid_stability", "Meter", "meter grid stability (0-1)", "0.000"),
-        ("rhythmic_regularity", "Rhythmic regularity", "regularity score; empty = measured, undecidable", "0.000"),
-        ("rhythmic_regularity_label", "Rhythmic regularity", "regular / irregular", None),
-        ("rhythmic_regularity_confidence", "Rhythmic regularity", "score confidence", "0.000"),
-        ("meter_rhythmic_regularity", "Rhythmic regularity", "same on the meter grid", "0.000"),
-        ("meter_rhythmic_regularity_label", "Rhythmic regularity", "regular / irregular", None),
-        ("meter_rhythmic_regularity_confidence", "Rhythmic regularity", "score confidence", "0.000"),
         ("duration_sec", "File", "duration, s", "0.00"),
         ("status", "File", "analysis status", None),
         ("path", "File", "file path", None),
-    ],
-    "sqlite_only": [
-        ("rhythmic_regularity_candidates", "Rhythmic regularity", "[[label, probability], ...] (JSON)"),
-        ("meter_rhythmic_regularity_candidates", "Rhythmic regularity", "same on the meter grid (JSON)"),
     ],
     "arrays": {
         "beats": ("frame", "beat frames"),
         "downbeats": ("frame", "downbeat frames"),
         "meter_downbeats": ("frame", "meter downbeat frames"),
         "tempo_curve": ("bpm", "tempo between adjacent beats (length n_beats - 1)"),
-        "onset_strength_bands": ("per frame", "onset envelope: 5 bands x frames (edges in run.onset_band_edges_hz)"),
         "onset_frames": ("frame", "onset frames"),
     },
     "notes": [("(amber bpm_unfolded)", "", "bpm_unfolded differs from bpm_raw: Sonara folded the tempo", "xlsx")],
@@ -291,7 +220,6 @@ MIK = {
         ("file_path_hash", "MIK", "Song.FilePathHash (MIK's key for the file)", None),
         ("path", "File", "Song.File, the path MIK analysed", None),
     ],
-    "sqlite_only": [],
     "arrays": {"segments_sec": ("sec", "EnergySegments [start, end] in seconds; boundaries lie on MIK's beat "
                                        "grid, most on bar lines")},
     "notes": [],
@@ -354,7 +282,6 @@ REKORDBOX = {
         ("rb_track_id", "File", "TrackID in the Rekordbox collection", None),
         ("path", "File", "Location, decoded", None),
     ],
-    "sqlite_only": [],
     "arrays": {"tempo_map": ("sec, bpm, beats, beat", "TEMPO markers [Inizio, Bpm, Metro numerator, Battito]; "
                                                        "beats of a segment are Inizio + k*60/Bpm until the next marker")},
     "notes": [("(amber rows)", "", "tempo_max differs from tempo_min: the Rekordbox grid changes tempo", "xlsx")],
@@ -420,7 +347,6 @@ BEAT_THIS = {
         ("status", "File", "ok = Beat This! returned beats", None),
         ("path", "File", "file Beat This! analysed", None),
     ],
-    "sqlite_only": [],
     "arrays": {"beats_sec": ("sec", "beat times (Beat This! output, multiples of 1/50 s)"),
                "downbeats_sec": ("sec", "downbeat times (Beat This! output, multiples of 1/50 s)")},
     "notes": [("(amber bpm_unfolded)", "", "bpm_unfolded differs from bpm_raw: the tempo was folded into 79-192",
@@ -444,10 +370,10 @@ def write_sqlite(path: Path, spec: dict, run: dict, rows: list[dict], arrays: di
                      for k, v in {**run, "built_at": now_utc(), "built_by": "build_tables.py"}.items()])
     con.execute("CREATE TABLE fields (name TEXT, table_name TEXT, grp TEXT, meaning TEXT)")
     con.executemany("INSERT INTO fields VALUES (?, 'tracks', ?, ?)",
-                    [(c, g, m) for c, g, m, _ in spec["columns"]] + list(spec["sqlite_only"]))
+                    [(c, g, m) for c, g, m, _ in spec["columns"]])
     con.executemany("INSERT INTO fields VALUES (?, 'arrays', 'Arrays', ?)",
                     [(n, f"{m}; unit: {u}") for n, (u, m) in spec["arrays"].items()])
-    cols = [c for c, *_ in spec["columns"]] + [c for c, *_ in spec["sqlite_only"]]
+    cols = [c for c, *_ in spec["columns"]]
     types = {c: ("INTEGER" if f == "0" else "REAL" if f else "TEXT") for c, _, _, f in spec["columns"]}
     col_defs = ", ".join(c + " " + types.get(c, "TEXT") for c in cols)
     con.execute(f"CREATE TABLE tracks ({col_defs}, PRIMARY KEY (idx))")
@@ -524,18 +450,12 @@ def write_xlsx(path: Path, set_name: str, spec: dict, run: dict, rows: list[dict
             ws.conditional_formatting.add(f"{L}3:{L}{last}", ColorScaleRule(
                 start_type="num", start_value=0, start_color="F8696B", mid_type="num", mid_value=0.5,
                 mid_color="FFEB84", end_type="num", end_value=1, end_color="63BE7B"))
-    for col in ("rhythmic_regularity_label", "meter_rhythmic_regularity_label"):
-        if col in letter:
-            L = letter[col]
-            ws.conditional_formatting.add(f"{L}3:{L}{last}", FormulaRule(formula=[f'{L}3="regular"'], fill=GREEN))
-            ws.conditional_formatting.add(f"{L}3:{L}{last}", FormulaRule(formula=[f'{L}3="irregular"'], fill=AMBER))
 
     wf = wb.create_sheet("Fields")
     wf.sheet_properties.tabColor = "548235"
     for j, h in enumerate(("Field", "Group", "Meaning", "Where"), 1):
         header_cell(wf, 1, j, h, "1F4E78")
     entries = ([(c, g, m, "xlsx + sqlite") for c, g, m, _ in columns]
-               + [(c, g, m, "sqlite only") for c, g, m in spec["sqlite_only"]]
                + [(n, "Arrays", f"{m}; unit: {u}", "sqlite, table arrays") for n, (u, m) in spec["arrays"].items()]
                + list(spec["notes"]))
     for i, e in enumerate(entries, 2):
@@ -582,7 +502,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--only", choices=tuple(PROGRAMS), action="append")
     ap.add_argument("--sonara-run", metavar="NAME",
-                    help="build only Sonara from a revision run: json_NAME/ + run-NAME.sqlite -> "
+                    help="build only Sonara from a revision run: json_NAME/ -> "
                          "sonara-NAME.{sqlite,xlsx}; NAME = broken_<rev> or straight_<rev>")
     ap.add_argument("--out-dir", help="write here instead of the program folders (for checks)")
     args = ap.parse_args()

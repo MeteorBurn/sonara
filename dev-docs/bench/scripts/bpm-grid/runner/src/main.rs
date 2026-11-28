@@ -4,8 +4,7 @@
 //! cargo run --release -- <playlist.txt> <out.tsv> [--idx idx.txt] [--bpm-min 79 --bpm-max 192 | --no-range] [--sr 22050]
 //! ```
 //! The playlist line number is the 1-based `idx`; `--idx` limits the run to the listed idx
-//! (one per line); `--no-range` passes no BPM range; `--regularity` adds the
-//! `rhythmic_regularity` score, label and confidence as three trailing columns; `--cascade`
+//! (one per line); `--no-range` passes no BPM range; `--cascade`
 //! writes the BPM-dependent fields instead (build with `--features aggression`);
 //! `--dump-envelopes <dir>` also writes each track's rhythm envelopes to `<dir>/<idx>.env`
 //! (build with `--features bench-internals`, format in `dump.rs`); `--replay-envelopes <dir>`
@@ -27,7 +26,7 @@ mod replay;
 fn main() {
     let mut pos = Vec::new();
     let (mut idx_file, mut lo, mut hi, mut sr) = (None, 79.0f32, 192.0f32, 22050u32);
-    let (mut cascade_mode, mut no_range, mut regularity) = (false, false, false);
+    let (mut cascade_mode, mut no_range) = (false, false);
     let mut dump_dir: Option<String> = None;
     let mut replay_dir: Option<String> = None;
     let mut it = std::env::args().skip(1);
@@ -39,7 +38,6 @@ fn main() {
             "--sr" => sr = it.next().unwrap().parse().unwrap(),
             "--cascade" => cascade_mode = true,
             "--no-range" => no_range = true,
-            "--regularity" => regularity = true,
             "--dump-envelopes" => dump_dir = it.next(),
             "--replay-envelopes" => replay_dir = it.next(),
             _ => pos.push(a),
@@ -67,8 +65,6 @@ fn main() {
     let paths: Vec<&Path> = lines.iter().map(|(_, l)| Path::new(l.as_str())).collect();
     let features: &[&str] = if cascade_mode {
         cascade::FEATURES
-    } else if regularity {
-        &["bpm", "beats", "beatgrid", "rhythmic_regularity"]
     } else {
         &["bpm", "beats", "beatgrid"]
     };
@@ -92,13 +88,10 @@ fn main() {
     };
     let mut tsv = String::from(if cascade_mode {
         cascade::HEADER
-    } else if regularity {
-        "idx\tstatus\tbpm\tbpm_raw\tconf\tcands\tbeats\tdownbeats\tregularity\tregularity_label\tregularity_conf\n"
     } else {
         "idx\tstatus\tbpm\tbpm_raw\tconf\tcands\tbeats\tdownbeats\n"
     });
     let join = |v: &[usize]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",");
-    let opt = |v: Option<f32>| v.map(|x| x.to_string()).unwrap_or_default();
     for ((idx, _), r) in lines.iter().zip(results.iter()) {
         match r {
             Ok(t) if cascade_mode => cascade::row(&mut tsv, *idx, t),
@@ -107,11 +100,6 @@ fn main() {
                 let down = t.downbeats.as_deref().map(join).unwrap_or_default();
                 let _ = write!(tsv, "{idx}\tok\t{}\t{}\t{}\t{}\t{}\t{down}", t.bpm, t.bpm_raw,
                     t.bpm_confidence, cands.join(";"), join(&t.beats));
-                if regularity {
-                    let _ = write!(tsv, "\t{}\t{}\t{}", opt(t.rhythmic_regularity),
-                        t.rhythmic_regularity_label.as_deref().unwrap_or(""),
-                        opt(t.rhythmic_regularity_confidence));
-                }
                 tsv.push('\n');
             }
             Err(e) => {

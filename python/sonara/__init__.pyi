@@ -175,7 +175,6 @@ def rms(*, y: Optional[AudioInput] = None, S: Optional[SpectrogramInput] = None,
 def onset_detect(*, y: Optional[AudioInput] = None, onset_envelope: Optional[ArrayLike] = None, sr: int = 22050, hop_length: int = 512, backtrack: bool = False, delta: float = 0.07, wait: int = 0) -> List[int]: ...
 def onset_strength(y: AudioInput, *, sr: int = 22050, hop_length: int = 512) -> NDArray[np.float32]: ...
 def onset_strength_method(y: AudioInput, *, sr: int = 22050, hop_length: int = 512, method: str = "spectral_flux") -> NDArray[np.float32]: ...
-def onset_strength_bands(y: NDArray[np.float32], *, sr: int = 22050, hop_length: int = 512, band_edges_hz: Optional[List[float]] = None) -> Tuple[NDArray[np.float32], List[float]]: ...
 def beat_track(*, y: Optional[AudioInput] = None, onset_envelope: Optional[ArrayLike] = None, sr: int = 22050, hop_length: int = 512, start_bpm: float = 120.0, tightness: float = 100.0, trim: bool = True, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None) -> Tuple[float, List[int]]: ...
 # The analysis result's `tempo_curve` is measured between sub-frame beat
 # positions: tempo_curve(result["beats"], smooth=5) does not reproduce it.
@@ -327,34 +326,6 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #   grid_offset_sec: float        — time (sec) of the first beat (grid anchor)
 #   downbeats:       List[int]    — frame indices of bar-starting beats
 #   grid_stability:  float        — 0..1, how rigidly beats fit a constant grid
-
-# --- multiband onset strength ---
-# Opt-in via features=["onset_bands"] or full mode. When computed, the
-# analyze_* result dict additionally contains:
-#   onset_band_edges_hz: List[float]        — inclusive lower/upper band edges
-#   onset_strength_bands: List[List[float]] — shape (n_bands, n_frames)
-
-# --- rhythmic regularity ---
-# Opt-in via features=["rhythmic_regularity"] or full mode. A deterministic DSP
-# measure of how straight the percussive pattern sits inside the metric grid —
-# not a model and not a genre classifier. When computed, all four keys are present:
-#   rhythmic_regularity:            Optional[float] — 0..1; 1.0 a straight
-#                                          #  house/techno pattern on the pulse
-#                                          #  lattice, 0.0 a syncopated /
-#                                          #  polyrhythmic / breakbeat one
-#   rhythmic_regularity_label:      Optional[str]   — "regular" | "irregular"
-#   rhythmic_regularity_confidence: float  — 0..1 quality of the rhythmic
-#                                          #  evidence, NOT a class probability
-#   rhythmic_regularity_candidates: Optional[List[Tuple[str, float]]]
-#                                          # both labels with their DSP scores,
-#                                          # ranked; complementary, not model
-#                                          # probabilities
-# ABSTENTION: on silence, ambient or drumless audio the measure reports its
-# confidence and sets the score, label and candidates to None. `None` therefore
-# means "measured, could not tell" — branch on the score being None, not on the
-# key being absent.
-# Requesting it internally computes the onset bands and beat grid it reads, but
-# does not emit them unless they are separately requested.
 
 # --- structure ---
 # Opt-in structural segmentation & energy curve. Requested via

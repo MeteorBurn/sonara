@@ -62,8 +62,8 @@ def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None,
 
     ``features`` selects features explicitly (overriding ``mode``). The opt-in
     features are computed by ``mode="full"`` or by naming them in ``features``;
-    ``compact`` and ``playlist`` leave them out: ``beatgrid``, ``onset_bands``,
-    ``rhythmic_regularity``, ``hpss``, ``structure``, ``embedding``,
+    ``compact`` and ``playlist`` leave them out: ``beatgrid``, ``hpss``,
+    ``structure``, ``embedding``,
     ``aggression``, ``fingerprint``, ``loudness``, ``native_dynamics``,
     ``amplitude_envelope``, ``stereo_field``, ``silence``, ``key_candidates``,
     ``vocalness``, ``instrumentalness``, ``mood``, and the file-only ``tags``.
