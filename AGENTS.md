@@ -6,7 +6,7 @@ Sonara is the MeteorBurn fork of `kkollsga/sonara`, a Rust MIR library with a fu
 
 - Keep project instructions in this root file. If a root `CLAUDE.md` is used, its only content is `@AGENTS.md`. Never add nested instruction files or let a workflow skill resync the two files.
 - Before editing, inspect `git status --short` and the relevant diff. Preserve unrelated work. If UTF-8 text looks corrupted in the console, check its codepoints before editing it.
-- Create branches, commit, push or open PRs only on explicit request, including when following a workflow skill. Never force-push `origin`, push to `upstream`, or publish this fork to crates.io or PyPI. When syncing upstream, use a merge commit and disable fast-forward.
+- Create branches, commit, push or open PRs only on explicit request, including when following a workflow skill. Never force-push `origin`, push to `upstream`, or publish this fork to crates.io or PyPI.
 - Never commit audio, generated benchmark output or sealed labels. At delivery, check for unexpected tracked changes and report what ran, what was skipped and why. Report passed mandatory checks in one line; name a check only when it failed or was skipped.
 - Never fit a descriptor's method, constants or code paths to the user's tracks or to a verification dataset to make a check pass. Parameter values must come from the method's literature or an established implementation; data may confirm a choice, never produce it. For every parameter, report its source, the data that picked it and the data that only confirmed it. When a result falls short, report the shortfall; never tune it away.
 
@@ -34,7 +34,7 @@ Sonara is the MeteorBurn fork of `kkollsga/sonara`, a Rust MIR library with a fu
 | Feature selection | Opt-in families such as `beatgrid` and `hpss` are computed by `full` mode or through `features=[...]`. `compact` and `playlist` must never enable them. |
 | Stored results | Additive fields use per-feature freshness. On abstention, keep confidence and store `None`; a stored `None` score means the measurement was undecidable. |
 | Packaging or release | Change versions only during release, together in `sonara/Cargo.toml`, `sonara-python/Cargo.toml` and `pyproject.toml`. Wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. The fork pins Symphonia to `=0.6.1` and uses a patched vendored Hound. Update `BUILD-METADATA.md` only for a published fork release. |
-| Adding files | Follow upstream layout for code, bindings and tests. Keep the library description in `README.md`, user documentation in `docs/` and `docs/ru/`, and shipped changes in `CHANGELOG.md`. Put fork development materials in `dev-docs/`, including plans and benchmark harnesses with their datasets. Never introduce `locals/` or a root `benchmarks/`. |
+| Adding files | Keep the library description in `README.md`, user documentation in `docs/` and `docs/ru/`, and shipped changes in `CHANGELOG.md`. Put fork development materials in `dev-docs/`, including plans and benchmark harnesses with their datasets. Never introduce `locals/` or a root `benchmarks/`. |
 
 ## Choosing checks
 
