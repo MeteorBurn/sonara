@@ -1665,7 +1665,7 @@ mod tests {
     fn test_plp_basic() {
         let y = click_train(22050, 2.0, 120.0);
         let pulse = plp(y.view(), 22050, 512, 30.0, 300.0).unwrap();
-        assert!(pulse.len() > 0);
+        assert!(!pulse.is_empty());
     }
 
     #[test]

@@ -380,7 +380,7 @@ fn accuracy_chroma_a440() {
     // Allow ±1 bin tolerance (mel-to-chroma mapping is approximate)
     let a_bin = 9;
     let dist =
-        ((max_bin as i32 - a_bin as i32).abs()).min(12 - (max_bin as i32 - a_bin as i32).abs());
+        ((max_bin as i32 - a_bin).abs()).min(12 - (max_bin as i32 - a_bin).abs());
     assert!(
         dist <= 1,
         "Strongest chroma bin {} should be near A (bin 9), got chroma: {:?}",
@@ -416,7 +416,7 @@ fn accuracy_chroma_c_major() {
         .iter()
         .filter(|&&b| {
             expected.iter().any(|&e| {
-                let d = ((b as i32 - e as i32).abs()).min(12 - (b as i32 - e as i32).abs());
+                let d = ((b as i32 - e).abs()).min(12 - (b as i32 - e).abs());
                 d <= 1
             })
         })
@@ -684,7 +684,7 @@ fn accuracy_perceptual_dfa_returns_value() {
     let r = sonara::analyze::analyze_signal(y.view(), 22050, &sonara::analyze::playlist()).unwrap();
     let d = r.danceability.unwrap();
     assert!(
-        d >= 0.0 && d <= 1.0,
+        (0.0..=1.0).contains(&d),
         "DFA danceability should be in [0,1], got {}",
         d
     );

@@ -125,7 +125,7 @@ pub fn vqt(
         octave_results.push((oct_result, n_frames));
 
         // Downsample for next octave (lower frequencies)
-        if oct + 1 < n_octaves && hop_current % 2 == 0 {
+        if oct + 1 < n_octaves && hop_current.is_multiple_of(2) {
             // Simple 2x downsampling: take every other sample
             // (proper anti-alias filtering via resample would be better)
             let n = y_current.len();
@@ -561,7 +561,7 @@ mod tests {
         let c = cqt(y.view(), 22050, 512, Some(220.0), 24, 12, 1.0).unwrap();
         let y_rec = icqt(c.view(), 22050, 512, Some(220.0), 12, 1.0).unwrap();
         // Should produce a signal (may not be exact reconstruction)
-        assert!(y_rec.len() > 0);
+        assert!(!y_rec.is_empty());
         let energy: Float = y_rec.mapv(|v| v * v).sum();
         assert!(energy > 0.0, "reconstructed signal should have energy");
     }

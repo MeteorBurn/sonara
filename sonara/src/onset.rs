@@ -711,7 +711,7 @@ mod tests {
     fn test_onset_strength_shape() {
         let y = sine(440.0, 22050, 1.0);
         let env = onset_strength(y.view(), 22050, 512).unwrap();
-        assert!(env.len() > 0);
+        assert!(!env.is_empty());
     }
 
     #[test]
@@ -855,7 +855,7 @@ mod tests {
             OnsetMethod::Complex,
         ] {
             let env = onset_strength_method(y.view(), 22050, 512, method).unwrap();
-            assert!(env.len() > 0, "method {:?} produced empty envelope", method);
+            assert!(!env.is_empty(), "method {:?} produced empty envelope", method);
             // Each method should produce non-zero values for a click train
             let max = env.iter().copied().fold(0.0_f32, Float::max);
             assert!(max > 0.0, "method {:?} max={max}, expected >0", method);

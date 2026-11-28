@@ -40,7 +40,7 @@ pub fn mel_to_stft(
 
     for _ in 0..n_iter {
         // Gradient: 2 * mel_fb^T @ (mel_fb @ X - M)
-        let residual = mel_fb.dot(&x) - &m;
+        let residual = mel_fb.dot(&x) - m;
         let grad = mel_fb.t().dot(&residual);
 
         // Update with non-negativity projection
@@ -151,7 +151,7 @@ mod tests {
     fn test_mel_to_audio_produces_signal() {
         let m = Array2::from_shape_fn((40, 20), |(i, j)| ((i + j) as Float * 0.1).max(0.001));
         let y = mel_to_audio(m.view(), 22050.0, 2048, 512, 10).unwrap();
-        assert!(y.len() > 0);
+        assert!(!y.is_empty());
         let energy: Float = y.mapv(|v| v * v).sum();
         assert!(energy > 0.0);
     }

@@ -846,9 +846,11 @@ pub(crate) fn validated_zero_crossing_rate(y: ndarray::ArrayView1<Float>) -> Res
 /// Use `AnalysisMode::Compact` for fast scanning, `Playlist` for music discovery
 /// and playlist generation, or `Full` for comprehensive analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum AnalysisMode {
     /// Core signal features only: tempo, beats, onsets, RMS, centroid, ZCR,
     /// dynamic range. (~3ms per 10s track)
+    #[default]
     Compact,
     /// All features for playlist generation: adds spectral bandwidth/rolloff/
     /// flatness/contrast, MFCCs, chroma, plus perceptual features (energy,
@@ -881,11 +883,6 @@ impl AnalysisMode {
     }
 }
 
-impl Default for AnalysisMode {
-    fn default() -> Self {
-        Self::Compact
-    }
-}
 
 /// How a feature's value could be reproduced without re-running a full
 /// analysis — the coarse dependency classification behind
@@ -3404,10 +3401,10 @@ fn analyze_signal_inner(
         let mut frame_results: Vec<FrameResult> = if n_frames >= PARALLEL_THRESHOLD {
             (base..end)
                 .into_par_iter()
-                .map(|t| compute_frame(t))
+                .map(&compute_frame)
                 .collect()
         } else {
-            (base..end).map(|t| compute_frame(t)).collect()
+            (base..end).map(&compute_frame).collect()
         };
         // The median over time looks ahead: the stream holds each frame back
         // until its window is complete, across chunks and at the track's end.
@@ -4292,7 +4289,7 @@ fn analyze_signal_inner(
     // the key fields when key/valence was actually requested (no mood leakage).
     let emit_key = wants_key || wants_valence;
     let key = if emit_key {
-        key_result.as_ref().map(|kr| perceptual::format_key(kr))
+        key_result.as_ref().map(perceptual::format_key)
     } else {
         None
     };
@@ -7197,8 +7194,8 @@ mod tests {
     fn test_silence_offsets_leading_trailing() {
         // 65 silent frames, 100 loud, 97 silent → 1.5s lead, 2.25s trail (approx).
         let mut rms = vec![0.0_f32; 65];
-        rms.extend(std::iter::repeat(0.5).take(100));
-        rms.extend(std::iter::repeat(0.0).take(97));
+        rms.extend(std::iter::repeat_n(0.5, 100));
+        rms.extend(std::iter::repeat_n(0.0, 97));
         let (lead, trail) = silence_offsets(&rms, SR, HOP, -60.0);
         assert!(
             (lead - 65.0 * SPF).abs() < SPF,
@@ -7243,9 +7240,9 @@ mod tests {
         // 30 silent, 1 loud click, 30 silent, then 100 sustained loud, then silent.
         let mut rms = vec![0.0_f32; 30];
         rms.push(0.9); // isolated click
-        rms.extend(std::iter::repeat(0.0).take(30));
-        rms.extend(std::iter::repeat(0.5).take(100));
-        rms.extend(std::iter::repeat(0.0).take(20));
+        rms.extend(std::iter::repeat_n(0.0, 30));
+        rms.extend(std::iter::repeat_n(0.5, 100));
+        rms.extend(std::iter::repeat_n(0.0, 20));
         let (lead, _trail) = silence_offsets(&rms, SR, HOP, -60.0);
         // Sustained audio starts at frame 61, not at the click (frame 30).
         assert!(
@@ -7418,7 +7415,7 @@ mod tests {
         assert!(rc.energy_curve.is_none());
         // Opt-in via features=["structure"] turns it on.
         let rs = analyze_signal(y.view(), 22050, &structure_config()).unwrap();
-        assert!(rs.energy_curve.as_ref().unwrap().len() > 0);
+        assert!(!rs.energy_curve.as_ref().unwrap().is_empty());
         assert!(rs.segments.is_some());
         assert!(rs.energy_curve_hop_sec.unwrap() > 0.0);
         let lvl = rs.energy_level.unwrap();
@@ -7543,7 +7540,7 @@ mod tests {
         let v = r
             .vocalness
             .expect("vocalness must be Some (extended pass runs for it)");
-        assert!(v >= 0.0 && v <= 1.0 && v.is_finite(), "vocalness {}", v);
+        assert!((0.0..=1.0).contains(&v) && v.is_finite(), "vocalness {}", v);
     }
 
     #[test]

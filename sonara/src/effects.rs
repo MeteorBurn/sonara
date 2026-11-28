@@ -386,7 +386,7 @@ mod tests {
             y[i] = 0.5 * (i as Float * 0.1).sin();
         }
         let intervals = split(y.view(), 40.0, 2048, 512).unwrap();
-        assert!(intervals.len() >= 1, "should find at least 1 segment");
+        assert!(!intervals.is_empty(), "should find at least 1 segment");
     }
 
     #[test]
@@ -424,7 +424,7 @@ mod tests {
         // Drop segments shorter than 0.5s
         let filtered =
             split_with_constraints(y.view(), sr, 40.0, 2048, 512, None, Some(0.5)).unwrap();
-        assert!(filtered.len() >= 1, "long burst should survive");
+        assert!(!filtered.is_empty(), "long burst should survive");
     }
 
     #[test]

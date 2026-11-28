@@ -216,13 +216,13 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../python/sonara/models/vocalness_v2.json"
         );
-        match std::fs::read_to_string(py_copy) {
-            Ok(py_json) => assert_eq!(
+        // In the vendored-crate layout python/ is not present and the check is skipped.
+        if let Ok(py_json) = std::fs::read_to_string(py_copy) {
+            assert_eq!(
                 py_json, BUNDLED_JSON,
                 "sonara/models/vocalness_v2.json and \
                  python/sonara/models/vocalness_v2.json have diverged"
-            ),
-            Err(_) => {} // vendored-crate layout: python/ not present
+            );
         }
     }
 

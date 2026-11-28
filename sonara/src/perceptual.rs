@@ -588,10 +588,10 @@ mod tests {
     fn test_energy_range() {
         // Extreme low
         let low = energy(0.0, 0.0, 0.0, 0.0);
-        assert!(low >= 0.0 && low <= 1.0);
+        assert!((0.0..=1.0).contains(&low));
         // Extreme high
         let high = energy(1.0, 10000.0, 20.0, 8000.0);
-        assert!(high >= 0.0 && high <= 1.0);
+        assert!((0.0..=1.0).contains(&high));
     }
 
     #[test]
@@ -648,7 +648,7 @@ mod tests {
         });
         let d = danceability_dfa(y.view(), 22050);
         assert!(
-            d >= 0.0 && d <= 1.0,
+            (0.0..=1.0).contains(&d),
             "DFA danceability should be in [0,1], got {}",
             d
         );
@@ -961,8 +961,8 @@ mod tests {
     fn test_acousticness_range() {
         let low = acousticness(1.0, 11025.0, 4000.0, 10.0);
         let high = acousticness(0.0, 500.0, 400.0, 0.0);
-        assert!(low >= 0.0 && low <= 1.0);
-        assert!(high >= 0.0 && high <= 1.0);
+        assert!((0.0..=1.0).contains(&low));
+        assert!((0.0..=1.0).contains(&high));
     }
 
     #[test]

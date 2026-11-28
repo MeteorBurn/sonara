@@ -156,7 +156,7 @@ mod tests {
         assert_abs_diff_eq!(intervals[0], 1.0, epsilon = 1e-5);
         // All should be in [1, 2)
         for &v in intervals.iter() {
-            assert!(v >= 1.0 && v < 2.0);
+            assert!((1.0..2.0).contains(&v));
         }
         // Should contain the perfect fifth 3/2 = 1.5
         assert!(intervals.iter().any(|&v| (v - 1.5).abs() < 1e-10));
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(intervals.len(), 7);
         // All should be in [1, 2)
         for &v in intervals.iter() {
-            assert!(v >= 0.99 && v < 2.01, "interval {v} out of [1, 2)");
+            assert!((0.99..2.01).contains(&v), "interval {v} out of [1, 2)");
         }
         // First should be 1.0 (unison)
         assert!(

@@ -25,8 +25,8 @@ fn main() {
     let mut err_count = 0usize;
 
     println!(
-        "{:<5} {:>6} {:>7} {:>7} {:>5} {:>5} {:>5} {:>5} {:>12} {:>6}  {}",
-        "#", "BPM", "LUFS", "Energy", "Dance", "Val", "Acou", "DynRg", "Key", "Dur", "File"
+        "{:<5} {:>6} {:>7} {:>7} {:>5} {:>5} {:>5} {:>5} {:>12} {:>6}  File",
+        "#", "BPM", "LUFS", "Energy", "Dance", "Val", "Acou", "DynRg", "Key", "Dur"
     );
     println!("{}", "-".repeat(110));
 

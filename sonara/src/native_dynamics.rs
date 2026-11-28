@@ -388,7 +388,7 @@ mod tests {
         let mut amp = Vec::new();
         for &(dbfs, secs) in segments {
             let len = (secs * sr as f64).round() as usize;
-            amp.extend(std::iter::repeat(10f64.powf(dbfs / 20.0)).take(len));
+            amp.extend(std::iter::repeat_n(10f64.powf(dbfs / 20.0), len));
         }
         Array2::from_shape_fn((n_ch, amp.len()), |(_, i)| {
             let ph = 2.0 * std::f64::consts::PI * 1000.0 * i as f64 / sr as f64;

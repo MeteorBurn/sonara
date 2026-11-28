@@ -258,7 +258,7 @@ pub fn detect_downbeats_low_mid(
             .fold((0usize, Float::NEG_INFINITY), |best, (i, &v)| if v > best.1 { (i, v) } else { best })
             .0
     };
-    let phase = if bpb % 2 == 0 {
+    let phase = if bpb.is_multiple_of(2) {
         let half = bpb / 2;
         let pairs: Vec<Float> = (0..half).map(|p| kick[p] + kick[p + half]).collect();
         let p = argmax(&pairs);

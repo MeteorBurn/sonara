@@ -220,7 +220,7 @@ fn median(mut v: Vec<Float>) -> Float {
     }
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let m = v.len() / 2;
-    if v.len() % 2 == 0 {
+    if v.len().is_multiple_of(2) {
         (v[m - 1] + v[m]) / 2.0
     } else {
         v[m]
@@ -411,8 +411,8 @@ fn main() {
     offenders.sort_by(|a, b| b.abs_err.unwrap().partial_cmp(&a.abs_err.unwrap()).unwrap());
     println!("\n=== Worst offenders (top {} by BPM error) ===", args.top);
     println!(
-        "{:>8} {:>8} {:>8} {:>6}  {:<20} {:<20} {}",
-        "ref", "detected", "abs_err", "flag", "key_ref", "key_det", "file"
+        "{:>8} {:>8} {:>8} {:>6}  {:<20} {:<20} file",
+        "ref", "detected", "abs_err", "flag", "key_ref", "key_det"
     );
     for r in offenders.iter().take(args.top) {
         let rf = r.bpm_ref.unwrap();

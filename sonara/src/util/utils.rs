@@ -610,7 +610,7 @@ mod tests {
         let r = array![3.0, 2.0, 1.0];
         let mask = softmask(x.view(), r.view(), 1.0).unwrap();
         for &v in mask.iter() {
-            assert!(v >= 0.0 && v <= 1.0);
+            assert!((0.0..=1.0).contains(&v));
         }
     }
 

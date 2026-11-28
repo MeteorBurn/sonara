@@ -71,18 +71,19 @@ pub fn yin(
         // First pass: find the first local minimum below threshold
         for tau in tau_min..=max_tau {
             // Check if this is a local minimum
-            if cmndf[tau] < cmndf[tau.saturating_sub(1)] && cmndf[tau] <= cmndf[tau + 1] {
-                if cmndf[tau] < trough_threshold {
-                    // Parabolic interpolation for sub-sample accuracy
-                    let (refined_tau, _) = parabolic_interpolation(&cmndf, tau);
-                    if refined_tau > 0.0 {
-                        f0[t] = sr_f / refined_tau;
-                    } else {
-                        f0[t] = sr_f / tau as Float;
-                    }
-                    best_tau = tau;
-                    break;
+            if cmndf[tau] < cmndf[tau.saturating_sub(1)]
+                && cmndf[tau] <= cmndf[tau + 1]
+                && cmndf[tau] < trough_threshold
+            {
+                // Parabolic interpolation for sub-sample accuracy
+                let (refined_tau, _) = parabolic_interpolation(&cmndf, tau);
+                if refined_tau > 0.0 {
+                    f0[t] = sr_f / refined_tau;
+                } else {
+                    f0[t] = sr_f / tau as Float;
                 }
+                best_tau = tau;
+                break;
             }
             if cmndf[tau] < best_val {
                 best_val = cmndf[tau];
@@ -601,7 +602,7 @@ mod tests {
         let y = sine_signal(440.0, 22050, 2.0);
         // Use a large frame to capture multiple periods of 440 Hz
         let f0 = yin(y.view(), 80.0, 2000.0, 22050, 4096, None, 0.5).unwrap();
-        assert!(f0.len() > 0);
+        assert!(!f0.is_empty());
 
         // Find frames where we got a valid estimate
         let valid: Vec<Float> = f0
@@ -631,7 +632,7 @@ mod tests {
         let f0 = yin(y.view(), 80.0, 2000.0, 22050, 2048, None, 0.3).unwrap();
         // All frames should have the same f0 (silence has no clear pitch)
         // The important thing is it doesn't crash
-        assert!(f0.len() > 0);
+        assert!(!f0.is_empty());
     }
 
     #[test]
@@ -643,7 +644,7 @@ mod tests {
         assert_eq!(f0.len(), voiced_prob.len());
 
         // pYIN should return arrays of the correct length
-        assert!(f0.len() > 0);
+        assert!(!f0.is_empty());
         // Voiced probability should have some non-zero values for a pure tone
         let max_prob = voiced_prob.iter().copied().fold(0.0_f32, Float::max);
         assert!(
@@ -668,7 +669,7 @@ mod tests {
                 .filter(|&&f| (f - 440.0).abs() < 50.0)
                 .count();
             assert!(
-                close_to_440 > 0 || valid_f0.len() > 0,
+                close_to_440 > 0 || !valid_f0.is_empty(),
                 "pyin should find some pitch estimates, got {} voiced frames",
                 valid_f0.len()
             );

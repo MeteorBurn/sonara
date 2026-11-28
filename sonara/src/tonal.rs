@@ -347,7 +347,7 @@ pub fn chords_from_frames(hpcp: ArrayView2<Float>, segment_frames: usize) -> Vec
     }
 
     let seg_len = segment_frames.max(1);
-    let n_segments = (n_frames + seg_len - 1) / seg_len;
+    let n_segments = n_frames.div_ceil(seg_len);
     let mut chords = Vec::with_capacity(n_segments);
 
     for s in 0..n_segments {

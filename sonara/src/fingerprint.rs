@@ -331,7 +331,7 @@ pub fn decode_base64(s: &str) -> Option<Vec<u32>> {
     }
     let s = s.trim();
     let raw = s.as_bytes();
-    if raw.len() % 4 != 0 {
+    if !raw.len().is_multiple_of(4) {
         return None;
     }
     let mut bytes = Vec::with_capacity(raw.len() / 4 * 3);

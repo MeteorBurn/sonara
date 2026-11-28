@@ -596,7 +596,7 @@ mod tests {
                     bw.push(2500.0);
                     // broadband spectrum
                     mel_cols.push((0..n_mels).map(|m| -10.0 - m as Float).collect());
-                    if frame % 10 == 0 {
+                    if frame.is_multiple_of(10) {
                         onsets.push(frame);
                     }
                 } else {
@@ -609,7 +609,7 @@ mod tests {
                             .map(|m| if m < 2 { -20.0 } else { -70.0 })
                             .collect(),
                     );
-                    if frame % 40 == 0 {
+                    if frame.is_multiple_of(40) {
                         onsets.push(frame);
                     }
                 }
@@ -750,7 +750,7 @@ mod tests {
         while e <= 1.0 {
             let lvl = energy_level_from_energy(e);
             assert!(lvl >= prev, "level dropped at e={}", e);
-            assert!(lvl >= 1 && lvl <= 10, "level {} out of range", lvl);
+            assert!((1..=10).contains(&lvl), "level {} out of range", lvl);
             prev = lvl;
             e += 0.01;
         }

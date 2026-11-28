@@ -199,7 +199,7 @@ const THAAT_DEGREES: [[usize; 7]; 10] = [
 
 /// Convert a melakarta number (1-72) to svara names.
 pub fn mela_to_svara(mela: usize) -> Result<Vec<String>> {
-    if mela < 1 || mela > 72 {
+    if !(1..=72).contains(&mela) {
         return Err(SonaraError::InvalidParameter {
             param: "mela",
             reason: format!("melakarta number must be 1-72, got {mela}"),
@@ -217,7 +217,7 @@ pub fn mela_to_svara(mela: usize) -> Result<Vec<String>> {
 
 /// Convert a melakarta number to scale degrees.
 pub fn mela_to_degrees(mela: usize) -> Result<Vec<usize>> {
-    if mela < 1 || mela > 72 {
+    if !(1..=72).contains(&mela) {
         return Err(SonaraError::InvalidParameter {
             param: "mela",
             reason: format!("melakarta number must be 1-72, got {mela}"),

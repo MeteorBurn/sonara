@@ -8,8 +8,8 @@ use std::f32::consts::PI;
 use std::path::Path;
 
 #[cfg(test)]
-use ndarray::s;
-use ndarray::{Array1, Array2, ArrayView1, Axis};
+use ndarray::{s, Array2};
+use ndarray::{Array1, ArrayView1, Axis};
 
 use crate::error::{Result, SonaraError};
 use crate::types::{AudioBuffer, Float};
@@ -112,8 +112,6 @@ pub fn load_with_tags(
             ),
         });
     }
-
-    let native_sr = native_sr;
 
     // Apply offset and duration
     let offset_samples = (offset * native_sr as Float) as usize;
@@ -642,10 +640,8 @@ fn merge_tags(t: &mut TrackTags, tags: &[symphonia::core::meta::Tag]) {
                         t.original_year = Some(u32::from(*value));
                     }
                 }
-                StandardTag::TrackNumber(value) => {
-                    if t.track_no.is_none() {
-                        t.track_no = u32::try_from(*value).ok();
-                    }
+                StandardTag::TrackNumber(value) if t.track_no.is_none() => {
+                    t.track_no = u32::try_from(*value).ok();
                 }
                 _ => {}
             }
@@ -1362,7 +1358,7 @@ mod tests {
         assert_eq!(y.len(), 22050);
         // Values should be in [-1, 1]
         for &v in y.iter() {
-            assert!(v >= -1.01 && v <= 1.01);
+            assert!((-1.01..=1.01).contains(&v));
         }
     }
 
@@ -1391,7 +1387,7 @@ mod tests {
         let zc = zero_crossings(y.view(), 0.0);
         let count: usize = zc.iter().filter(|&&v| v).count();
         // 10 cycles → ~20 zero crossings
-        assert!(count >= 18 && count <= 22, "got {count} crossings");
+        assert!((18..=22).contains(&count), "got {count} crossings");
     }
 
     #[test]

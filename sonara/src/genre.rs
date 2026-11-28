@@ -931,13 +931,13 @@ mod tests {
         // Zero weights + bias [0, 2] → logits [0, 2] regardless of input.
         // softmax([0, 2]) = [1/(1+e^2), e^2/(1+e^2)] ≈ [0.1192, 0.8808].
         let m = from_json_str(&two_class_json(crate::similarity::SIMILARITY_VERSION)).unwrap();
-        let (label, conf) = m.predict(&vec![0.5; EMBEDDING_DIM]);
+        let (label, conf) = m.predict(&[0.5; EMBEDDING_DIM]);
         assert_eq!(label, "b");
         let expected = (2.0_f32).exp() / (1.0 + (2.0_f32).exp());
         assert!((conf - expected).abs() < 1e-5, "conf {conf} vs {expected}");
         assert!(conf > 0.5 && conf <= 1.0);
         // Input-independent: any embedding gives the same winner + confidence.
-        let (l2, c2) = m.predict(&vec![-3.0; EMBEDDING_DIM]);
+        let (l2, c2) = m.predict(&[-3.0; EMBEDDING_DIM]);
         assert_eq!(l2, "b");
         assert!((c2 - conf).abs() < 1e-6);
     }
@@ -960,7 +960,7 @@ mod tests {
         );
         let m = from_json_str(&json).unwrap();
 
-        let (label, conf) = m.predict(&vec![0.0; EMBEDDING_DIM]);
+        let (label, conf) = m.predict(&[0.0; EMBEDDING_DIM]);
 
         assert_eq!(label, "first");
         assert!((conf - 0.5).abs() < 1e-6);
@@ -986,7 +986,7 @@ mod tests {
         );
         let m = from_json_str(&json).unwrap();
         // Hidden = relu([1, 0]) = [1, 0]. Output logits = [3*1, 0] = [3, 0].
-        let (label, conf) = m.predict(&vec![0.0; EMBEDDING_DIM]);
+        let (label, conf) = m.predict(&[0.0; EMBEDDING_DIM]);
         assert_eq!(label, "x");
         let expected = (3.0_f32).exp() / ((3.0_f32).exp() + 1.0);
         assert!((conf - expected).abs() < 1e-5);

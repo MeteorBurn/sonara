@@ -92,6 +92,7 @@ const MAX_PRECISION_ABS_ERR: Float = 0.03;
 ///     errors dominate and this trade wins; genuinely
 ///     slow material with dense offbeat hats needs `bpm_max` or beat-grid
 ///     regularity scoring (planned) to disambiguate.
+///
 /// TRIM this list (and un-ignore the per-case tests) as the detector improves.
 const KNOWN_FAILING: &[(Float, Pattern)] = &[
     (60.0, Pattern::KickOffbeatHats),
@@ -310,7 +311,7 @@ fn median(mut v: Vec<Float>) -> Float {
     }
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let m = v.len() / 2;
-    if v.len() % 2 == 0 {
+    if v.len().is_multiple_of(2) {
         (v[m - 1] + v[m]) / 2.0
     } else {
         v[m]
@@ -403,6 +404,8 @@ fn print_metrics(label: &str, cases: &[CaseResult]) {
 ///   - octave-error rate == 0
 ///   - median absolute BPM error <= `MAX_MEDIAN_ABS_ERR`
 #[test]
+// MAX_OCTAVE_ERRORS is a tunable budget that is currently 0.
+#[allow(clippy::absurd_extreme_comparisons)]
 fn bpm_accuracy_report() {
     let results = run_suite();
 

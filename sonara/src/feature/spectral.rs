@@ -765,7 +765,7 @@ mod tests {
         let ch = chroma_stft(Some(y.view()), None, 22050.0, 2048, 512, 12, 0.0).unwrap();
         for &v in ch.iter() {
             assert!(
-                v >= 0.0 && v <= 1.0 + 1e-10,
+                (0.0..=1.0 + 1e-10).contains(&v),
                 "chroma should be in [0, 1], got {v}"
             );
         }
@@ -816,7 +816,7 @@ mod tests {
         // White noise should have high flatness
         let y_noise = Array1::from_shape_fn(11025, |i| {
             // Simple deterministic "noise"
-            ((i as Float * 1.618033).sin() + (i as Float * 2.71828).cos()) * 0.5
+            ((i as Float * 1.618033).sin() + (i as Float * std::f64::consts::E as Float).cos()) * 0.5
         });
         let flat_noise =
             spectral_flatness(Some(y_noise.view()), None, 2048, 512, 1e-10, 2.0).unwrap();

@@ -75,15 +75,15 @@
     },
     {
       "path": "sonara/src/core/audio.rs",
-      "base_sha256": "d44274bb3282bbf21187f238aced0e90ce6629006ced42e65c5ff7dff4c0fe4e",
-      "head_sha256": "473330259670b2e6f0a9e7147360a318b731d9cb958da8f5a7d9c546970b7dfd",
-      "reason": "the in-buffer downmix moves into downmix_interleaved and decode_interleaved is visible to the crate (2026-11-28): analyze_file measures the channels on a view of the decoder's buffer and then mixes down in place, and the channel loader load_channels_with_tags, which the library no longer calls, is removed; no sample value changes. EBU Tech 3341/3342 set (70 files) and ITU-R BS.2217 (49 files) within tolerance; on 60 real tracks in three configurations the loudness fields equal the former ebur128_* values bit for bit, only dimension 39 of the embedding follows, and every other field is unchanged"
+      "base_sha256": "473330259670b2e6f0a9e7147360a318b731d9cb958da8f5a7d9c546970b7dfd",
+      "head_sha256": "f1eee125c40de6a0a3e272f4258266c4af3a3860eceb4fd0d783995799645d7c",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
       "path": "sonara/src/native_dynamics.rs",
-      "base_sha256": "b292999aa13b533367a5d77eb4a3be3f73e667ac14baa04381e67855b71030a9",
-      "head_sha256": "5cbfae5bdc0b32f6519e4440dca0eb55fb5228dbd653d7b53a12637c5eff4187",
-      "reason": "ebur128 also returns the short-term curve (3 s window, 1 s hop), measures the mono mix as one channel past six channels and skips the true peak when the loudness group is not requested (2026-11-28). EBU Tech 3341/3342 set (70 files) and ITU-R BS.2217 (49 files) within tolerance; on 60 real tracks in three configurations the loudness fields equal the former ebur128_* values bit for bit, only dimension 39 of the embedding follows, and every other field is unchanged"
+      "base_sha256": "5cbfae5bdc0b32f6519e4440dca0eb55fb5228dbd653d7b53a12637c5eff4187",
+      "head_sha256": "fb4489616ac0f92c17e2f18e5cfaea40ff667140cc97355fd5fe7a4c987e3314",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
       "path": "tests/python/test_native_dynamics.py",
@@ -129,15 +129,15 @@
     },
     {
       "path": "sonara/src/feature/rhythm.rs",
-      "base_sha256": "fa117e91244a5b95cadde6aa71be473b7cae848d8452f81197b23acc6e7f0694",
-      "head_sha256": "276c871b87c2aa5d7de152b64c10da9b3f82cb197e5609efe1e5ebb04bca1257",
-      "reason": "metrogram locates each bin's subharmonic once per ratio instead of once per frame (2026-11-26): the same arithmetic in the same order, pinned by a unit test that requires exact equality with the per-frame formula. New public meter_from_beats (2026-11-27): the duple-or-triple decision of Gouyon and Herrera (AES 114, 2003) from the recurrence of beat-segment descriptors; the pipeline's time_signature now comes from it instead of metrogram and detect_time_signature, which are untouched. Tempo code is untouched: on 60 real tracks only time_signature and time_signature_confidence differ. meter_from_beats names a metre only when |M| exceeds 1.96 standard deviations of M for white descriptor series of the same length (2026-11-27; Bartlett's 1/N variance of an autocorrelation), otherwise time_signature reads N/A and the confidence stays; on 60 real tracks only time_signature differs, on two of them. The Rust code gives the answer of the NumPy reference on 453 of 453 signals (confidence within 0.0001). Measured with that reference on samples of public sets with a known metre (30-second clips of METER2800 and FMA, two-minute excerpts of GiantSteps): a metre is named for 6 to 8 recordings in 10, and of the named metres 97-100% are right on quadruple music and about 77% on triple music; the routine it replaces was right on 33% of 357 METER2800 clips"
+      "base_sha256": "276c871b87c2aa5d7de152b64c10da9b3f82cb197e5609efe1e5ebb04bca1257",
+      "head_sha256": "2639b9012638f49598b77d77d99a2bc03c788373f7bd9243b8b7ea37c3830a60",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
       "path": "sonara/src/beat.rs",
-      "base_sha256": "095a8bc7d86a8f354f60e5a8ebafae1e802799f613b06f6e78bf95a492c8499e",
-      "head_sha256": "bfe0d1216cd377ad5b0c76813c93bc87704923ed25fdf2a877f6fc3f04401f55",
-      "reason": "align_tempo_to_bpm_range becomes pub(crate) so AnalysisConfig::validate reuses its range check before any audio is read (2026-11-26): visibility only. beat_track_with_range_free_beats also returns the sub-frame positions of the beats it returns, and tempo_curve delegates to a crate-internal tempo_curve_at over fractional frame positions, so the pipeline measures tempo_curve between sub-frame positions (2026-11-27). That step changes no tempo arithmetic: bpm, bpm_raw, bpm_candidates, bpm_confidence, beats, downbeats and grid_offset_sec are bit-identical on 664 GiantSteps excerpts, 187 Groove MIDI recordings, 12 mshoxxDB pieces, 8 click tracks and 60 real tracks. On the tracks whose bpm matches the label, the tempo curve's median deviates from the labelled tempo by 0.56% instead of 1.56% (GiantSteps, 536), 0.18% instead of 0.74% (mshoxxDB, 11) and 0.25% instead of 1.17% (Groove MIDI, 180). The public tempo_curve returns the same values for whole-frame input below 2^24 and the exact interval above it (the f32 subtraction lost it). Candidate scores (2026-11-27, later): autocorrelate returns the mean lagged product times n / fft_size, a factor between 1/4 and 1/2 that halves at every power of two of the envelope length, so the score of the same music halved at 1:35, 3:10, 6:20 and 12:41; acf_candidates now scores the mean product times 1 / (2 sqrt 2), the geometric middle of that range, which keeps the thresholds 4.0 (metrical lift at 90-95 BPM) and 1.2 (bpm_confidence) on their scale; the stored autocorrelation the tempo is read from is not rescaled. Before -> after on the same records: the top score of a 126 BPM click track at nine lengths from 94 to 600 s spans a factor of 1.99 -> 1.011; on 20 real tracks cut at 189 s and at 191 s the score ratio is 0.501-0.508 -> 0.992-1.005 and the largest bpm_confidence difference 0.068 -> 0.014. Labelled tempo, bpm within 4% of the label / with the 2, 1/2, 3 and 1/3 multiples: GiantSteps Tempo 501 and 601 of 661 before and after, mshoxxDB 10 and 11 of 12, Groove MIDI 126 and 181 of 187; bpm is unchanged on all 860 records, scores move by a factor of 0.709-1.411, bpm_confidence by -0.038..+0.033. On 60 real tracks only bpm_candidates, bpm_confidence and rhythmic_regularity_confidence differ; bpm, beats, downbeats, the embedding and the aggression score are bit-identical"
+      "base_sha256": "bfe0d1216cd377ad5b0c76813c93bc87704923ed25fdf2a877f6fc3f04401f55",
+      "head_sha256": "da916ad770699dc0d4fb905092a323a6ff10f4a6d6cbb9bd89bf07d713e7b506",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
       "path": "sonara-python/src/array.rs",
@@ -153,27 +153,27 @@
     },
     {
       "path": "sonara/src/structure.rs",
-      "base_sha256": "8ed12ab716a5cd2008d1964fe4e6ffabbfe3445435e2994009f693a14324546a",
-      "head_sha256": "f63a409b5a9d2501dbb47c92a19dc63f29502e127aa64be7a65e9c5d14d25eed",
-      "reason": "the checkerboard kernel computes each self-similarity value it reads from the normalised descriptors instead of reading a full n-by-n matrix (2026-11-26): the same dot products in the same order, structure fields identical on 60 real tracks and on 30- and 60-minute signals; the module comment now says that full mode computes the structure (comment only)"
+      "base_sha256": "f63a409b5a9d2501dbb47c92a19dc63f29502e127aa64be7a65e9c5d14d25eed",
+      "head_sha256": "cba45afa633a79d0d985f790dc83abb48d28e28b859401a17e2b55a62fb2fbb6",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
       "path": "sonara/src/beatgrid.rs",
-      "base_sha256": "b27d3057ad3db6a4e2bda01c4021bd8895aea931d0aa2a37acc83cda68fbe723",
-      "head_sha256": "1ffca7252c50058fd5c1603e651b6a4b2e1f09ea69923bda63276e66aea32b97",
-      "reason": "the module comment and the analyze_grid doc comment name the downbeat routine the pipeline calls, detect_downbeats_low_mid (2026-11-26): comments only. grid_stability delegates to a crate-internal grid_stability_at over fractional frame positions, which the pipeline calls with the beats' sub-frame positions (2026-11-27): same formula, grid_offset_sec and downbeats untouched and bit-identical on 871 labelled or synthetic items and 60 real tracks; the public functions return the same values for whole-frame input below 2^24. The pipeline's grid_stability becomes continuous: 181 distinct values instead of 12 on 536 GiantSteps excerpts, and it ranks sequenced music above live drumming in 84% of pairs instead of 58%"
+      "base_sha256": "1ffca7252c50058fd5c1603e651b6a4b2e1f09ea69923bda63276e66aea32b97",
+      "head_sha256": "9f65d811636dd9f366d563f1768a84b388ffafb79c9813c0c623a78e90b7e7ea",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
       "path": "sonara/src/genre.rs",
-      "base_sha256": "cdc667e9735bc20af1f53d3e38a1cd4ed684c97a0cdbe9609e74161e33692405",
-      "head_sha256": "139dc86ba1ae4e155aa0a5dbe85979ab0731f8b05c5f7931920910b9b4ab1534",
-      "reason": "the model-file JSON parser refuses nesting deeper than 128 levels instead of overflowing the stack (2026-11-26); a valid model nests five levels, so loading and prediction are unchanged"
+      "base_sha256": "139dc86ba1ae4e155aa0a5dbe85979ab0731f8b05c5f7931920910b9b4ab1534",
+      "head_sha256": "07e046941405003f0a6419e0b656c582f977e160bc65a91063ff3c01acc983a9",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
       "path": "sonara/src/perceptual.rs",
-      "base_sha256": "d37f7e319b4ae984a39a35820906d437d2785525f26492e2409f5c159a34566c",
-      "head_sha256": "ca74d2f3cb44cf557afc53df3da583617b2177ad01578054c85e8ed6f784dc99",
-      "reason": "the ungated mono loudness_lufs and its K-weighting helper are removed by the owner's decision (2026-11-28): loudness_lufs is the BS.1770 integrated loudness measured on the channels in native_dynamics; no other function of the file changes. EBU Tech 3341/3342 set (70 files) and ITU-R BS.2217 (49 files) within tolerance; on 60 real tracks in three configurations the loudness fields equal the former ebur128_* values bit for bit, only dimension 39 of the embedding follows, and every other field is unchanged"
+      "base_sha256": "ca74d2f3cb44cf557afc53df3da583617b2177ad01578054c85e8ed6f784dc99",
+      "head_sha256": "cced261fb19810c2324eba0846ed60d367ad22db8f66444f19131512ab7e2763",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
       "path": "sonara/src/loudness_ext.rs",
@@ -183,9 +183,105 @@
     },
     {
       "path": "sonara/src/tonal.rs",
-      "base_sha256": "cf43e9f9d9d65e37cab207d385619dee6e62c4b08f688357d81e4fed974cd882",
-      "head_sha256": "77cf9b8183072faae0b2ff543c530ac78b28562f788f7119500713e102ff2cfc",
-      "reason": "hpcp and hpcp_and_dissonance measure a peak's distance to the rounded pitch class instead of the wrapped bin index (2026-11-26): a peak up to half a semitone below C was assigned to C with distance near 12 and dropped, now it gets the same cosine weight as at every other note; the fused pass in analyze.rs carries the same fix. Labeled evidence, RWC Popular (100 songs, Cho and Bello chord annotations, mir_eval): majmin 0.421 -> 0.447 (+0.026, 95% bootstrap interval +0.016..+0.036), root 0.478 -> 0.500; time on chords containing C 0.19 -> 0.35 against 0.35 in the annotations; synthetic triads tuned 10 and 30 cents flat: 8 of 28 wrong -> 0 of 28. Chord fields and embedding dimension 42 change; key, dissonance and every other field are identical on 60 real tracks"
+      "base_sha256": "77cf9b8183072faae0b2ff543c530ac78b28562f788f7119500713e102ff2cfc",
+      "head_sha256": "6dfe9bc1d0b25aca39de72ebd1f9af1c643d87c94d936db169d84dcd189a81c7",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/core/constantq.rs",
+      "base_sha256": "27352ada1cb7aded315f81893aec53592e82198b38342d61a644f5ca8b948721",
+      "head_sha256": "11be2dc0dabd2090a4ec410215e94d72f18120a03a55b417f17cab529eb557b8",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/core/intervals.rs",
+      "base_sha256": "c65a3dbbe3f95290d6333ab7f1e63535e82325e8f62b23d39153c5947a6ac030",
+      "head_sha256": "a560ddbbe2b46734d55d8710f93ff1b43d95836a079596dd3b478835979e03c0",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/core/notation.rs",
+      "base_sha256": "407cc188a7e7d745388973bf165a71e5449534b1d7e16896a682ef4bc6d37f51",
+      "head_sha256": "9090e07d0cdfd3aa9d199664b6c7c3c90d80fea5e925d8a6fb978732492f156f",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/core/pitch.rs",
+      "base_sha256": "d01a703493d51eda1786da0e3d4389578e5c7981ad1b1383e3586cb6a0f975ca",
+      "head_sha256": "4fcdfcb0b4b3b1aa465a1de452a68e42ac3cb1825c5828dd77939dcc37d3c205",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/effects.rs",
+      "base_sha256": "a2c8e91162bbf31f31569ce4e4e5742a4185d5cabb416c2f522065cf3b817e22",
+      "head_sha256": "d61e245267e8712c89395bb8af4dc0979acb1ed4f312a9748ace6deffb1724f1",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/feature/inverse.rs",
+      "base_sha256": "87c3440de805d2b518824e9446d1975733b1c5576451d936183ef4f634297ef3",
+      "head_sha256": "a3e6b24ae0e01cf7dcd0489819c4e9e924f5018899d767f1348a910cb67c92be",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/feature/spectral.rs",
+      "base_sha256": "56679f5135a8d72293031dbba6bdb358ffc88a563fd64d9bd4fc6b3af45ebfe6",
+      "head_sha256": "d0a05a3ee7871c8b73b635c641c43a77e6faabbbebf47fa9607a4d729db77898",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/fingerprint.rs",
+      "base_sha256": "11a7103dad232ea020f4465da4bb33b685345f24766aaddf8126718438f450ee",
+      "head_sha256": "bf1a35c137ef6212146938f6c4e0a16a999e5f34262b58011ef61b551b253c3a",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/onset.rs",
+      "base_sha256": "5d3e3b89362296dd66f8517b4214d43ca645f9e9128a14557d03ee6c00e6c31e",
+      "head_sha256": "bb62c4673e7f55956c0a9fb74207833ff354ca580d1f33a4d0b6cc525b785e07",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/rhythmic_regularity.rs",
+      "base_sha256": "3010f796aa2c2f23968a38d2e2d0d8556c3b81727a3c8f7263d60f93f6e28f03",
+      "head_sha256": "a18dd86df51598dbd2930d3c1cd705ff5e4b30472650d8424dab757658dbbc19",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/types.rs",
+      "base_sha256": "e5bf63b38f2d9621adadcbaf2707b84c6f0d93551c7987a44f75c3612c15c3bb",
+      "head_sha256": "5f5a5353df28cea80d4516ed86ce00a67534bf7a51ff907736432b581dddaabf",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/util/utils.rs",
+      "base_sha256": "6c4f9973261050ae7946031c1b4596e5bb77c621d4d5f9f73709bbac9366dd6d",
+      "head_sha256": "13f6356d7e2e7a2a15296f21eaaf69bc7684393601de17160af8c53b33eaeec9",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/vocal.rs",
+      "base_sha256": "77eb618bb404ffb35e4e6e5333d14a2aac4ad07af5c325a2944efd511a9eeb1a",
+      "head_sha256": "4d8d3c917779f88e84894bb8c05824c83ecae61425be8cf0ced0b1e7ad6b57e9",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/src/vocal_model.rs",
+      "base_sha256": "d5e4950b5bf54b52a6b7c2b7f4e44a0c20bce263343656a06242d0da07d9aeae",
+      "head_sha256": "87eccaa0db0875d04ddae6cecc292a2248f0c321f747a010135042efc9a27387",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/tests/accuracy.rs",
+      "base_sha256": "c79b9da3d0a1c6c2ff90fa4633b9b25a38d3fe0acd45aa591f679d049d3e644a",
+      "head_sha256": "cf971c23a5cab26062ed5cbd65de9da8b342f74a940f8b3d4e3552702d99c43a",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+    },
+    {
+      "path": "sonara/tests/bpm_accuracy.rs",
+      "base_sha256": "97aa52f847b19efbc4e38fe47db6772f031da9a72b62ba2c2d8b35e4787569a6",
+      "head_sha256": "f1a5edb022359bf3f588e8a884b16efae7f5d8c74d152101cea5fcbaa23a58a2",
+      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     }
   ],
   "domains": {

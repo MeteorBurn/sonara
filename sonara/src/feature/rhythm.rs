@@ -746,7 +746,7 @@ mod tests {
             "label should be N/4 format, got {label}"
         );
         assert!(
-            confidence >= 0.0 && confidence <= 1.0,
+            (0.0..=1.0).contains(&confidence),
             "confidence {confidence} out of range"
         );
     }

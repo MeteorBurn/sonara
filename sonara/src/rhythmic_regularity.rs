@@ -182,7 +182,7 @@ fn metrical_strides(beats_per_bar: usize, tatums_per_beat: usize) -> Vec<usize> 
     let beats = beats_per_bar.max(1);
     let mut strides = Vec::new();
     for grouping in (2..=beats).rev() {
-        if beats % grouping == 0 {
+        if beats.is_multiple_of(grouping) {
             strides.push(tatums * grouping);
         }
     }
@@ -192,7 +192,7 @@ fn metrical_strides(beats_per_bar: usize, tatums_per_beat: usize) -> Vec<usize> 
         if stride == 1 {
             break;
         }
-        if stride % 2 != 0 {
+        if !stride.is_multiple_of(2) {
             // Non-power-of-two subdivision: drop straight to the tatum level
             // rather than inventing a fractional one.
             strides.push(1);
@@ -398,7 +398,7 @@ fn band_metrical_alignment(
 /// of the pattern — which is why both measures are needed.
 fn band_metrical_periodicity(profile: &[f64], sub_bar_period: usize) -> f64 {
     let slots = profile.len();
-    if slots < 2 || sub_bar_period == 0 || sub_bar_period >= slots || slots % sub_bar_period != 0 {
+    if slots < 2 || sub_bar_period == 0 || sub_bar_period >= slots || !slots.is_multiple_of(sub_bar_period) {
         return 0.0;
     }
     let step = slots / sub_bar_period;

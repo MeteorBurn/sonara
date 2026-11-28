@@ -64,7 +64,9 @@ pub enum WindowSpec {
 // ---- Pad mode ----
 /// Padding modes matching numpy's `np.pad` (subset used in audio analysis).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub enum PadMode {
+    #[default]
     Constant,
     Edge,
     Reflect,
@@ -72,11 +74,6 @@ pub enum PadMode {
     LinearRamp,
 }
 
-impl Default for PadMode {
-    fn default() -> Self {
-        PadMode::Constant
-    }
-}
 
 impl PadMode {
     /// Parse a pad mode string (case-insensitive).

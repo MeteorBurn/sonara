@@ -104,7 +104,7 @@ pub fn vocalness(mel_spec: ArrayView2<Float>, sr: u32, hop_length: usize) -> Flo
     let vocal_bins: Vec<usize> = (0..n_mels)
         .filter(|&m| {
             let f = edges[m + 1];
-            f >= VOCAL_LO_HZ && f <= VOCAL_HI_HZ
+            (VOCAL_LO_HZ..=VOCAL_HI_HZ).contains(&f)
         })
         .collect();
     if vocal_bins.is_empty() {
@@ -307,7 +307,7 @@ mod tests {
             }
         }
         let v = vocalness(mel.view(), 22050, 512);
-        assert!(v >= 0.0 && v <= 1.0 && v.is_finite());
+        assert!((0.0..=1.0).contains(&v) && v.is_finite());
         assert!(v < 0.3, "white-noise vocalness {} should be low", v);
     }
 
@@ -333,7 +333,7 @@ mod tests {
             }
         }
         let v = vocalness(mel.view(), sr, 512);
-        assert!(v >= 0.0 && v <= 1.0 && v.is_finite());
+        assert!((0.0..=1.0).contains(&v) && v.is_finite());
         assert!(v < 0.3, "instrumental vocalness {} should be < 0.3", v);
     }
 
@@ -353,7 +353,7 @@ mod tests {
         };
         let mel = synth_mel(n_mels, n_frames, sr, &freqs, amp, 0.02, 0.05);
         let v = vocalness(mel.view(), sr, 512);
-        assert!(v >= 0.0 && v <= 1.0 && v.is_finite());
+        assert!((0.0..=1.0).contains(&v) && v.is_finite());
         assert!(v > 0.6, "vocal-like vocalness {} should be > 0.6", v);
     }
 
@@ -364,7 +364,7 @@ mod tests {
             let mel = Array2::<Float>::from_elem((nm, nf), 1.0);
             let v = vocalness(mel.view(), 22050, 512);
             assert!(
-                v >= 0.0 && v <= 1.0 && v.is_finite(),
+                (0.0..=1.0).contains(&v) && v.is_finite(),
                 "v={} for {}x{}",
                 v,
                 nm,
@@ -384,7 +384,7 @@ mod tests {
         let freqs = [440.0_f32, 554.0, 659.0]; // A major triad
         let mel = synth_mel(n_mels, n_frames, sr, &freqs, |_| 5.0, 0.02, 0.05);
         let v = vocalness(mel.view(), sr, 512);
-        assert!(v >= 0.0 && v <= 1.0 && v.is_finite());
+        assert!((0.0..=1.0).contains(&v) && v.is_finite());
         assert!(v < 0.3, "steady-chord vocalness {} should be < 0.3", v);
     }
 
@@ -408,7 +408,7 @@ mod tests {
             }
         }
         let v = vocalness(mel.view(), sr, 512);
-        assert!(v >= 0.0 && v <= 1.0 && v.is_finite());
+        assert!((0.0..=1.0).contains(&v) && v.is_finite());
         assert!(
             v < 0.45,
             "broadband pulse-train vocalness {} should stay below vocal range",
