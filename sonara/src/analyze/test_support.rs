@@ -72,8 +72,6 @@ pub(crate) fn feature_config(names: &[&str]) -> AnalysisConfig {
 }
 
 pub(crate) const SR: u32 = 22050;
-pub(crate) const HOP: usize = 512;
-pub(crate) const SPF: Float = HOP as Float / SR as Float; // seconds per frame
 
 /// Deterministic 2 s pulsed-tone WAV at native 44.1 kHz for fallback tests.
 pub(crate) fn write_augment_wav(path: &Path) {

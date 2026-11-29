@@ -72,6 +72,9 @@ mod tests {
     use ndarray::Array1;
     use std::f32::consts::PI;
 
+    const HOP: usize = 512;
+    const SPF: Float = HOP as Float / SR as Float; // seconds per frame
+
     #[test]
     fn test_silence_offsets_leading_trailing() {
         // 65 silent frames, 100 loud, 97 silent → 1.5s lead, 2.25s trail (approx).

@@ -362,6 +362,27 @@ impl FeatureDependency {
     }
 }
 
+// --- similarity ---
+/// Optional result groups physically represented in the similarity vector.
+/// An explicit embedding request continues to surface these for backward
+/// compatibility.
+pub(crate) const EMBEDDING_COMPONENTS: &[&str] = &[
+    "bandwidth",
+    "rolloff",
+    "flatness",
+    "contrast",
+    "mfcc",
+    "chroma",
+    "energy",
+    "danceability",
+    "key",
+    "valence",
+    "dissonance",
+    "chords",
+];
+
+pub(crate) const AGGRESSION_DEPS: &[&str] = &["danceability", "dissonance"];
+
 #[cfg(test)]
 mod tests {
     use super::*;
