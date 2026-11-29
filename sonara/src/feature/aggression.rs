@@ -530,7 +530,8 @@ pub(crate) fn aggression_grid_regularity(beats: &[usize]) -> Float {
 
 #[cfg(test)]
 mod tests {
-    use crate::analyze::{analyze_canonical_aggression, AnalysisConfig};
+    use crate::analyze::input::analyze_canonical_aggression;
+    use crate::analyze::AnalysisConfig;
     use super::*;
     use std::collections::HashSet;
 

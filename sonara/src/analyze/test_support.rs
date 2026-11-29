@@ -3,6 +3,7 @@
 use std::f32::consts::PI;
 
 use super::*;
+use super::input::measure_channels;
 
 pub(crate) fn sine(freq: Float, sr: u32, dur: Float) -> Array1<Float> {
     let n = (sr as Float * dur) as usize;
