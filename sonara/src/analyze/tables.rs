@@ -3,6 +3,7 @@
 //! HPCP harmonic weights.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use ndarray::{s, Array1, Array2};
 
@@ -15,32 +16,29 @@ use crate::tonal::N_HPCP_HARMONICS;
 use crate::types::{Float, WindowSpec};
 use crate::util::utils;
 
-/// What [`analysis_tables`] returns: the sparse mel rows, the sparse chroma rows, the FFT bin
-/// frequencies, the padded window, the DCT matrix, the contrast band edges and the HPCP
-/// harmonic weights.
-pub(crate) type AnalysisTables = (
-    Vec<(usize, Vec<Float>)>,
-    Vec<(usize, Vec<Float>)>,
-    Array1<Float>,
-    Array1<Float>,
-    Array2<Float>,
-    Vec<(usize, usize)>,
-    [Float; N_HPCP_HARMONICS],
-);
+/// What [`analysis_tables`] returns: mel filterbank, sparse chroma, DCT matrix, and analysis
+/// constants.
+pub(crate) struct AnalysisTables {
+    /// Mel filterbank rows: the first non-zero bin and the weights from it on.
+    pub(crate) sparse_mel: Vec<(usize, Vec<Float>)>,
+    /// Chroma filterbank rows: the first non-zero bin and the weights from it on.
+    pub(crate) sparse_chroma: Vec<(usize, Vec<Float>)>,
+    /// FFT bin center frequencies in Hz.
+    pub(crate) freqs: Array1<Float>,
+    /// Hann window padded to the FFT size.
+    pub(crate) win_padded: Array1<Float>,
+    /// Pre-computed DCT-II matrix (n_mfcc, n_mels) for fast MFCC.
+    pub(crate) dct_matrix: Array2<Float>,
+    /// Spectral contrast band boundaries (bin indices).
+    pub(crate) contrast_bands: Vec<(usize, usize)>,
+    /// HPCP harmonic weights: 1/(h+1).
+    pub(crate) harmonic_weights: [Float; N_HPCP_HARMONICS],
+}
 
-/// Cached mel filterbank, sparse chroma, DCT matrix, and analysis constants.
+/// One cached set of tables with the key it was built for.
 struct AnalysisCache {
     key: (u32, usize, usize), // (sr, n_fft, n_mels)
-    sparse_mel: Vec<(usize, Vec<Float>)>,
-    sparse_chroma: Vec<(usize, Vec<Float>)>,
-    freqs: Array1<Float>,
-    win_padded: Array1<Float>,
-    /// Pre-computed DCT-II matrix (n_mfcc, n_mels) for fast MFCC.
-    dct_matrix: Array2<Float>,
-    /// Spectral contrast band boundaries (bin indices).
-    contrast_bands: Vec<(usize, usize)>,
-    /// HPCP harmonic weights: 1/(h+1).
-    harmonic_weights: [Float; N_HPCP_HARMONICS],
+    tables: Rc<AnalysisTables>,
 }
 
 thread_local! {
@@ -62,39 +60,24 @@ pub(crate) fn analysis_tables(
     n_fft: usize,
     n_mels: usize,
     n_bins: usize,
-) -> AnalysisTables {
+) -> Rc<AnalysisTables> {
     let cache_key = (sr, n_fft, n_mels);
 
     ANALYSIS_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(ref c) = *cache {
             if c.key == cache_key {
-                return (
-                    c.sparse_mel.clone(),
-                    c.sparse_chroma.clone(),
-                    c.freqs.clone(),
-                    c.win_padded.clone(),
-                    c.dct_matrix.clone(),
-                    c.contrast_bands.clone(),
-                    c.harmonic_weights,
-                );
+                return Rc::clone(&c.tables);
             }
         }
-        if let Some(data) = SECONDARY_ANALYSIS_CACHE.with(|secondary| {
+        if let Some(tables) = SECONDARY_ANALYSIS_CACHE.with(|secondary| {
             let secondary = secondary.borrow();
-            secondary.as_ref().filter(|c| c.key == cache_key).map(|c| {
-                (
-                    c.sparse_mel.clone(),
-                    c.sparse_chroma.clone(),
-                    c.freqs.clone(),
-                    c.win_padded.clone(),
-                    c.dct_matrix.clone(),
-                    c.contrast_bands.clone(),
-                    c.harmonic_weights,
-                )
-            })
+            secondary
+                .as_ref()
+                .filter(|c| c.key == cache_key)
+                .map(|c| Rc::clone(&c.tables))
         }) {
-            return data;
+            return tables;
         }
         let mel_fb = filters::mel(sr_f, n_fft, n_mels, 0.0, sr_f / 2.0, false, "slaney");
         let sparse_mel: Vec<(usize, Vec<Float>)> = (0..n_mels)
@@ -165,15 +148,18 @@ pub(crate) fn analysis_tables(
         let harmonic_weights: [Float; N_HPCP_HARMONICS] =
             std::array::from_fn(|h| 1.0 / (h as Float + 1.0));
 
+        let tables = Rc::new(AnalysisTables {
+            sparse_mel,
+            sparse_chroma,
+            freqs: f,
+            win_padded: wp,
+            dct_matrix,
+            contrast_bands,
+            harmonic_weights,
+        });
         let entry = AnalysisCache {
             key: cache_key,
-            sparse_mel: sparse_mel.clone(),
-            sparse_chroma: sparse_chroma.clone(),
-            freqs: f.clone(),
-            win_padded: wp.clone(),
-            dct_matrix: dct_matrix.clone(),
-            contrast_bands: contrast_bands.clone(),
-            harmonic_weights,
+            tables: Rc::clone(&tables),
         };
         if cache.is_some() {
             SECONDARY_ANALYSIS_CACHE.with(|secondary| {
@@ -183,14 +169,6 @@ pub(crate) fn analysis_tables(
             *cache = Some(entry);
         }
 
-        (
-            sparse_mel,
-            sparse_chroma,
-            f,
-            wp,
-            dct_matrix,
-            contrast_bands,
-            harmonic_weights,
-        )
+        tables
     })
 }

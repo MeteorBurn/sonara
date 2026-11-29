@@ -93,16 +93,7 @@ pub(crate) fn analyze_signal_inner(
     // SETUP: mel filterbank, window, padding (cached across calls)
     // ================================================================
 
-    let cache_data = analysis_tables(sr, sr_f, n_fft, n_mels, n_bins);
-    let (
-        sparse_mel,
-        sparse_chroma,
-        freqs,
-        win_padded,
-        dct_matrix,
-        contrast_bands,
-        harmonic_weights,
-    ) = cache_data;
+    let tables = analysis_tables(sr, sr_f, n_fft, n_mels, n_bins);
 
     let pad = n_fft / 2;
     let mut y_padded = Array1::<Float>::zeros(y.len() + 2 * pad);
@@ -115,7 +106,7 @@ pub(crate) fn analyze_signal_inner(
         });
     }
     let y_raw = y_padded.as_slice().unwrap();
-    let win_raw = win_padded.as_slice().unwrap();
+    let win_raw = tables.win_padded.as_slice().unwrap();
 
     // ================================================================
     // SINGLE PASS: FFT → mel + centroid + rms + (extended features)
@@ -164,11 +155,11 @@ pub(crate) fn analyze_signal_inner(
         hop_length,
         n_mels,
         n_bins,
-        &sparse_mel,
-        &sparse_chroma,
-        &freqs,
-        &contrast_bands,
-        harmonic_weights,
+        &tables.sparse_mel,
+        &tables.sparse_chroma,
+        &tables.freqs,
+        &tables.contrast_bands,
+        tables.harmonic_weights,
     );
 
     // ================================================================
@@ -279,7 +270,8 @@ pub(crate) fn analyze_signal_inner(
     // EXTENDED: MFCCs via pre-computed DCT matrix (no per-frame cos())
     // ================================================================
 
-    let (mfcc_frames, mfcc_mean) = mfcc_series_mean(extended, n_frames, n_mels, &dct_matrix, &s_db);
+    let (mfcc_frames, mfcc_mean) =
+        mfcc_series_mean(extended, n_frames, n_mels, &tables.dct_matrix, &s_db);
 
     // ================================================================
     // CHROMA: proper filterbank (always, computed in the fused loop)
@@ -675,7 +667,7 @@ pub(crate) fn analyze_signal_inner(
             centroids.as_slice().unwrap(),
             bandwidths.as_slice().unwrap_or(&[]),
             s_db.view(),
-            dct_matrix.view(),
+            tables.dct_matrix.view(),
             &onset_frames,
             fps,
             duration_sec,
