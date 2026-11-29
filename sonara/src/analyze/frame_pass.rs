@@ -6,7 +6,8 @@ use ndarray::{Array1, Array2};
 use rayon::prelude::*;
 
 use super::config::AnalysisConfig;
-use super::pipeline::PARALLEL_THRESHOLD;
+use super::pipeline::{HOP_LENGTH, N_BINS, N_FFT, N_MELS, PARALLEL_THRESHOLD};
+use super::tables::AnalysisTables;
 use crate::core::fft;
 use crate::feature::aggression::aggression_frame_crest_db;
 use crate::feature::contrast::{frame_contrast, N_CONTRAST_BANDS};
@@ -22,7 +23,6 @@ use crate::feature::spectral_texture::{
     spectral_texture_flux, spectral_texture_frame, spectral_texture_irregularity,
 };
 use crate::feature::tuning::tuning_frame;
-use crate::tonal::N_HPCP_HARMONICS;
 use crate::types::Float;
 
 /// Per-frame results from the fused FFT pass.
@@ -87,27 +87,24 @@ pub(crate) struct FramePass {
 }
 
 /// The frame pass: one FFT per frame, the per-frame values of every requested feature, and
-/// their accumulation in frame order.
-#[allow(clippy::too_many_arguments)]
+/// their accumulation in frame order. `y_padded` is the signal with `N_FFT / 2` zeros on each
+/// side and holds at least `N_FFT` samples.
 pub(crate) fn frame_pass(
-    y_raw: &[Float],
-    win_raw: &[Float],
-    n: usize,
+    y_padded: &[Float],
     sr: u32,
-    extended: bool,
-    wants_aggression: bool,
+    tables: &AnalysisTables,
     config: &AnalysisConfig,
+    extended: bool,
     frame_chunk: usize,
-    n_fft: usize,
-    hop_length: usize,
-    n_mels: usize,
-    n_bins: usize,
-    sparse_mel: &[(usize, Vec<Float>)],
-    sparse_chroma: &[(usize, Vec<Float>)],
-    freqs: &Array1<Float>,
-    contrast_bands: &[(usize, usize)],
-    harmonic_weights: [Float; N_HPCP_HARMONICS],
 ) -> FramePass {
+    let n = y_padded.len();
+    let n_fft = N_FFT;
+    let hop_length = HOP_LENGTH;
+    let n_mels = N_MELS;
+    let n_bins = N_BINS;
+    let wants_aggression = config.needs_aggression();
+    let win_raw = tables.win_padded.as_slice().unwrap();
+
     let n_frames = 1 + (n - n_fft) / hop_length;
     let mut mel_spec = Array2::<Float>::zeros((n_mels, n_frames));
     let mut centroids = Array1::<Float>::zeros(n_frames);
@@ -179,13 +176,13 @@ pub(crate) fn frame_pass(
     let (hpss_frames, hpss_bins) = hpss_kernel(sr, n_fft, hop_length);
     let mut hpss_stream = wants_hpss.then(|| HpssStream::new(n_bins, n_frames, hpss_frames));
 
-    let freqs_raw = freqs.as_slice().unwrap();
+    let freqs_raw = tables.freqs.as_slice().unwrap();
 
     let compute_frame = |t: usize| -> FrameResult {
         let start = t * hop_length;
         let mut fft_in = vec![0.0_f32; n_fft];
         for i in 0..n_fft {
-            fft_in[i] = y_raw[start + i] * win_raw[i];
+            fft_in[i] = y_padded[start + i] * win_raw[i];
         }
         let mut fft_out = vec![num_complex::Complex::new(0.0, 0.0); n_bins];
         fft::rfft(&mut fft_in, &mut fft_out).expect("FFT failed");
@@ -193,10 +190,10 @@ pub(crate) fn frame_pass(
         let (power_col, mag_col, cent_den, centroid) =
             frame_power_mag_centroid(&fft_out, freqs_raw, n_bins);
 
-        let rms = frame_rms(y_raw, start, n_fft);
+        let rms = frame_rms(y_padded, start, n_fft);
 
         let aggression_crest_db =
-            aggression_frame_crest_db(wants_aggression, y_raw, start, n_fft, rms);
+            aggression_frame_crest_db(wants_aggression, y_padded, start, n_fft, rms);
         let (
             bandwidth,
             rolloff,
@@ -246,7 +243,8 @@ pub(crate) fn frame_pass(
         };
 
         // Sparse mel projection
-        let mel_col: Vec<Float> = sparse_mel
+        let mel_col: Vec<Float> = tables
+            .sparse_mel
             .iter()
             .map(|(start_bin, weights)| {
                 let mut sum = 0.0;
@@ -260,7 +258,7 @@ pub(crate) fn frame_pass(
         // Sparse chroma projection
         let mut chroma_col = [0.0_f32; 12];
         if extended {
-            for (c, (sb, weights)) in sparse_chroma.iter().enumerate() {
+            for (c, (sb, weights)) in tables.sparse_chroma.iter().enumerate() {
                 let mut sum = 0.0;
                 for (k, &w) in weights.iter().enumerate() {
                     sum += w * power_col[sb + k];
@@ -270,7 +268,7 @@ pub(crate) fn frame_pass(
         }
 
         let contrast_bands_out =
-            frame_contrast(extended, contrast_bands, &mag_col, cent_den, n_bins);
+            frame_contrast(extended, &tables.contrast_bands, &mag_col, cent_den, n_bins);
 
         // --- Fused HPCP + dissonance (inline, sharing peak detection) ---
         let mut hpcp_col = [0.0_f32; 12];
@@ -288,7 +286,7 @@ pub(crate) fn frame_pass(
                 n_peaks,
                 &peaks_freq,
                 &peaks_mag,
-                harmonic_weights,
+                tables.harmonic_weights,
             );
 
             frame_diss = crate::tonal::fused_frame_dissonance(n_peaks, &peaks_freq, &peaks_mag);

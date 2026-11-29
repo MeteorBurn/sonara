@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use ndarray::{s, Array1, Array2, ArrayView1};
 use rayon::prelude::*;
 
-use crate::analyze::pipeline::{HOP_LENGTH, PARALLEL_THRESHOLD};
+use crate::analyze::pipeline::{HOP_LENGTH, N_BINS, N_FFT, N_MELS, PARALLEL_THRESHOLD};
 use crate::core::{convert, fft, spectrum};
 use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
@@ -30,9 +30,6 @@ use crate::util::utils;
 /// Sample rate at which the aggression components are measured.
 pub(crate) const AGGRESSION_SAMPLE_RATE: u32 = 22_050;
 
-const N_FFT: usize = 2048;
-const N_MELS: usize = 128;
-const N_BINS: usize = N_FFT / 2 + 1;
 const MAX_PEAKS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq)]

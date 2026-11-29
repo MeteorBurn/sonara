@@ -1,7 +1,8 @@
 //! The analysis of one mono signal, `analyze_signal_inner`: it takes the cached tables, runs
 //! the frame pass, computes the track-level values by calling the feature files and assembles
 //! `TrackAnalysis`. The constants shared with the frame pass and the feature files
-//! (`HOP_LENGTH`, `FRAME_CHUNK`, `PARALLEL_THRESHOLD`, `MEL_TOP_DB`) are defined here.
+//! (`N_FFT`, `N_MELS`, `N_BINS`, `HOP_LENGTH`, `FRAME_CHUNK`, `PARALLEL_THRESHOLD`,
+//! `MEL_TOP_DB`) are defined here.
 
 #[cfg(feature = "bench-internals")]
 use std::cell::RefCell;
@@ -40,6 +41,15 @@ pub(crate) const PARALLEL_THRESHOLD: usize = 32;
 /// bounds the per-frame results, incl. `spectral_texture`'s normalized
 /// spectra, held at once.
 pub(crate) const FRAME_CHUNK: usize = 512;
+
+/// FFT size (samples) of one analysis frame.
+pub(crate) const N_FFT: usize = 2048;
+
+/// Number of mel bands in the mel spectrogram.
+pub(crate) const N_MELS: usize = 128;
+
+/// Number of frequency bins in one frame's spectrum.
+pub(crate) const N_BINS: usize = N_FFT / 2 + 1;
 
 /// STFT hop length (samples) used by the main analysis pass. All frame-index
 /// fields on [`TrackAnalysis`] (`beats`, `onset_frames`, `downbeats`) convert
@@ -82,10 +92,9 @@ pub(crate) fn analyze_signal_inner(
     let wants_aggression = config.needs_aggression();
 
     let sr_f = sr as Float;
-    let n_fft = 2048;
+    let n_fft = N_FFT;
     let hop_length = HOP_LENGTH;
-    let n_mels = 128;
-    let n_bins = n_fft / 2 + 1;
+    let n_mels = N_MELS;
 
     let duration_sec = y.len() as Float / sr_f;
 
@@ -93,7 +102,7 @@ pub(crate) fn analyze_signal_inner(
     // SETUP: mel filterbank, window, padding (cached across calls)
     // ================================================================
 
-    let tables = analysis_tables(sr, sr_f, n_fft, n_mels, n_bins);
+    let tables = analysis_tables(sr, sr_f, n_fft, n_mels, N_BINS);
 
     let pad = n_fft / 2;
     let mut y_padded = Array1::<Float>::zeros(y.len() + 2 * pad);
@@ -106,7 +115,6 @@ pub(crate) fn analyze_signal_inner(
         });
     }
     let y_raw = y_padded.as_slice().unwrap();
-    let win_raw = tables.win_padded.as_slice().unwrap();
 
     // ================================================================
     // SINGLE PASS: FFT → mel + centroid + rms + (extended features)
@@ -142,25 +150,7 @@ pub(crate) fn analyze_signal_inner(
         tuning_frames,
         dissonance_acc,
         hpss_percussive_ratio,
-    } = frame_pass(
-        y_raw,
-        win_raw,
-        n,
-        sr,
-        extended,
-        wants_aggression,
-        config,
-        frame_chunk,
-        n_fft,
-        hop_length,
-        n_mels,
-        n_bins,
-        &tables.sparse_mel,
-        &tables.sparse_chroma,
-        &tables.freqs,
-        &tables.contrast_bands,
-        tables.harmonic_weights,
-    );
+    } = frame_pass(y_raw, sr, &tables, config, extended, frame_chunk);
 
     // ================================================================
     // ONSET STRENGTH from mel spectrogram (no additional FFT)
