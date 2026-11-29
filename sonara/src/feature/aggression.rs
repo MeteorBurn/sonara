@@ -603,6 +603,27 @@ pub(crate) fn aggression_from_frames(
     Ok(aggression_analysis)
 }
 
+/// Crest factor of one frame in dB, measured only for the aggression components.
+pub(crate) fn aggression_frame_crest_db(
+    wants_aggression: bool,
+    y_raw: &[Float],
+    start: usize,
+    n_fft: usize,
+    rms: Float,
+) -> Float {
+    if wants_aggression {
+        const EPS: Float = 1.0e-12;
+        let peak = y_raw[start..start + n_fft]
+            .iter()
+            .copied()
+            .map(Float::abs)
+            .fold(0.0, Float::max);
+        20.0 * ((peak + EPS) / (rms + EPS)).log10()
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::analyze::input::analyze_canonical_aggression;

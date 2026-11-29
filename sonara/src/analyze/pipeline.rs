@@ -13,9 +13,13 @@ use super::track_analysis::{AnalysisProvenance, TrackAnalysis, ANALYSIS_SCHEMA_V
 use crate::core::{convert, fft, spectrum};
 use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
-use crate::feature::aggression::aggression_from_frames;
+use crate::feature::aggression::{aggression_frame_crest_db, aggression_from_frames};
 use crate::feature::chroma::chroma_series_mean;
+use crate::feature::contrast::{frame_contrast, N_CONTRAST_BANDS};
 use crate::feature::dynamic_range::dynamic_range_db;
+use crate::feature::frame_basics::{
+    frame_bandwidth_rolloff_flatness, frame_power_mag_centroid, frame_rms,
+};
 use crate::feature::frame_stats::{
     series_delta_mean, series_std, sorted_iqr, sorted_quantile, sorted_series, sounding_frames,
 };
@@ -36,6 +40,7 @@ use crate::feature::tuning::{tuning_frame, tuning_summary};
 use crate::feature::zero_crossing::frame_zero_crossing_rates;
 use crate::filters;
 use crate::perceptual;
+use crate::tonal::N_HPCP_HARMONICS;
 use crate::types::*;
 use crate::util::utils;
 use crate::vocal::vocalness_heuristic_v2;
@@ -53,14 +58,8 @@ pub(crate) const FRAME_CHUNK: usize = 512;
 /// to time as `frame * HOP_LENGTH / sample_rate`.
 pub(crate) const HOP_LENGTH: usize = 512;
 
-/// Number of spectral contrast bands.
-pub(crate) const N_CONTRAST_BANDS: usize = 6;
 /// Dynamic range kept in the log-mel matrix below its loudest cell, in dB.
 pub(crate) const MEL_TOP_DB: Float = 80.0;
-/// Number of HPCP harmonics.
-const N_HPCP_HARMONICS: usize = 4;
-/// Max spectral peaks for HPCP/dissonance.
-const MAX_PEAKS: usize = 50;
 
 /// Cached mel filterbank, sparse chroma, DCT matrix, and analysis constants.
 struct AnalysisCache {
@@ -392,16 +391,6 @@ pub(crate) fn analyze_signal_inner(
     let mut hpss_stream = wants_hpss.then(|| HpssStream::new(n_bins, n_frames, hpss_frames));
 
     let freqs_raw = freqs.as_slice().unwrap();
-    let roll_percent: Float = 0.85;
-    let contrast_quantile: Float = 0.02;
-    let c_ref: Float = 261.6256; // C4 reference for HPCP
-
-    // Sethares (1998) dissonance model constants
-    let diss_b1: Float = 3.5144;
-    let diss_b2: Float = 5.7564;
-    let diss_d_max: Float = 0.24;
-    let diss_s1: Float = 0.0207;
-    let diss_s2: Float = 18.96;
 
     let compute_frame = |t: usize| -> FrameResult {
         let start = t * hop_length;
@@ -412,136 +401,30 @@ pub(crate) fn analyze_signal_inner(
         let mut fft_out = vec![num_complex::Complex::new(0.0, 0.0); n_bins];
         fft::rfft(&mut fft_in, &mut fft_out).expect("FFT failed");
 
-        // Compute power and magnitude ONCE
-        let mut power_col = vec![0.0_f32; n_bins];
-        let mut mag_col = vec![0.0_f32; n_bins];
-        let mut cent_num = 0.0_f32;
-        let mut cent_den = 0.0_f32;
+        let (power_col, mag_col, cent_den, centroid) =
+            frame_power_mag_centroid(&fft_out, freqs_raw, n_bins);
 
-        for i in 0..n_bins {
-            let pwr = fft_out[i].norm_sqr();
-            let mag = pwr.sqrt();
-            power_col[i] = pwr;
-            mag_col[i] = mag;
-            cent_num += freqs_raw[i] * mag;
-            cent_den += mag;
-        }
+        let rms = frame_rms(y_raw, start, n_fft);
 
-        let centroid = if cent_den > 0.0 {
-            cent_num / cent_den
-        } else {
-            0.0
-        };
-
-        // RMS from time-domain
-        let mut sum_sq = 0.0_f32;
-        for i in 0..n_fft {
-            sum_sq += y_raw[start + i] * y_raw[start + i];
-        }
-        let rms = (sum_sq / n_fft as Float).sqrt();
-
-        let aggression_crest_db = if wants_aggression {
-            const EPS: Float = 1.0e-12;
-            let peak = y_raw[start..start + n_fft]
-                .iter()
-                .copied()
-                .map(Float::abs)
-                .fold(0.0, Float::max);
-            20.0 * ((peak + EPS) / (rms + EPS)).log10()
-        } else {
-            0.0
-        };
-        let mut aggression_high_energy_ratio = 0.0;
-        let mut aggression_high_flatness = 0.0;
-        let mut aggression_peak_ratio = 0.0;
-
-        let (bandwidth, rolloff, flatness) = if extended {
-            // Bandwidth — reuse mag_col
-            let bw = if cent_den > 0.0 {
-                let mut bw_num = 0.0_f32;
-                for i in 0..n_bins {
-                    let dev = freqs_raw[i] - centroid;
-                    bw_num += mag_col[i] * dev * dev;
-                }
-                (bw_num / cent_den).sqrt()
-            } else {
-                0.0
-            };
-
-            // Rolloff — reuse mag_col
-            let threshold = roll_percent * cent_den; // cent_den == sum of mag
-            let mut cumsum = 0.0_f32;
-            let mut ro = 0.0_f32;
-            for i in 0..n_bins {
-                cumsum += mag_col[i];
-                if cumsum >= threshold {
-                    ro = freqs_raw[i];
-                    break;
-                }
-            }
-
-            // Flatness — on power_col directly
-            let amin: Float = 1e-10;
-            let mut log_sum = 0.0_f32;
-            let mut arith_sum = 0.0_f32;
-            let mut aggression_total = 0.0_f32;
-            let mut aggression_high_total = 0.0_f32;
-            let mut aggression_high_log_sum = 0.0_f32;
-            let mut aggression_high_arith_sum = 0.0_f32;
-            let mut aggression_high_count = 0_usize;
-            let mut aggression_strongest = [0.0_f32; 8];
-            if wants_aggression {
-                for i in 0..n_bins {
-                    let v = power_col[i].max(amin);
-                    let log_v = v.ln();
-                    log_sum += log_v;
-                    arith_sum += v;
-                    let power = power_col[i];
-                    aggression_total += power;
-                    if freqs_raw[i] >= 4_000.0 {
-                        aggression_high_total += power;
-                        aggression_high_log_sum += log_v;
-                        aggression_high_arith_sum += v;
-                        aggression_high_count += 1;
-                    }
-                    if power > aggression_strongest[0] {
-                        aggression_strongest[0] = power;
-                        aggression_strongest.sort_by(Float::total_cmp);
-                    }
-                }
-            }
-            if !wants_aggression {
-                for &power in power_col.iter().take(n_bins) {
-                    let v = power.max(amin);
-                    log_sum += v.ln();
-                    arith_sum += v;
-                }
-            }
-            let geo_mean = (log_sum / n_bins as Float).exp();
-            let arith_mean = arith_sum / n_bins as Float;
-            let fl = if arith_mean > 0.0 {
-                geo_mean / arith_mean
-            } else {
-                0.0
-            };
-            if wants_aggression {
-                const EPS: Float = 1.0e-12;
-                let high_mean = aggression_high_arith_sum / aggression_high_count.max(1) as Float;
-                aggression_high_energy_ratio = aggression_high_total / (aggression_total + EPS);
-                aggression_high_flatness = if high_mean > 0.0 {
-                    (aggression_high_log_sum / aggression_high_count.max(1) as Float).exp()
-                        / high_mean
-                } else {
-                    0.0
-                };
-                aggression_peak_ratio =
-                    aggression_strongest.iter().sum::<Float>() / (aggression_total + EPS);
-            }
-
-            (bw, ro, fl)
-        } else {
-            (0.0, 0.0, 0.0)
-        };
+        let aggression_crest_db =
+            aggression_frame_crest_db(wants_aggression, y_raw, start, n_fft, rms);
+        let (
+            bandwidth,
+            rolloff,
+            flatness,
+            aggression_high_energy_ratio,
+            aggression_high_flatness,
+            aggression_peak_ratio,
+        ) = frame_bandwidth_rolloff_flatness(
+            extended,
+            wants_aggression,
+            n_bins,
+            freqs_raw,
+            &mag_col,
+            &power_col,
+            centroid,
+            cent_den,
+        );
 
         let spectral_shape = if wants_spectral_shape {
             let (skewness, kurtosis) =
@@ -597,126 +480,29 @@ pub(crate) fn analyze_signal_inner(
             }
         }
 
-        // --- Fused spectral contrast (inline, using mag_col) ---
-        let mut contrast_bands_out = [0.0_f32; N_CONTRAST_BANDS + 1];
-        if extended {
-            for (b, &(sb, eb)) in contrast_bands.iter().enumerate() {
-                if sb >= eb {
-                    continue;
-                }
-                let bn = eb - sb;
-                // Collect magnitudes for this band into a small buffer
-                let mut band_vals: Vec<Float> = (sb..eb).map(|f| mag_col[f].max(1e-10)).collect();
-                // Partial sort: O(n) instead of O(n log n)
-                let q_idx = ((bn as Float * contrast_quantile) as usize).min(bn - 1);
-                band_vals.select_nth_unstable_by(q_idx, Float::total_cmp);
-                let valley = band_vals[q_idx];
-                let peak_idx = (bn - 1).saturating_sub(q_idx);
-                band_vals.select_nth_unstable_by(peak_idx, Float::total_cmp);
-                let peak = band_vals[peak_idx];
-                contrast_bands_out[b] = peak.log10() - valley.log10();
-            }
-            let mean_mag = cent_den / n_bins as Float; // cent_den = sum of mag
-            contrast_bands_out[N_CONTRAST_BANDS] = mean_mag.max(1e-10).log10();
-        }
+        let contrast_bands_out =
+            frame_contrast(extended, &contrast_bands, &mag_col, cent_den, n_bins);
 
         // --- Fused HPCP + dissonance (inline, sharing peak detection) ---
         let mut hpcp_col = [0.0_f32; 12];
         let mut frame_diss = 0.0_f32;
         if extended {
-            // Spectral peak detection with parabolic interpolation.
-            // Collect ALL peaks, then keep top MAX_PEAKS by magnitude
-            // (matches standalone tonal::detect_spectral_peaks behavior).
-            let mut all_peaks_freq = Vec::new();
-            let mut all_peaks_mag = Vec::new();
-
-            for i in 1..n_bins - 1 {
-                if mag_col[i] <= mag_col[i - 1] || mag_col[i] <= mag_col[i + 1] {
-                    continue;
-                }
-                if freqs_raw[i] < 40.0 || freqs_raw[i] > 5000.0 {
-                    continue;
-                }
-
-                // Parabolic interpolation
-                let alpha = mag_col[i - 1];
-                let beta = mag_col[i];
-                let gamma = mag_col[i + 1];
-                let denom = alpha - 2.0 * beta + gamma;
-                let (freq, mag) = if denom.abs() > 1e-10 {
-                    let p = 0.5 * (alpha - gamma) / denom;
-                    let bin_frac = i as Float + p;
-                    let f = if bin_frac >= 0.0 && (bin_frac as usize) < n_bins - 1 {
-                        let lo = bin_frac as usize;
-                        let frac = bin_frac - lo as Float;
-                        freqs_raw[lo] * (1.0 - frac) + freqs_raw[lo + 1] * frac
-                    } else {
-                        freqs_raw[i]
-                    };
-                    (f, beta - 0.25 * (alpha - gamma) * p)
-                } else {
-                    (freqs_raw[i], beta)
-                };
-
-                all_peaks_freq.push(freq);
-                all_peaks_mag.push(mag);
-            }
-
-            // Sort by magnitude descending, keep top MAX_PEAKS
-            let mut indices: Vec<usize> = (0..all_peaks_freq.len()).collect();
-            indices.sort_unstable_by(|&a, &b| all_peaks_mag[b].total_cmp(&all_peaks_mag[a]));
-            indices.truncate(MAX_PEAKS);
-            let n_peaks = indices.len();
-
-            let peaks_freq: Vec<Float> = indices.iter().map(|&i| all_peaks_freq[i]).collect();
-            let peaks_mag: Vec<Float> = indices.iter().map(|&i| all_peaks_mag[i]).collect();
+            let (peaks_freq, peaks_mag, n_peaks) =
+                crate::tonal::fused_spectral_peaks(&mag_col, freqs_raw, n_bins);
 
             if wants_spectral_texture {
                 spectral_texture[2] = spectral_texture_irregularity(&peaks_freq, &peaks_mag);
             }
 
-            // HPCP from peaks
-            for p in 0..n_peaks {
-                let pmag_sq = peaks_mag[p] * peaks_mag[p];
-                for h in 0..N_HPCP_HARMONICS {
-                    let freq = peaks_freq[p] / (h as Float + 1.0);
-                    if freq < 20.0 {
-                        continue;
-                    }
-                    let semitones = 12.0 * (freq / c_ref).log2();
-                    let pitch_class = ((semitones % 12.0) + 12.0) % 12.0;
-                    // Distance to the rounded value, not to the wrapped bin:
-                    // 11.9 is 0.1 from C, not 11.9.
-                    let nearest = pitch_class.round();
-                    let center = nearest as usize % 12;
-                    let dist = (pitch_class - nearest).abs();
-                    if dist < 0.5 {
-                        let w = (std::f32::consts::PI * dist).cos();
-                        hpcp_col[center] += harmonic_weights[h] * pmag_sq * w;
-                    }
-                }
-            }
+            crate::tonal::fused_hpcp_add(
+                &mut hpcp_col,
+                n_peaks,
+                &peaks_freq,
+                &peaks_mag,
+                harmonic_weights,
+            );
 
-            // Dissonance from same peaks (Sethares 1998)
-            if n_peaks >= 2 {
-                let mut diss_sum = 0.0_f32;
-                let mut weight_sum = 0.0_f32;
-                for i in 0..n_peaks {
-                    for j in (i + 1)..n_peaks {
-                        let f_min = peaks_freq[i].min(peaks_freq[j]);
-                        let f_diff = (peaks_freq[i] - peaks_freq[j]).abs();
-                        let s = diss_d_max / (diss_s1 * f_min + diss_s2);
-                        let d = (-diss_b1 * s * f_diff).exp() - (-diss_b2 * s * f_diff).exp();
-                        let d = d.max(0.0);
-                        let w = peaks_mag[i] * peaks_mag[j];
-                        diss_sum += w * d;
-                        weight_sum += w;
-                    }
-                }
-                if weight_sum > 0.0 {
-                    frame_diss = (diss_sum / weight_sum).clamp(0.0, 1.0);
-                }
-            }
+            frame_diss = crate::tonal::fused_frame_dissonance(n_peaks, &peaks_freq, &peaks_mag);
         }
 
         FrameResult {

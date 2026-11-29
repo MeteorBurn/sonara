@@ -425,15 +425,15 @@
     },
     {
       "path": "sonara/src/feature/mod.rs",
-      "base_sha256": "6dbf75adf91e9a037ee7c1cf90444ad3bf1aef4e49a5f93232ccd0914f158d1a",
-      "head_sha256": "6b63b716265e74a2c86ea5772d89814b48a1a56f658183d921f74a218f204c42",
-      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs, chords_and_dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "6b63b716265e74a2c86ea5772d89814b48a1a56f658183d921f74a218f204c42",
+      "head_sha256": "e44efa9b2165f0067e1c74d0742911c149ba2a712d00d9e10f53bc49cb51784a",
+      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; chords_and_dissonance and the per-frame peaks, HPCP and dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
       "path": "sonara/src/tonal.rs",
-      "base_sha256": "fe980a81c3352764c2212d7afe2c2d8dc298006dc70784ecb88af8bb2f0888e0",
-      "head_sha256": "1ba3cab31a86f57db5b9fd0b17c1e568f3112af834c5a24e8180898564d9a973",
-      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs, chords_and_dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "1ba3cab31a86f57db5b9fd0b17c1e568f3112af834c5a24e8180898564d9a973",
+      "head_sha256": "13d3eaf71118423f5d247f19163d398a99d6d4e0e371de7ec2bbfe53578d7c16",
+      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; chords_and_dissonance and the per-frame peaks, HPCP and dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {
@@ -480,6 +480,8 @@
         "sonara-python/src/record_dict.rs",
         "sonara-python/src/lib.rs",
         "sonara/src/analyze.rs",
+        "sonara/src/feature/contrast.rs",
+        "sonara/src/feature/frame_basics.rs",
         "sonara/src/feature/mfcc.rs",
         "sonara/src/feature/mel_bands.rs",
         "sonara/src/feature/chroma.rs",

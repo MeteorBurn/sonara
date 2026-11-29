@@ -727,6 +727,131 @@ pub(crate) fn chords_and_dissonance(
     }
 }
 
+// Spectral peak detection with parabolic interpolation.
+// Collect ALL peaks, then keep top MAX_PEAKS by magnitude
+// (matches standalone tonal::detect_spectral_peaks behavior).
+pub(crate) fn fused_spectral_peaks(
+    mag_col: &[Float],
+    freqs_raw: &[Float],
+    n_bins: usize,
+) -> (Vec<Float>, Vec<Float>, usize) {
+    let mut all_peaks_freq = Vec::new();
+    let mut all_peaks_mag = Vec::new();
+
+    for i in 1..n_bins - 1 {
+        if mag_col[i] <= mag_col[i - 1] || mag_col[i] <= mag_col[i + 1] {
+            continue;
+        }
+        if freqs_raw[i] < 40.0 || freqs_raw[i] > 5000.0 {
+            continue;
+        }
+
+        // Parabolic interpolation
+        let alpha = mag_col[i - 1];
+        let beta = mag_col[i];
+        let gamma = mag_col[i + 1];
+        let denom = alpha - 2.0 * beta + gamma;
+        let (freq, mag) = if denom.abs() > 1e-10 {
+            let p = 0.5 * (alpha - gamma) / denom;
+            let bin_frac = i as Float + p;
+            let f = if bin_frac >= 0.0 && (bin_frac as usize) < n_bins - 1 {
+                let lo = bin_frac as usize;
+                let frac = bin_frac - lo as Float;
+                freqs_raw[lo] * (1.0 - frac) + freqs_raw[lo + 1] * frac
+            } else {
+                freqs_raw[i]
+            };
+            (f, beta - 0.25 * (alpha - gamma) * p)
+        } else {
+            (freqs_raw[i], beta)
+        };
+
+        all_peaks_freq.push(freq);
+        all_peaks_mag.push(mag);
+    }
+
+    // Sort by magnitude descending, keep top MAX_PEAKS
+    let mut indices: Vec<usize> = (0..all_peaks_freq.len()).collect();
+    indices.sort_unstable_by(|&a, &b| all_peaks_mag[b].total_cmp(&all_peaks_mag[a]));
+    indices.truncate(MAX_PEAKS);
+    let n_peaks = indices.len();
+
+    let peaks_freq: Vec<Float> = indices.iter().map(|&i| all_peaks_freq[i]).collect();
+    let peaks_mag: Vec<Float> = indices.iter().map(|&i| all_peaks_mag[i]).collect();
+    (peaks_freq, peaks_mag, n_peaks)
+}
+
+// HPCP from peaks
+pub(crate) fn fused_hpcp_add(
+    hpcp_col: &mut [Float; 12],
+    n_peaks: usize,
+    peaks_freq: &[Float],
+    peaks_mag: &[Float],
+    harmonic_weights: [Float; N_HPCP_HARMONICS],
+) {
+    let c_ref: Float = 261.6256; // C4 reference for HPCP
+    for p in 0..n_peaks {
+        let pmag_sq = peaks_mag[p] * peaks_mag[p];
+        for h in 0..N_HPCP_HARMONICS {
+            let freq = peaks_freq[p] / (h as Float + 1.0);
+            if freq < 20.0 {
+                continue;
+            }
+            let semitones = 12.0 * (freq / c_ref).log2();
+            let pitch_class = ((semitones % 12.0) + 12.0) % 12.0;
+            // Distance to the rounded value, not to the wrapped bin:
+            // 11.9 is 0.1 from C, not 11.9.
+            let nearest = pitch_class.round();
+            let center = nearest as usize % 12;
+            let dist = (pitch_class - nearest).abs();
+            if dist < 0.5 {
+                let w = (std::f32::consts::PI * dist).cos();
+                hpcp_col[center] += harmonic_weights[h] * pmag_sq * w;
+            }
+        }
+    }
+}
+
+// Dissonance from same peaks (Sethares 1998)
+pub(crate) fn fused_frame_dissonance(
+    n_peaks: usize,
+    peaks_freq: &[Float],
+    peaks_mag: &[Float],
+) -> Float {
+    // Sethares (1998) dissonance model constants
+    let diss_b1: Float = 3.5144;
+    let diss_b2: Float = 5.7564;
+    let diss_d_max: Float = 0.24;
+    let diss_s1: Float = 0.0207;
+    let diss_s2: Float = 18.96;
+    let mut frame_diss = 0.0_f32;
+    if n_peaks >= 2 {
+        let mut diss_sum = 0.0_f32;
+        let mut weight_sum = 0.0_f32;
+        for i in 0..n_peaks {
+            for j in (i + 1)..n_peaks {
+                let f_min = peaks_freq[i].min(peaks_freq[j]);
+                let f_diff = (peaks_freq[i] - peaks_freq[j]).abs();
+                let s = diss_d_max / (diss_s1 * f_min + diss_s2);
+                let d = (-diss_b1 * s * f_diff).exp() - (-diss_b2 * s * f_diff).exp();
+                let d = d.max(0.0);
+                let w = peaks_mag[i] * peaks_mag[j];
+                diss_sum += w * d;
+                weight_sum += w;
+            }
+        }
+        if weight_sum > 0.0 {
+            frame_diss = (diss_sum / weight_sum).clamp(0.0, 1.0);
+        }
+    }
+    frame_diss
+}
+
+/// Number of HPCP harmonics.
+pub(crate) const N_HPCP_HARMONICS: usize = 4;
+/// Max spectral peaks for HPCP/dissonance.
+const MAX_PEAKS: usize = 50;
+
 #[cfg(test)]
 mod tests {
     use super::*;
