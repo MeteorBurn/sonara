@@ -40,6 +40,18 @@ use rayon::prelude::*;
 use crate::core::{audio, convert, fft, spectrum};
 use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
+use crate::feature::frame_stats::{
+    series_delta_mean, series_std, sorted_iqr, sorted_quantile, sorted_series,
+};
+use crate::feature::spectral_shape::{
+    spectral_shape_decrease, spectral_shape_moments, spectral_shape_octave_bands,
+    spectral_shape_slope,
+};
+use crate::feature::spectral_texture::{
+    spectral_texture_flux, spectral_texture_frame, spectral_texture_irregularity,
+};
+use crate::feature::tuning::{tuning_frame, TUNING_MIN_CONFIDENCE, TUNING_SHORT_BAR};
+use crate::feature::zero_crossing::{frame_zero_crossing_rates, validated_zero_crossing_rate};
 use crate::filters;
 use crate::perceptual;
 use crate::types::*;
@@ -47,311 +59,16 @@ use crate::util::utils;
 
 #[path = "aggression_dsp.rs"]
 mod aggression_dsp;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 /// Minimum number of frames to justify rayon thread overhead.
 const PARALLEL_THRESHOLD: usize = 32;
 
-// ---- Frame statistics (MIR_FEATURES group 1.2) ----
-// Aggregates over every main-pass frame, the same frames the `_mean` fields use.
-// Accumulated in f64 so long tracks do not lose precision in f32 sums.
-
-/// Population standard deviation (ddof = 0); 0 for an empty series.
-fn series_std(x: &[Float]) -> Float {
-    if x.is_empty() {
-        return 0.0;
-    }
-    let n = x.len() as f64;
-    let mean = x.iter().map(|&v| v as f64).sum::<f64>() / n;
-    let var = x
-        .iter()
-        .map(|&v| {
-            let d = v as f64 - mean;
-            d * d
-        })
-        .sum::<f64>()
-        / n;
-    var.sqrt() as Float
-}
-
-/// Mean absolute difference between consecutive frames; 0 for under two frames.
-fn series_delta_mean(x: &[Float]) -> Float {
-    if x.len() < 2 {
-        return 0.0;
-    }
-    let sum: f64 = x
-        .windows(2)
-        .map(|w| (w[1] as f64 - w[0] as f64).abs())
-        .sum();
-    (sum / (x.len() - 1) as f64) as Float
-}
-
-/// Ascending copy for [`sorted_quantile`].
-fn sorted_series(x: &[Float]) -> Vec<Float> {
-    let mut v = x.to_vec();
-    v.sort_by(Float::total_cmp);
-    v
-}
-
-/// Quantile `q` in `[0, 1]` of an ascending series, interpolating linearly
-/// between order statistics (NumPy's default method); 0 for an empty series.
-fn sorted_quantile(sorted: &[Float], q: f64) -> Float {
-    if sorted.is_empty() {
-        return 0.0;
-    }
-    let pos = q * (sorted.len() - 1) as f64;
-    let lo = pos.floor() as usize;
-    let hi = pos.ceil() as usize;
-    let lo_v = sorted[lo] as f64;
-    (lo_v + (sorted[hi] as f64 - lo_v) * (pos - lo as f64)) as Float
-}
-
-/// Interquartile range (p75 - p25) of an ascending series.
-fn sorted_iqr(sorted: &[Float]) -> Float {
-    sorted_quantile(sorted, 0.75) - sorted_quantile(sorted, 0.25)
-}
-
-/// Zero-crossing rate of every main-pass frame: crossings among the frame's
-/// `frame_length` samples of the centered (zero-padded) signal, divided by
-/// `frame_length`. Same sign rule as [`validated_zero_crossing_rate`].
-fn frame_zero_crossing_rates(
-    padded: &[Float],
-    frame_length: usize,
-    hop_length: usize,
-    n_frames: usize,
-) -> Vec<Float> {
-    // Counted per frame (each sample read frame_length / hop_length times):
-    // no signal-length buffer next to the already padded signal.
-    (0..n_frames)
-        .map(|t| {
-            let start = t * hop_length;
-            let crossings = padded[start..start + frame_length]
-                .windows(2)
-                .filter(|p| (p[0] > 0.0) != (p[1] > 0.0))
-                .count();
-            crossings as Float / frame_length as Float
-        })
-        .collect()
-}
-
-// ---- Spectral shape (MIR_FEATURES group 3.1), per-frame math in f64 ----
-
-/// Octave bands of `spectral_slope_db_per_octave`: `(log2 centre Hz, first
-/// bin, end bin)` for centres 62.5·2^b Hz (b = 0..7), taking bins with
-/// `centre/√2 <= f_k < min(centre·√2, sr/2)`, f_k = k·sr/n_fft. Empty bands
-/// are left out.
-fn spectral_shape_octave_bands(sr: u32, n_fft: usize, n_bins: usize) -> Vec<(f64, usize, usize)> {
-    let bin_hz = sr as f64 / n_fft as f64;
-    let nyquist = sr as f64 / 2.0;
-    (0..8)
-        .filter_map(|b| {
-            let centre = 62.5 * 2.0_f64.powi(b);
-            let lo = centre / std::f64::consts::SQRT_2;
-            let hi = (centre * std::f64::consts::SQRT_2).min(nyquist);
-            let first = (0..n_bins).find(|&k| k as f64 * bin_hz >= lo)?;
-            let end = (first..n_bins)
-                .find(|&k| k as f64 * bin_hz >= hi)
-                .unwrap_or(n_bins);
-            (end > first).then_some((centre.log2(), first, end))
-        })
-        .collect()
-}
-
-/// Spectral skewness and excess kurtosis about the centroid, weighted by
-/// magnitude and standardized by the bandwidth `bw`. `None` unless
-/// `cent_den` (Σ|X_k|) and `bw` are positive.
-fn spectral_shape_moments(
-    mag: &[Float],
-    freqs: &[Float],
-    centroid: Float,
-    cent_den: Float,
-    bw: Float,
-) -> Option<(f64, f64)> {
-    if !(cent_den > 0.0 && bw > 0.0) {
-        return None;
-    }
-    let (mut m3, mut m4) = (0.0_f64, 0.0_f64);
-    for (&m, &f) in mag.iter().zip(freqs) {
-        let d = f as f64 - centroid as f64;
-        let d2 = d * d;
-        m3 += m as f64 * d2 * d;
-        m4 += m as f64 * d2 * d2;
-    }
-    let (den, bw) = (cent_den as f64, bw as f64);
-    Some((m3 / den / bw.powi(3), m4 / den / bw.powi(4) - 3.0))
-}
-
-/// Least-squares slope (dB per octave) of the octave-band power levels
-/// against log2 of the band centres. `None` for a silent frame or fewer
-/// than two bands.
-fn spectral_shape_slope(power: &[Float], bands: &[(f64, usize, usize)]) -> Option<f64> {
-    let total: f64 = power.iter().map(|&p| p as f64).sum();
-    if !(total > 0.0) || bands.len() < 2 {
-        return None;
-    }
-    let points: Vec<(f64, f64)> = bands
-        .iter()
-        .map(|&(x, first, end)| {
-            let sum: f64 = power[first..end].iter().map(|&p| p as f64).sum();
-            (x, 10.0 * (sum / (end - first) as f64).max(1e-10).log10())
-        })
-        .collect();
-    let n = points.len() as f64;
-    let x_mean = points.iter().map(|p| p.0).sum::<f64>() / n;
-    let y_mean = points.iter().map(|p| p.1).sum::<f64>() / n;
-    let (mut sxy, mut sxx) = (0.0, 0.0);
-    for &(x, y) in &points {
-        sxy += (x - x_mean) * (y - y_mean);
-        sxx += (x - x_mean) * (x - x_mean);
-    }
-    Some(sxy / sxx)
-}
-
-/// Spectral decrease with the DC bin as reference:
-/// Σ_{k≥1} (|X_k| − |X_0|)/k / Σ_{k≥1} |X_k|. `None` when the denominator is 0.
-fn spectral_shape_decrease(mag: &[Float]) -> Option<f64> {
-    let m0 = *mag.first()? as f64;
-    let (mut num, mut den) = (0.0_f64, 0.0_f64);
-    for (k, &m) in mag.iter().enumerate().skip(1) {
-        num += (m as f64 - m0) / k as f64;
-        den += m as f64;
-    }
-    (den > 0.0).then(|| num / den)
-}
-
-// ---- Spectral texture (MIR_FEATURES group 3.2), per-frame math in f64 ----
-
 /// Frames computed (in parallel) and scattered per batch in the fused pass;
 /// bounds the per-frame results, incl. `spectral_texture`'s normalized
 /// spectra, held at once.
-const FRAME_CHUNK: usize = 512;
-
-/// One frame of `spectral_texture` from its magnitudes and their sum
-/// `sum` = Σ|X_k| (the fused pass's `cent_den`): the normalized spectrum
-/// p_k = |X_k| / sum kept for the next frame's flux, the crest
-/// max|X_k| / mean|X_k| and the entropy −Σ_{p_k>0} p_k ln p_k / ln(n_bins),
-/// all in one pass. `None` for a silent frame (sum = 0).
-struct TextureFrame {
-    p: Vec<Float>,
-    crest: f64,
-    entropy: f64,
-}
-
-fn spectral_texture_frame(mag: &[Float], sum: Float) -> Option<TextureFrame> {
-    if !(sum > 0.0) {
-        return None;
-    }
-    let inv = 1.0 / sum;
-    let (mut max, mut h) = (0.0_f32, 0.0_f64);
-    let p: Vec<Float> = mag
-        .iter()
-        .map(|&m| {
-            max = max.max(m);
-            let v = m * inv;
-            if v > 0.0 {
-                h -= (v * v.ln()) as f64;
-            }
-            v
-        })
-        .collect();
-    let n = mag.len() as f64;
-    Some(TextureFrame {
-        p,
-        crest: max as f64 * n / sum as f64,
-        entropy: h / n.ln(),
-    })
-}
-
-/// Half-wave rectified L2 distance of two normalized spectra:
-/// sqrt(Σ max(0, cur_k − prev_k)²).
-fn spectral_texture_flux(prev: &[Float], cur: &[Float]) -> f64 {
-    prev.iter()
-        .zip(cur)
-        .map(|(&a, &b)| ((b - a).max(0.0) as f64).powi(2))
-        .sum::<f64>()
-        .sqrt()
-}
-
-/// Jensen irregularity Σ(a_{i+1} − a_i)² / Σa_i² over peaks sorted by
-/// frequency. `None` with fewer than 2 peaks or zero energy.
-fn spectral_texture_irregularity(freqs: &[Float], mags: &[Float]) -> Option<f64> {
-    let mut peaks: Vec<(Float, f64)> = freqs
-        .iter()
-        .zip(mags)
-        .map(|(&f, &a)| (f, a as f64))
-        .collect();
-    peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let energy: f64 = peaks.iter().map(|p| p.1 * p.1).sum();
-    if peaks.len() < 2 || !(energy > 0.0) {
-        return None;
-    }
-    let diff: f64 = peaks.windows(2).map(|w| (w[1].1 - w[0].1).powi(2)).sum();
-    Some(diff / energy)
-}
-
-// ---- Tuning (deviation from A4 = 440 Hz), per-frame math in f64 ----
-
-/// Mean resultant length below which `tuning_offset_cents` abstains.
-const TUNING_MIN_CONFIDENCE: Float = 0.08;
-/// With few voting frames the bar is `TUNING_SHORT_BAR / √frames` instead:
-/// noise reads about 0.4/√frames, so under ~3 s it would clear the fixed bar
-/// (20 % of 1 s clips, none of 300 at this factor). Above 352 frames (~8 s)
-/// the fixed bar is the higher one.
-const TUNING_SHORT_BAR: f64 = 1.5;
-/// Strongest spectral peaks per frame that vote on the tuning.
-const TUNING_PEAKS: usize = 10;
-/// Peaks at or below this fraction of the frame's strongest bin (−80 dB) are
-/// FFT round-off, not partials: a signal with nothing in the band must abstain.
-const TUNING_REL_FLOOR: Float = 1e-4;
-
-/// One frame's tuning vote `[re, im, wsum]` (Dressler & Streich, ISMIR 2007):
-/// the 10 strongest strict local maxima of `mag` with bin centre in
-/// 150–5000 Hz (on a tie the lower bin; peaks at or below −80 dB of the
-/// frame's strongest bin are skipped), each refined by a parabola on ln|X|
-/// and added as the unit vector at angle 2π·frac(12·log2(f/440)) with weight
-/// sqrt|X_i|. Deliberately separate from the linear-magnitude peak
-/// interpolation HPCP, dissonance and irregularity share.
-fn tuning_frame(mag: &[Float], sr: u32, n_fft: usize) -> [f64; 3] {
-    const TINY: f64 = 1e-30;
-    let bin_hz = sr as f64 / n_fft as f64;
-    let floor = mag.iter().copied().fold(0.0, Float::max) * TUNING_REL_FLOOR;
-    let mut peaks: Vec<usize> = (1..mag.len().saturating_sub(1))
-        .filter(|&i| {
-            (150.0..=5000.0).contains(&(i as f64 * bin_hz))
-                && mag[i] > floor
-                && mag[i] > mag[i - 1]
-                && mag[i] > mag[i + 1]
-        })
-        .collect();
-    // Strongest first, the lower bin on a tie: a total order, so selecting the
-    // top 10 before sorting them gives the same peaks in the same order.
-    let strongest = |a: &usize, b: &usize| mag[*b].total_cmp(&mag[*a]).then(a.cmp(b));
-    if peaks.len() > TUNING_PEAKS {
-        peaks.select_nth_unstable_by(TUNING_PEAKS - 1, strongest);
-        peaks.truncate(TUNING_PEAKS);
-    }
-    peaks.sort_unstable_by(strongest);
-    let mut sums = [0.0_f64; 3];
-    for i in peaks {
-        let la = (mag[i - 1] as f64).max(TINY).ln();
-        let lb = (mag[i] as f64).ln();
-        let lg = (mag[i + 1] as f64).max(TINY).ln();
-        let den = la - 2.0 * lb + lg;
-        // Negative at a strict maximum; only a peak below TINY (both
-        // neighbours clamped) fails that, and it keeps its bin centre.
-        let p = if den < 0.0 {
-            0.5 * (la - lg) / den
-        } else {
-            0.0
-        };
-        let semitones = 12.0 * ((i as f64 + p) * bin_hz / 440.0).log2();
-        let theta = std::f64::consts::TAU * (semitones - semitones.floor());
-        let w = (mag[i] as f64).sqrt();
-        sums[0] += w * theta.cos();
-        sums[1] += w * theta.sin();
-        sums[2] += w;
-    }
-    sums
-}
+pub(crate) const FRAME_CHUNK: usize = 512;
 
 // ---- HPSS percussive ratio (median-filter separation), f32 cells, f64 sums ----
 
@@ -795,45 +512,6 @@ fn stereo_field(channels: ArrayView2<Float>, sr: u32) -> StereoField {
             )
         }),
     }
-}
-
-#[inline]
-pub(crate) fn validated_zero_crossing_rate(y: ndarray::ArrayView1<Float>) -> Result<Float> {
-    if y.is_empty() {
-        return Err(SonaraError::InvalidAudio(
-            "signal must contain at least one sample".into(),
-        ));
-    }
-    let mut non_finite = false;
-    let mut crossings = 0_usize;
-    if let Some(samples) = y.as_slice() {
-        for pair in samples.windows(2) {
-            non_finite |= !pair[0].is_finite();
-            crossings += usize::from((pair[0] > 0.0) != (pair[1] > 0.0));
-        }
-        non_finite |= !samples[samples.len() - 1].is_finite();
-    } else {
-        let mut samples = y.iter().copied();
-        let mut previous = samples
-            .next()
-            .expect("public signal validation rejects empty input");
-        non_finite |= !previous.is_finite();
-        for sample in samples {
-            non_finite |= !sample.is_finite();
-            crossings += usize::from((previous > 0.0) != (sample > 0.0));
-            previous = sample;
-        }
-    }
-    if non_finite {
-        let index = y
-            .iter()
-            .position(|sample| !sample.is_finite())
-            .expect("non-finite reduction must identify a sample");
-        return Err(SonaraError::InvalidAudio(format!(
-            "signal sample at index {index} is not finite"
-        )));
-    }
-    Ok(crossings as Float / y.len() as Float)
 }
 
 // ============================================================
@@ -1381,7 +1059,7 @@ impl AnalysisConfig {
     }
 
     /// Check if extended features (anything beyond compact) are needed.
-    fn needs_extended(&self) -> bool {
+    pub(crate) fn needs_extended(&self) -> bool {
         if self.needs_aggression() {
             return true;
         }
@@ -1495,9 +1173,9 @@ pub const ANALYSIS_SCHEMA_VERSION: u32 = 8;
 pub(crate) const HOP_LENGTH: usize = 512;
 
 /// Number of spectral contrast bands.
-const N_CONTRAST_BANDS: usize = 6;
+pub(crate) const N_CONTRAST_BANDS: usize = 6;
 /// Number of MFCC coefficients.
-const N_MFCC: usize = 13;
+pub(crate) const N_MFCC: usize = 13;
 /// Dynamic range kept in the log-mel matrix below its loudest cell, in dB.
 const MEL_TOP_DB: Float = 80.0;
 /// Number of HPCP harmonics.
@@ -2171,7 +1849,7 @@ pub(crate) fn catch_analysis_panic<T>(run: impl FnOnce() -> Result<T>) -> Result
 
 /// What is measured on the input's own channels at their own rate, before the
 /// mono mix.
-struct ChannelMeasures {
+pub(crate) struct ChannelMeasures {
     channels: usize,
     sample_rate: u32,
     loudness: crate::native_dynamics::Ebur128,
@@ -2481,7 +2159,7 @@ where
 // Core implementation
 // ============================================================
 
-fn analyze_signal_inner(
+pub(crate) fn analyze_signal_inner(
     y: ndarray::ArrayView1<Float>,
     sr: u32,
     extended: bool,
@@ -4782,7 +4460,7 @@ fn recompute_decode_free(out: &mut TrackAnalysis, name: &str) {
 /// Copy the fields a feature emits from a fresh fallback analysis into the
 /// augmented clone. Only the named feature's fields move — everything else on
 /// `out` is preserved.
-fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysis, name: &str) {
+pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysis, name: &str) {
     // A group measured on the channels brings the rate and channel count it
     // was measured at.
     if matches!(
@@ -5186,11 +4864,7 @@ pub fn augment_analysis(
 mod tests {
     use super::*;
     use std::f32::consts::PI;
-
-    fn sine(freq: Float, sr: u32, dur: Float) -> Array1<Float> {
-        let n = (sr as Float * dur) as usize;
-        Array1::from_shape_fn(n, |i| (2.0 * PI * freq * i as Float / sr as Float).sin())
-    }
+    use super::test_support::*;
 
     /// A file's channels as (n_channels, n_samples), de-interleaved one sample
     /// at a time: built apart from the view `analyze_file` measures on.
@@ -5202,11 +4876,6 @@ mod tests {
         let channels =
             ndarray::Array2::from_shape_fn((n, samples.len() / n), |(ch, i)| samples[i * n + ch]);
         (channels, sr, tags)
-    }
-
-    /// The channel measures of a mono signal, for tests that call the core directly.
-    fn measured(y: &Array1<Float>, sr: u32, config: &AnalysisConfig) -> ChannelMeasures {
-        measure_channels(y.view().insert_axis(ndarray::Axis(0)), sr, config).unwrap()
     }
 
     #[test]
@@ -5250,28 +4919,6 @@ mod tests {
                     Err(SonaraError::InvalidAudio(_))
                 ));
             }
-        }
-    }
-
-    #[test]
-    fn test_validated_zero_crossing_rate_preserves_existing_semantics() {
-        let signals = [
-            vec![0.0],
-            vec![-1.0, 0.0, 1.0, 0.0, -1.0],
-            vec![1.0, -1.0, 1.0, -1.0],
-            vec![0.0, 0.0, 0.0, 0.0],
-        ];
-        for samples in signals {
-            let signal = Array1::from_vec(samples);
-            let expected = audio::zero_crossings(signal.view(), 0.0)
-                .iter()
-                .filter(|&&crossing| crossing)
-                .count() as Float
-                / signal.len() as Float;
-            assert_eq!(
-                validated_zero_crossing_rate(signal.view()).unwrap(),
-                expected
-            );
         }
     }
 
@@ -5569,10 +5216,6 @@ mod tests {
         }
     }
 
-    fn fixture(name: &str) -> std::path::PathBuf {
-        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures")).join(name)
-    }
-
     #[test]
     fn test_analyze_signal_strided_view_matches_contiguous_copy() {
         // NumPy `analyze_signal(y[::2])` panicked inside Rust instead of analysing.
@@ -5833,46 +5476,6 @@ mod tests {
             "A440 should map to chroma bin 9 (A), got {}",
             max_bin
         );
-    }
-
-    /// Sum of equal-amplitude pure sines over `dur` seconds at `sr`.
-    fn chord(freqs: &[Float], sr: u32, dur: Float) -> Vec<Float> {
-        let n = (sr as Float * dur) as usize;
-        (0..n)
-            .map(|i| {
-                let t = i as Float / sr as Float;
-                freqs
-                    .iter()
-                    .map(|&f| (2.0 * PI * f * t).sin())
-                    .sum::<Float>()
-                    / freqs.len() as Float
-            })
-            .collect()
-    }
-
-    /// A C-major triad progression — the authentic cadence I–IV–V–I, repeated
-    /// `reps` times, as pure sines. The tonic-triad pitch classes dominate:
-    /// C appears in 3 of 4 chords, G in 3, E in 2, while every non-tonic-triad
-    /// class (A, F, B, D) appears only once — so chroma top-3 is unambiguously
-    /// {C, E, G} and the cadence pins the key to C major.
-    fn c_major_progression(sr: u32, reps: usize) -> Array1<Float> {
-        // I: C5 E5 G5 / IV: F4 A4 C5 / V: G4 B4 D5 / I: C5 E5 G5 — voiced in the
-        // well-resolved mid register near the octave-weighting centre (~880 Hz)
-        // so a fixed 2048-pt FFT resolves each note at 48 kHz without smearing
-        // into neighbouring pitch classes.
-        let chords: [&[Float]; 4] = [
-            &[523.25, 659.26, 783.99],
-            &[349.23, 440.00, 523.25],
-            &[392.00, 493.88, 587.33],
-            &[523.25, 659.26, 783.99],
-        ];
-        let mut samples: Vec<Float> = Vec::new();
-        for _ in 0..reps {
-            for c in &chords {
-                samples.extend(chord(c, sr, 1.0));
-            }
-        }
-        Array1::from(samples)
     }
 
     /// THE regression test for the chroma sr-bias bug: without the librosa
@@ -6267,18 +5870,6 @@ mod tests {
     }
 
     // ---- opt-in features: silence, key candidates, vocalness ----
-
-    fn feature_config(names: &[&str]) -> AnalysisConfig {
-        AnalysisConfig {
-            mode: AnalysisMode::Compact,
-            features: Some(names.iter().map(|s| s.to_string()).collect()),
-            ..AnalysisConfig::default()
-        }
-    }
-
-    const SR: u32 = 22050;
-    const HOP: usize = 512;
-    const SPF: Float = HOP as Float / SR as Float; // seconds per frame
 
     #[test]
     fn test_silence_offsets_leading_trailing() {
@@ -7021,30 +6612,6 @@ mod tests {
         assert_eq!(aug.provenance.bpm_max, Some(260.0));
     }
 
-    /// Deterministic 2 s pulsed-tone WAV at native 44.1 kHz for fallback tests.
-    fn write_augment_wav(path: &Path) {
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: 44_100,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut writer = hound::WavWriter::create(path, spec).unwrap();
-        for index in 0..44_100 * 2 {
-            let t = index as Float / 44_100.0;
-            let beat_phase = (t * 2.0).fract();
-            let env = 0.3 + 0.7 * (-9.0 * beat_phase).exp();
-            let sample = env
-                * (0.4 * (2.0 * PI * 220.0 * t).sin()
-                    + 0.25 * (2.0 * PI * 523.25 * t).sin()
-                    + 0.15 * (2.0 * PI * 2_093.0 * t).sin());
-            writer
-                .write_sample((sample * i16::MAX as Float) as i16)
-                .unwrap();
-        }
-        writer.finalize().unwrap();
-    }
-
     #[test]
     fn test_augment_audio_fallback_runs_at_recorded_rate_and_range() {
         let path = std::env::temp_dir().join(format!(
@@ -7317,392 +6884,6 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
-    // ---- Frame statistics (MIR_FEATURES group 1.2) ----
-
-    #[test]
-    fn test_frame_stat_helpers_match_numpy_definitions() {
-        let x = [1.0, 2.0, 3.0, 4.0];
-        assert!((series_std(&x) - 1.25_f32.sqrt()).abs() < 1e-6); // np.std, ddof=0
-        assert!((series_delta_mean(&[1.0, 3.0, 2.0]) - 1.5).abs() < 1e-6);
-        assert!((sorted_quantile(&x, 0.10) - 1.3).abs() < 1e-6); // np.quantile default
-        assert!((sorted_quantile(&x, 0.90) - 3.7).abs() < 1e-6);
-        assert!((sorted_iqr(&x) - 1.5).abs() < 1e-6);
-        let ramp: Vec<Float> = (0..=10).map(|v| v as Float).collect();
-        assert_eq!(sorted_quantile(&ramp, 0.10), 1.0);
-        assert_eq!(sorted_quantile(&ramp, 0.90), 9.0);
-        assert_eq!(sorted_series(&[3.0, 1.0, 2.0]), vec![1.0, 2.0, 3.0]);
-        // Degenerate series stay finite.
-        assert_eq!(series_std(&[]), 0.0);
-        assert_eq!(series_std(&[5.0]), 0.0);
-        assert_eq!(series_delta_mean(&[5.0]), 0.0);
-        assert_eq!(sorted_quantile(&[], 0.5), 0.0);
-    }
-
-    #[test]
-    fn test_frame_zero_crossing_rates() {
-        // Alternating sign: every adjacent pair crosses; 3 pairs in a 4-sample frame.
-        let alt = [1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0];
-        assert_eq!(frame_zero_crossing_rates(&alt, 4, 2, 3), vec![0.75; 3]);
-        assert_eq!(frame_zero_crossing_rates(&[0.5; 8], 4, 2, 3), vec![0.0; 3]);
-        // Crossings are counted per frame, not shared across frames.
-        let one = [1.0, 1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0];
-        assert_eq!(
-            frame_zero_crossing_rates(&one, 4, 2, 3),
-            vec![0.0, 0.25, 0.25]
-        );
-    }
-
-    #[test]
-    fn test_frame_stats_follow_their_base_features() {
-        let y = sine(440.0, 22050, 3.0);
-        let c = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        for v in [c.rms_std, c.rms_delta_mean, c.rms_iqr, c.rms_p10, c.rms_p90] {
-            assert!(v.is_some_and(Float::is_finite));
-        }
-        assert!(c.zero_crossing_rate_std.is_some());
-        assert!(c.spectral_centroid_std.is_some() && c.spectral_centroid_iqr.is_some());
-        assert!(c.spectral_bandwidth_std.is_none() && c.spectral_flatness_p10.is_none());
-        assert!(c.mfcc_std.is_none() && c.chroma_delta_mean.is_none());
-        assert!(c.spectral_contrast_std.is_none());
-
-        let p = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-        assert_eq!(p.mfcc_std.as_ref().unwrap().len(), N_MFCC);
-        assert_eq!(p.mfcc_delta_mean.as_ref().unwrap().len(), N_MFCC);
-        assert_eq!(p.chroma_std.as_ref().unwrap().len(), 12);
-        assert_eq!(p.chroma_delta_mean.as_ref().unwrap().len(), 12);
-        assert_eq!(
-            p.spectral_contrast_std.as_ref().unwrap().len(),
-            N_CONTRAST_BANDS + 1
-        );
-        for v in [
-            p.spectral_bandwidth_std,
-            p.spectral_bandwidth_delta_mean,
-            p.spectral_rolloff_std,
-            p.spectral_flatness_std,
-            p.spectral_flatness_iqr,
-        ] {
-            assert!(v.is_some_and(|v| v.is_finite() && v >= 0.0));
-        }
-        assert!(p.spectral_rolloff_p10.unwrap() <= p.spectral_rolloff_p90.unwrap());
-        assert!(p.spectral_flatness_p10.unwrap() <= p.spectral_flatness_p90.unwrap());
-
-        // A narrow request keeps only the named group's statistics.
-        let narrow = AnalysisConfig {
-            features: Some(["mfcc".to_string()].into_iter().collect()),
-            ..Default::default()
-        };
-        let n = analyze_signal(y.view(), 22050, &narrow).unwrap();
-        assert!(n.mfcc_std.is_some() && n.mfcc_delta_mean.is_some());
-        assert!(n.chroma_std.is_none() && n.spectral_contrast_std.is_none());
-        assert!(n.spectral_rolloff_p90.is_none() && n.spectral_flatness_iqr.is_none());
-    }
-
-    #[test]
-    fn test_frame_stats_values_on_an_amplitude_step() {
-        // 2 s at amplitude 0.1, then 2 s at 0.9: per-frame RMS takes two levels.
-        let sr = 22050;
-        let mut y = sine(440.0, sr, 4.0);
-        let half = y.len() / 2;
-        y.iter_mut()
-            .enumerate()
-            .for_each(|(i, v)| *v *= if i < half { 0.1 } else { 0.9 });
-        let r = analyze_signal(y.view(), sr, &compact()).unwrap();
-        let (lo, hi) = (0.1 / 2.0_f32.sqrt(), 0.9 / 2.0_f32.sqrt());
-        // Two equal groups: population std is half their gap.
-        let std = r.rms_std.unwrap();
-        assert!((std - (hi - lo) / 2.0).abs() < 0.03 * hi, "rms_std {std}");
-        assert!(
-            (r.rms_p10.unwrap() - lo).abs() < 0.05 * lo,
-            "p10 {:?}",
-            r.rms_p10
-        );
-        assert!(
-            (r.rms_p90.unwrap() - hi).abs() < 0.05 * hi,
-            "p90 {:?}",
-            r.rms_p90
-        );
-        // One jump over ~170 frames: the mean change per hop stays small.
-        assert!(
-            r.rms_delta_mean.unwrap() < 0.02,
-            "delta {:?}",
-            r.rms_delta_mean
-        );
-        // The pitch never moves, so the centroid's core spread stays tight.
-        assert!(
-            r.spectral_centroid_iqr.unwrap() < 20.0,
-            "{:?}",
-            r.spectral_centroid_iqr
-        );
-    }
-
-    #[test]
-    fn test_augment_merge_moves_frame_stats_with_their_feature() {
-        let y = sine(440.0, 22050, 2.0);
-        let mut out = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        let fresh = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-        for name in [
-            "mfcc",
-            "chroma",
-            "contrast",
-            "rolloff",
-            "flatness",
-            "bandwidth",
-        ] {
-            merge_feature_fields(&mut out, &fresh, name);
-        }
-        assert_eq!(out.mfcc_std, fresh.mfcc_std);
-        assert_eq!(out.mfcc_delta_mean, fresh.mfcc_delta_mean);
-        assert_eq!(out.chroma_delta_mean, fresh.chroma_delta_mean);
-        assert_eq!(out.spectral_contrast_std, fresh.spectral_contrast_std);
-        assert_eq!(out.spectral_rolloff_p90, fresh.spectral_rolloff_p90);
-        assert_eq!(out.spectral_flatness_iqr, fresh.spectral_flatness_iqr);
-        assert_eq!(
-            out.spectral_bandwidth_delta_mean,
-            fresh.spectral_bandwidth_delta_mean
-        );
-    }
-
-    // ---- Spectral shape (MIR_FEATURES group 3.1) ----
-
-    #[test]
-    fn test_spectral_shape_moments_two_symmetric_lines() {
-        // Equal lines at 100 and 300 Hz: c = 200, bw = 100.
-        let freqs: Vec<Float> = (0..5).map(|k| k as Float * 100.0).collect();
-        let mag = [0.0, 1.0, 0.0, 1.0, 0.0];
-        let (skew, kurt) = spectral_shape_moments(&mag, &freqs, 200.0, 2.0, 100.0).unwrap();
-        assert!(skew.abs() < 1e-12, "skew {skew}");
-        assert!((kurt + 2.0).abs() < 1e-12, "kurt {kurt}");
-        assert!(spectral_shape_moments(&mag, &freqs, 200.0, 0.0, 100.0).is_none());
-        assert!(spectral_shape_moments(&mag, &freqs, 200.0, 2.0, 0.0).is_none());
-    }
-
-    #[test]
-    fn test_spectral_shape_slope_white_and_pink() {
-        let (sr, n_fft) = (22050, 2048);
-        let n_bins = n_fft / 2 + 1;
-        let bands = spectral_shape_octave_bands(sr, n_fft, n_bins);
-        assert_eq!(bands.len(), 8);
-        // Lowest band 44.2..88.4 Hz → bins 5..=8; top band clipped below Nyquist.
-        assert_eq!((bands[0].1, bands[0].2), (5, 9));
-        assert_eq!(bands[7].2, n_bins - 1);
-        let white = vec![1.0; n_bins];
-        let s = spectral_shape_slope(&white, &bands).unwrap();
-        assert!(s.abs() < 1e-9, "white {s}");
-        let pink: Vec<Float> = (0..n_bins)
-            .map(|k| if k == 0 { 0.0 } else { 1.0 / k as Float })
-            .collect();
-        let s = spectral_shape_slope(&pink, &bands).unwrap();
-        assert!((s + 3.0103).abs() < 0.05, "pink {s}");
-        assert!(spectral_shape_slope(&vec![0.0; n_bins], &bands).is_none());
-        assert!(spectral_shape_slope(&white, &bands[..1]).is_none());
-        // A low rate drops the bands above Nyquist instead of leaving them empty.
-        assert_eq!(spectral_shape_octave_bands(8000, 2048, 1025).len(), 7);
-    }
-
-    #[test]
-    fn test_spectral_shape_decrease_hand_example() {
-        // ((2-1)/1 + (3-1)/2) / (2 + 3) = 0.4
-        let d = spectral_shape_decrease(&[1.0, 2.0, 3.0]).unwrap();
-        assert!((d - 0.4).abs() < 1e-12, "{d}");
-        assert!(spectral_shape_decrease(&[0.0; 8]).is_none());
-    }
-
-    #[test]
-    fn test_spectral_shape_silent_frame_and_signal() {
-        let n_bins = 1025;
-        let zeros = vec![0.0; n_bins];
-        let freqs: Vec<Float> = (0..n_bins).map(|k| k as Float * 22050.0 / 2048.0).collect();
-        let bands = spectral_shape_octave_bands(22050, 2048, n_bins);
-        assert!(spectral_shape_moments(&zeros, &freqs, 0.0, 0.0, 0.0).is_none());
-        assert!(spectral_shape_slope(&zeros, &bands).is_none());
-        assert!(spectral_shape_decrease(&zeros).is_none());
-
-        let y = Array1::<Float>::zeros(22050 * 2);
-        let r = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-        assert_eq!(r.spectral_skewness_mean, Some(0.0));
-        assert_eq!(r.spectral_kurtosis_excess_mean, Some(0.0));
-        assert_eq!(r.spectral_slope_db_per_octave_mean, Some(0.0));
-        assert_eq!(r.spectral_decrease_mean, Some(0.0));
-    }
-
-    fn spectral_shape_fields(r: &TrackAnalysis) -> [Option<Float>; 4] {
-        [
-            r.spectral_skewness_mean,
-            r.spectral_kurtosis_excess_mean,
-            r.spectral_slope_db_per_octave_mean,
-            r.spectral_decrease_mean,
-        ]
-    }
-
-    #[test]
-    fn test_spectral_shape_presence_follows_requests() {
-        let y = sine(440.0, 22050, 2.0);
-        let c = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        assert_eq!(spectral_shape_fields(&c), [None; 4]);
-        let p = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-        for v in spectral_shape_fields(&p) {
-            assert!(v.is_some_and(Float::is_finite), "{v:?}");
-        }
-        let m = analyze_signal(y.view(), 22050, &feature_config(&["mfcc"])).unwrap();
-        assert_eq!(spectral_shape_fields(&m), [None; 4]);
-        let s = analyze_signal(y.view(), 22050, &feature_config(&["spectral_shape"])).unwrap();
-        assert_eq!(spectral_shape_fields(&s), spectral_shape_fields(&p));
-    }
-
-    #[test]
-    fn test_spectral_shape_augment_merge_moves_fields() {
-        let y = sine(440.0, 22050, 2.0);
-        let mut out = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        let fresh = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-        merge_feature_fields(&mut out, &fresh, "spectral_shape");
-        assert_eq!(spectral_shape_fields(&out), spectral_shape_fields(&fresh));
-        assert!(out.spectral_decrease_mean.is_some());
-    }
-
-    // ---- Spectral texture (MIR_FEATURES group 3.2) ----
-
-    fn spectral_texture_flux_of(prev: &[Float], cur: &[Float]) -> Option<f64> {
-        let frame = |m: &[Float]| spectral_texture_frame(m, m.iter().sum());
-        Some(spectral_texture_flux(&frame(prev)?.p, &frame(cur)?.p))
-    }
-
-    #[test]
-    fn test_spectral_texture_flux() {
-        let a = [0.0, 3.0, 1.0, 0.5];
-        assert_eq!(spectral_texture_flux_of(&a, &a), Some(0.0));
-        // All energy moves from bin 1 to bin 2: p_t[2] = 1, p_{t-1}[2] = 0.
-        let f = spectral_texture_flux_of(&[0.0, 2.0, 0.0], &[0.0, 0.0, 5.0]).unwrap();
-        assert!((f - 1.0).abs() < 1e-12, "{f}");
-        // Loudness-invariant.
-        let b = [1.0, 0.2, 4.0, 0.5];
-        let b10: Vec<Float> = b.iter().map(|v| v * 10.0).collect();
-        let (f1, f2) = (
-            spectral_texture_flux_of(&a, &b).unwrap(),
-            spectral_texture_flux_of(&a, &b10).unwrap(),
-        );
-        assert!((f1 - f2).abs() < 1e-7 && f1 > 0.0, "{f1} {f2}");
-        assert_eq!(spectral_texture_flux_of(&[0.0; 4], &b), None);
-        assert_eq!(spectral_texture_flux_of(&b, &[0.0; 4]), None);
-    }
-
-    #[test]
-    fn test_spectral_texture_crest() {
-        let crest = |m: &[Float]| spectral_texture_frame(m, m.iter().sum()).map(|f| f.crest);
-        assert!((crest(&[2.0; 8]).unwrap() - 1.0).abs() < 1e-6);
-        let mut one = [0.0; 16];
-        one[5] = 3.0;
-        assert!((crest(&one).unwrap() - 16.0).abs() < 1e-6);
-        assert_eq!(crest(&[0.0; 8]), None);
-    }
-
-    #[test]
-    fn test_spectral_texture_entropy() {
-        let entropy = |m: &[Float]| spectral_texture_frame(m, m.iter().sum()).map(|f| f.entropy);
-        assert!((entropy(&[0.7; 1025]).unwrap() - 1.0).abs() < 1e-5);
-        let mut one = [0.0; 1025];
-        one[9] = 2.0;
-        assert_eq!(entropy(&one), Some(0.0));
-        assert!(entropy(&[0.0; 1025]).is_none());
-    }
-
-    #[test]
-    fn test_spectral_texture_irregularity() {
-        let f = [100.0, 200.0, 300.0, 400.0];
-        assert_eq!(spectral_texture_irregularity(&f, &[2.0; 4]), Some(0.0));
-        // [1, 0, 1, 0]: 3 squared steps of 1 over energy 2.
-        let r = spectral_texture_irregularity(&f, &[1.0, 0.0, 1.0, 0.0]).unwrap();
-        assert!((r - 1.5).abs() < 1e-12, "{r}");
-        // Unsorted input (magnitude order) is sorted by frequency first:
-        // by frequency the amplitudes are [1, 2, 3] → (1 + 1) / 14.
-        let r = spectral_texture_irregularity(&[300.0, 200.0, 100.0], &[3.0, 2.0, 1.0]).unwrap();
-        assert!((r - 2.0 / 14.0).abs() < 1e-12, "{r}");
-        assert_eq!(spectral_texture_irregularity(&[100.0], &[1.0]), None);
-        assert_eq!(spectral_texture_irregularity(&[], &[]), None);
-        assert_eq!(spectral_texture_irregularity(&f, &[0.0; 4]), None);
-    }
-
-    fn spectral_texture_fields(r: &TrackAnalysis) -> [Option<Float>; 5] {
-        [
-            r.spectral_flux_mean,
-            r.spectral_flux_std,
-            r.spectral_crest_mean,
-            r.spectral_entropy_mean,
-            r.spectral_irregularity_mean,
-        ]
-    }
-
-    #[test]
-    fn test_spectral_texture_presence_follows_requests() {
-        let y = sine(440.0, 22050, 2.0);
-        let c = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        assert_eq!(spectral_texture_fields(&c), [None; 5]);
-        let p = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-        for v in spectral_texture_fields(&p) {
-            assert!(v.is_some_and(Float::is_finite), "{v:?}");
-        }
-        let m = analyze_signal(y.view(), 22050, &feature_config(&["mfcc"])).unwrap();
-        assert_eq!(spectral_texture_fields(&m), [None; 5]);
-        let s = analyze_signal(y.view(), 22050, &feature_config(&["spectral_texture"])).unwrap();
-        assert_eq!(spectral_texture_fields(&s), spectral_texture_fields(&p));
-        // Silence: nothing defined, all 0.0.
-        let z = Array1::<Float>::zeros(22050 * 2);
-        let r = analyze_signal(z.view(), 22050, &playlist()).unwrap();
-        assert_eq!(spectral_texture_fields(&r), [Some(0.0); 5]);
-    }
-
-    #[test]
-    fn test_spectral_texture_chunking_is_bit_identical() {
-        // ~6 s of a gliding, tremolo tone with a silent gap: ~260 frames.
-        let sr = 22050;
-        let y = Array1::from_shape_fn(sr as usize * 6, |i| {
-            let t = i as Float / sr as Float;
-            if (2.0..2.5).contains(&t) {
-                return 0.0;
-            }
-            let f = 220.0 + 150.0 * t;
-            (0.6 + 0.4 * (2.0 * PI * 3.0 * t).sin()) * (2.0 * PI * f * t).sin()
-                + 0.3 * (2.0 * PI * 1250.0 * t).sin() * (t % 0.5)
-        });
-        let zcr = validated_zero_crossing_rate(y.view()).unwrap();
-        let run = |config: &AnalysisConfig, chunk| {
-            let measured = measured(&y, sr, config);
-            analyze_signal_inner(
-                y.view(),
-                sr,
-                config.needs_extended(),
-                zcr,
-                config,
-                chunk,
-                measured,
-            )
-            .unwrap()
-        };
-        let config = playlist();
-        let whole = run(&config, usize::MAX);
-        assert!(whole.spectral_flux_mean.is_some_and(|f| f > 0.0));
-        // Every output, not just the texture fields, matches across chunkings.
-        assert_eq!(run(&config, 7), whole);
-        assert_eq!(run(&config, FRAME_CHUNK), whole);
-        let only = feature_config(&["spectral_texture"]);
-        assert_eq!(
-            spectral_texture_fields(&run(&only, 1)),
-            spectral_texture_fields(&whole)
-        );
-    }
-
-    #[test]
-    fn test_spectral_texture_augment_merge_moves_fields() {
-        let y = sine(440.0, 22050, 2.0);
-        let mut out = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        let fresh = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-        merge_feature_fields(&mut out, &fresh, "spectral_texture");
-        assert_eq!(
-            spectral_texture_fields(&out),
-            spectral_texture_fields(&fresh)
-        );
-        assert!(out.spectral_crest_mean.is_some());
-    }
-
     // --- mel bands ---
 
     /// Two tones with a loud second half: bands that move and bands at the floor.
@@ -7820,153 +7001,7 @@ mod tests {
         assert_eq!(out.mel_bands_floor_db, fresh.mel_bands_floor_db);
     }
 
-    // --- tuning ---
-
-    /// 4 s of sustained harmonic triads (8 harmonics at 1/k per note, MIDI
-    /// 52..72), one per second, tuned to A4 = 440·2^(cents/1200).
-    fn tuning_chords(cents: f64) -> Array1<Float> {
-        const CHORDS: [[i32; 3]; 4] = [[57, 61, 64], [52, 59, 68], [62, 65, 69], [55, 62, 71]];
-        let a4 = 440.0 * 2f64.powf(cents / 1200.0);
-        Array1::from_shape_fn(22050 * 4, |i| {
-            let t = i as f64 / 22050.0;
-            let mut v = 0.0;
-            for note in CHORDS[(t as usize).min(3)] {
-                let f0 = a4 * 2f64.powf((note - 69) as f64 / 12.0);
-                for k in 1..=8 {
-                    v += (std::f64::consts::TAU * f0 * k as f64 * t).sin() / k as f64;
-                }
-            }
-            (0.1 * v) as Float
-        })
-    }
-
-    fn tuning_fields(y: &Array1<Float>, config: &AnalysisConfig) -> (Option<Float>, Option<Float>) {
-        let r = analyze_signal(y.view(), 22050, config).unwrap();
-        (r.tuning_offset_cents, r.tuning_confidence)
-    }
-
-    #[test]
-    fn test_tuning_presence_follows_requests() {
-        let y = tuning_chords(0.0);
-        assert_eq!(tuning_fields(&y, &compact()), (None, None));
-        let p = tuning_fields(&y, &playlist());
-        assert!(p.1.is_some_and(Float::is_finite), "{p:?}");
-        assert_eq!(tuning_fields(&y, &feature_config(&["mfcc"])), (None, None));
-        // On its own it needs no extended pass and reads the same magnitudes.
-        let only = feature_config(&["tuning"]);
-        assert!(!only.needs_extended());
-        assert_eq!(tuning_fields(&y, &only), p);
-    }
-
-    #[test]
-    fn test_tuning_recovers_known_detuning() {
-        for cents in [20.0, -45.0, 0.0] {
-            let (offset, confidence) =
-                tuning_fields(&tuning_chords(cents), &feature_config(&["tuning"]));
-            let (offset, confidence) = (offset.unwrap(), confidence.unwrap());
-            assert!((offset as f64 - cents).abs() < 1.0, "{cents}: {offset}");
-            assert!((-50.0..50.0).contains(&offset));
-            assert!(confidence > 0.9, "{cents}: {confidence}");
-        }
-    }
-
-    #[test]
-    fn test_tuning_single_sine() {
-        let y = sine(440.0 * 2f32.powf(-30.0 / 1200.0), 22050, 3.0);
-        let (offset, confidence) = tuning_fields(&y, &feature_config(&["tuning"]));
-        assert!((offset.unwrap() + 30.0).abs() < 1.5, "{offset:?}");
-        assert!(confidence.unwrap() > 0.9, "{confidence:?}");
-    }
-
-    #[test]
-    fn test_tuning_abstains_on_noise_and_silence() {
-        // Deterministic white noise from a 32-bit LCG.
-        let mut state = 12345_u32;
-        let noise = Array1::from_shape_fn(22050 * 5, |_| {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (state >> 8) as Float / 8_388_608.0 - 1.0
-        });
-        let (offset, confidence) = tuning_fields(&noise, &feature_config(&["tuning"]));
-        assert!(
-            confidence.unwrap() < TUNING_MIN_CONFIDENCE,
-            "{confidence:?}"
-        );
-        assert_eq!(offset, None);
-
-        // A tone below the band leaves only FFT round-off there: no vote, no offset.
-        // f64 phase: the f32 phase ramp of `sine` adds −80 dB noise of its own.
-        let low = Array1::from_shape_fn(22050 * 3, |i| {
-            (std::f64::consts::TAU * 110.0 * i as f64 / 22050.0).sin() as Float
-        });
-        let (offset, confidence) = tuning_fields(&low, &feature_config(&["tuning"]));
-        assert_eq!(offset, None, "{confidence:?}");
-        assert!(confidence.unwrap() < TUNING_MIN_CONFIDENCE);
-
-        let z = Array1::<Float>::zeros(22050 * 2);
-        assert_eq!(tuning_fields(&z, &playlist()), (None, Some(0.0)));
-    }
-
-    #[test]
-    fn test_tuning_bar_rises_for_short_signals() {
-        // Half a second (22 frames) of noise often reads above the fixed 0.08
-        // bar; the 1.5/√frames bar keeps every draw from reporting an offset.
-        let config = feature_config(&["tuning"]);
-        let mut above_fixed_bar = 0;
-        for seed in 1..=12_u32 {
-            let mut state = seed.wrapping_mul(2_654_435_761);
-            let noise = Array1::from_shape_fn(22050 / 2, |_| {
-                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (state >> 8) as Float / 8_388_608.0 - 1.0
-            });
-            let (offset, confidence) = tuning_fields(&noise, &config);
-            assert_eq!(offset, None, "seed {seed}: {confidence:?}");
-            above_fixed_bar += (confidence.unwrap() >= TUNING_MIN_CONFIDENCE) as usize;
-        }
-        assert!(
-            above_fixed_bar > 0,
-            "no draw exercised the short-signal bar"
-        );
-        // A clean chord of the same length still clears it.
-        let short = tuning_chords(20.0).slice(s![..22050 / 2]).to_owned();
-        let (offset, confidence) = tuning_fields(&short, &config);
-        assert!(
-            (offset.unwrap() - 20.0).abs() < 1.5,
-            "{offset:?} {confidence:?}"
-        );
-    }
-
-    #[test]
-    fn test_tuning_augment_merge_moves_fields() {
-        let y = tuning_chords(20.0);
-        let mut out = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        let fresh = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-        merge_feature_fields(&mut out, &fresh, "tuning");
-        assert!(out.tuning_offset_cents.is_some() && out.tuning_confidence.is_some());
-        assert_eq!(out.tuning_offset_cents, fresh.tuning_offset_cents);
-        assert_eq!(out.tuning_confidence, fresh.tuning_confidence);
-    }
-
     // --- hpss ---
-
-    /// A click every half second, the first at 0.25 s.
-    fn hpss_click_positions(len: usize) -> impl Iterator<Item = usize> {
-        (22050 / 4..len).step_by(22050 / 2)
-    }
-
-    /// Two tones, a click every half second and white noise (32-bit LCG).
-    fn hpss_mix(secs: usize) -> Array1<Float> {
-        let mut state = 20_261_122_u32;
-        let mut y = Array1::from_shape_fn(22050 * secs, |i| {
-            let t = i as Float / 22050.0;
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let noise = (state >> 8) as Float / 8_388_608.0 - 1.0;
-            0.4 * (2.0 * PI * 330.0 * t).sin() + 0.2 * (2.0 * PI * 1870.0 * t).sin() + 0.05 * noise
-        });
-        for i in hpss_click_positions(y.len()) {
-            y[i] += 0.9;
-        }
-        y
-    }
 
     fn hpss_of(y: &Array1<Float>, config: &AnalysisConfig) -> Option<Float> {
         let r = analyze_signal(y.view(), 22050, config).unwrap();
@@ -8690,15 +7725,6 @@ mod tests {
     /// Ten cycles per correlation frame, inside the low band.
     const STEREO_TONE_HZ: f64 = 10.0 * 22050.0 / 2048.0;
 
-    fn stereo_field_fields(r: &TrackAnalysis) -> [Option<Float>; 4] {
-        [
-            r.stereo_side_ratio,
-            r.stereo_side_ratio_low,
-            r.stereo_correlation_mean,
-            r.stereo_correlation_p05,
-        ]
-    }
-
     fn stereo_values(s: StereoField) -> [Option<Float>; 4] {
         [
             s.side_ratio,
@@ -8706,15 +7732,6 @@ mod tests {
             s.correlation_mean,
             s.correlation_p05,
         ]
-    }
-
-    fn wave(freq: f64, t: f64) -> f64 {
-        (2.0 * std::f64::consts::PI * freq * t).sin()
-    }
-
-    /// 60 Hz plus 1 kHz: energy in the low band and above it.
-    fn two_tones(t: f64) -> f64 {
-        0.4 * (wave(60.0, t) + wave(1000.0, t))
     }
 
     /// Channels `(l, r)` as functions of time in seconds.
@@ -8897,31 +7914,6 @@ mod tests {
         let got = stereo_field(slow.view(), 300);
         assert_eq!(got.side_ratio_low, None);
         assert_eq!(got.side_ratio, Some(1.0));
-    }
-
-    /// Stereo 16-bit 48 kHz WAV, 3 s of `two_tones` with the right channel at half level.
-    fn write_stereo_field_wav(tag: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "sonara-stereo-field-{tag}-{}.wav",
-            std::process::id()
-        ));
-        let spec = hound::WavSpec {
-            channels: 2,
-            sample_rate: 48_000,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-        for i in 0..48_000 * 3 {
-            let x = two_tones(i as f64 / 48_000.0);
-            for level in [1.0, 0.5] {
-                writer
-                    .write_sample((level * x * 32768.0).round() as i16)
-                    .unwrap();
-            }
-        }
-        writer.finalize().unwrap();
-        path
     }
 
     #[test]
