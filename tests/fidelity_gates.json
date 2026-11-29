@@ -70,12 +70,6 @@
       "reason": "removed with the onset_bands feature by the owner's decision (2026-11-28): every check in the file covered only that feature"
     },
     {
-      "path": "sonara/src/core/audio.rs",
-      "base_sha256": "f1eee125c40de6a0a3e272f4258266c4af3a3860eceb4fd0d783995799645d7c",
-      "head_sha256": "29edd5b46b479a7c472dcf9051d4642af42080ea6d0a936942389f537986713e",
-      "reason": "doc comment reworded (2026-11-29): the genre model socket is removed; no code change"
-    },
-    {
       "path": "sonara/src/native_dynamics.rs",
       "base_sha256": "5cbfae5bdc0b32f6519e4440dca0eb55fb5228dbd653d7b53a12637c5eff4187",
       "head_sha256": "fb4489616ac0f92c17e2f18e5cfaea40ff667140cc97355fd5fe7a4c987e3314",
@@ -392,6 +386,12 @@
       "base_sha256": "b359be70406ebb79f5f660912cdfa872cf04326480663e0df9d9586a52135fe6",
       "head_sha256": "3f7f774f4bc54b5510b22c7ea354cda32fa2de7eb044ab5ea369a7a32683219f",
       "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): wavelet_lengths and mr_frequencies, which nothing in Rust or the Python bindings referenced, and the import only they used; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/audio.rs",
+      "base_sha256": "29edd5b46b479a7c472dcf9051d4642af42080ea6d0a936942389f537986713e",
+      "head_sha256": "d2c7eb4bb9c1091ac86a1a1767ba1a3b348c5c13cfad613c554ac69c6a7a0a94",
+      "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): the StreamResampler fields orig_sr and target_sr, stored under allow(dead_code) and never read; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {

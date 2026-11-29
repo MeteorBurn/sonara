@@ -946,10 +946,6 @@ pub fn stream(
 pub struct StreamResampler {
     resampler: rubato::Fft<f32>,
     buffer: Vec<f32>,
-    #[allow(dead_code)]
-    orig_sr: u32,
-    #[allow(dead_code)]
-    target_sr: u32,
 }
 
 impl StreamResampler {
@@ -980,8 +976,6 @@ impl StreamResampler {
         Ok(Self {
             resampler,
             buffer: Vec::new(),
-            orig_sr,
-            target_sr,
         })
     }
 
