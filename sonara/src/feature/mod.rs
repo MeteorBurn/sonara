@@ -1,8 +1,12 @@
 pub(crate) mod frame_stats;
+pub(crate) mod hpss;
 pub mod inverse;
 pub mod rhythm;
+pub(crate) mod rhythm_levels;
+pub(crate) mod silence;
 pub mod spectral;
 pub(crate) mod spectral_shape;
 pub(crate) mod spectral_texture;
+pub(crate) mod stereo_field;
 pub(crate) mod tuning;
 pub(crate) mod zero_crossing;

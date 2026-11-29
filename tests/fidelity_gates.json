@@ -395,9 +395,9 @@
     },
     {
       "path": "sonara/src/feature/mod.rs",
-      "base_sha256": "e97872992e09c3e56ba376d76e71809916a1de29f35f810521f9d459e953a5ce",
-      "head_sha256": "c5907b02ab443ec08b2a513ae7e39f95eb2401529ecca582700f5cc5fd8da31f",
-      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 1): the per-frame spectral math and its tests leave analyze.rs for feature/frame_stats, zero_crossing, spectral_shape, spectral_texture and tuning; only use lines, module declarations and pub(crate) prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "c5907b02ab443ec08b2a513ae7e39f95eb2401529ecca582700f5cc5fd8da31f",
+      "head_sha256": "f1031cd77d127bc441a2d1e052eef8e14f5b38e141abc5599bc0f3e9beecd6e5",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map steps 1-2): the feature math and its tests leave analyze.rs for feature files (frame_stats, zero_crossing, spectral_shape, spectral_texture, tuning, hpss, rhythm_levels, stereo_field, silence); only use lines, module declarations and pub(crate) prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {
@@ -444,6 +444,10 @@
         "sonara-python/src/analyze.rs",
         "sonara-python/src/lib.rs",
         "sonara/src/analyze.rs",
+        "sonara/src/feature/stereo_field.rs",
+        "sonara/src/feature/silence.rs",
+        "sonara/src/feature/rhythm_levels.rs",
+        "sonara/src/feature/hpss.rs",
         "sonara/src/feature/zero_crossing.rs",
         "sonara/src/feature/tuning.rs",
         "sonara/src/feature/spectral_texture.rs",
