@@ -721,8 +721,8 @@ pub(crate) fn analyze_signal_inner(
     // term nudges harsh/broadband material further up. instrumentalness (still
     // the inverse) shares the value; we compute it whenever either is wanted and
     // split the emission. Requires spectral_contrast_mean + spectral_flatness_mean
-    // (extended pass) — hence both are extended in FEATURE_REGISTRY. See `crate::vocal`
-    // for the superseded v1 mel-based heuristic.
+    // (extended pass) — hence both are extended in FEATURE_REGISTRY. The formula is
+    // `crate::vocal::vocalness_heuristic_v2`; the same file keeps the superseded v1.
     let vocalness_val = if config.wants("vocalness") || config.wants("instrumentalness") {
         vocalness_heuristic_v2(
             spectral_contrast_mean.as_deref(),

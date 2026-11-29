@@ -7,7 +7,8 @@ use crate::types::Float;
 
 /// Chroma per frame, L-inf normalized: the per-class series (12 x n_frames, read by the frame
 /// statistics) and its mean over the frames. Empty and `None` unless `extended` and there is
-/// at least one frame.
+/// at least one frame. The raw chroma of a frame is the projection onto the sparse chroma
+/// filterbank in `analyze/frame_pass.rs`.
 pub(crate) fn chroma_series_mean(
     extended: bool,
     n_frames: usize,

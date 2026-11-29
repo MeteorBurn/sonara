@@ -2,6 +2,14 @@
 //!
 //! This deliberately mirrors the arithmetic of the generic fused analyzer for
 //! the component inputs while omitting public products the caller will discard.
+//!
+//! Where the pieces are. Per frame: `aggression_frame_crest_db` here; the high-band energy
+//! ratio, the high-band flatness and the peak ratio inside
+//! `frame_bandwidth_rolloff_flatness` (`feature/frame_basics.rs`: they share its loop over
+//! the bins); the dissonance in `tonal::fused_frame_dissonance`. Per track:
+//! `aggression_from_frames` here, then `AggressionEvidence::components`. When the analysis
+//! rate is not 22 050 Hz, the components are measured by the separate lane `analyze_signal`
+//! below on the signal resampled to 22 050 Hz (the routing is in `analyze/input.rs`).
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};

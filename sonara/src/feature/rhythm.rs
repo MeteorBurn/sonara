@@ -2,6 +2,10 @@
 //!
 //! Tempogram, Fourier tempogram, tempo estimation, tempogram ratio, metrogram,
 //! and time signature detection.
+//!
+//! The `time_signature` field of the analysis comes from `meter_from_beats`.
+//! `detect_time_signature` is a different, metrogram-based method that the analysis does not
+//! call.
 
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use num_complex::Complex;

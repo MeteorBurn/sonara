@@ -7,7 +7,8 @@ use crate::types::Float;
 pub(crate) const N_CONTRAST_BANDS: usize = 6;
 
 /// Spectral contrast of one frame: per band the log ratio of the peak to the valley magnitude,
-/// then the log of the mean magnitude.
+/// then the log of the mean magnitude. The band edges come from `analyze/tables.rs`; the mean
+/// and the std over the sounding frames are taken in `analyze/pipeline.rs`.
 pub(crate) fn frame_contrast(
     extended: bool,
     contrast_bands: &[(usize, usize)],

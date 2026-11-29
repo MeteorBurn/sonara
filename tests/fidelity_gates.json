@@ -112,12 +112,6 @@
       "reason": "full mode now computes every opt-in feature (2026-11-26): the absence check is narrowed to compact and playlist and a presence check in full is added; no analysis value changes"
     },
     {
-      "path": "sonara/src/feature/rhythm.rs",
-      "base_sha256": "276c871b87c2aa5d7de152b64c10da9b3f82cb197e5609efe1e5ebb04bca1257",
-      "head_sha256": "2639b9012638f49598b77d77d99a2bc03c788373f7bd9243b8b7ea37c3830a60",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
-    },
-    {
       "path": "sonara-python/src/array.rs",
       "base_sha256": "06f0403f31224b756d56738c1d50cc30fb06d230b9a37eb15c7ec703383960e1",
       "head_sha256": "e954338c7be783f107aa83dbbfffa1c3dacf14cc5ee86b7a4aee76a6bd3b871b",
@@ -146,12 +140,6 @@
       "base_sha256": "07e046941405003f0a6419e0b656c582f977e160bc65a91063ff3c01acc983a9",
       "head_sha256": null,
       "reason": "removed with the genre model socket by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
-    },
-    {
-      "path": "sonara/src/perceptual.rs",
-      "base_sha256": "cced261fb19810c2324eba0846ed60d367ad22db8f66444f19131512ab7e2763",
-      "head_sha256": "cbcabdf7d6db4e8b170b2f7959cae48973699708ed20c27c0fd00aada58cfde7",
-      "reason": "doc comment reworded (2026-11-29): the genre model socket is removed; no code change"
     },
     {
       "path": "sonara/src/loudness_ext.rs",
@@ -193,12 +181,6 @@
       "path": "sonara/src/feature/inverse.rs",
       "base_sha256": "87c3440de805d2b518824e9446d1975733b1c5576451d936183ef4f634297ef3",
       "head_sha256": "a3e6b24ae0e01cf7dcd0489819c4e9e924f5018899d767f1348a910cb67c92be",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
-    },
-    {
-      "path": "sonara/src/feature/spectral.rs",
-      "base_sha256": "56679f5135a8d72293031dbba6bdb358ffc88a563fd64d9bd4fc6b3af45ebfe6",
-      "head_sha256": "d0a05a3ee7871c8b73b635c641c43a77e6faabbbebf47fa9607a4d729db77898",
       "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
@@ -418,22 +400,40 @@
       "reason": "comments only (2026-11-29, REWORK_DECISIONS stage 2): doc links and descriptions that named the layout before the module split now name the current files; no code line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
+      "path": "sonara/src/feature/rhythm.rs",
+      "base_sha256": "2639b9012638f49598b77d77d99a2bc03c788373f7bd9243b8b7ea37c3830a60",
+      "head_sha256": "522eed0dd399fa7e3151f3b44018065aff4b89bae91522e181ef211c218898f1",
+      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/feature/spectral.rs",
+      "base_sha256": "d0a05a3ee7871c8b73b635c641c43a77e6faabbbebf47fa9607a4d729db77898",
+      "head_sha256": "463cf6e38ef384287be4c65cecad2e1c67b3929af42e1c0e9538614662c4cacb",
+      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
       "path": "sonara/src/mood.rs",
-      "base_sha256": "14a1fadec04735e96772f9e6044fe2748829a98b43d92a49d74c2ce5b798fc25",
-      "head_sha256": "4b358683b4c9e99ce29fcc80e2d97be83ecfa6a6db3b41e56af72570b54bc375",
-      "reason": "comments only (2026-11-29, REWORK_DECISIONS stage 2): doc links and descriptions that named the layout before the module split now name the current files; no code line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "4b358683b4c9e99ce29fcc80e2d97be83ecfa6a6db3b41e56af72570b54bc375",
+      "head_sha256": "7d0274c5f605f5174b2119117510300d0d306f9a582631ca427cbc12839f09c7",
+      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/perceptual.rs",
+      "base_sha256": "cbcabdf7d6db4e8b170b2f7959cae48973699708ed20c27c0fd00aada58cfde7",
+      "head_sha256": "e26d31714d0e79f3e1bea0538aacaebfbd91325bd8ac9736f2bc5431f50b1f43",
+      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
       "path": "sonara/src/tonal.rs",
-      "base_sha256": "13d3eaf71118423f5d247f19163d398a99d6d4e0e371de7ec2bbfe53578d7c16",
-      "head_sha256": "ddaf4b8e5532dfb008dbddca8a838de0e2dbc21fd134894369611375e7e498f4",
-      "reason": "comments only (2026-11-29, REWORK_DECISIONS stage 2): doc links and descriptions that named the layout before the module split now name the current files; no code line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "ddaf4b8e5532dfb008dbddca8a838de0e2dbc21fd134894369611375e7e498f4",
+      "head_sha256": "360e92fff660576fda28a1c091ee9a30cc67a9080883c8c20a8eedae493a60d3",
+      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
       "path": "sonara/src/vocal.rs",
-      "base_sha256": "13b197bec8029994f5839ebe67542b4cb0ef4c4eb3ed439e4325f6275e62f940",
-      "head_sha256": "d1fb8991425c19810cadd6e4ec31b545cbf3ae3c6b5269e4cd6983fd060447b9",
-      "reason": "comments only (2026-11-29, REWORK_DECISIONS stage 2): doc links and descriptions that named the layout before the module split now name the current files; no code line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "d1fb8991425c19810cadd6e4ec31b545cbf3ae3c6b5269e4cd6983fd060447b9",
+      "head_sha256": "b4f304a5af51e2d33167ec994c40fe039cd7f841d3b6cf5684a25905ff4efc3c",
+      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {

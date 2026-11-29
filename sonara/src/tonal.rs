@@ -7,6 +7,12 @@
 //! Chord detection matches HPCP frames against chord templates via
 //! correlation. Dissonance measures perceived roughness using the
 //! Plomp-Levelt model.
+//!
+//! Two sets of functions live here. `hpcp`, `dissonance`, `dissonance_from_peaks` and
+//! `hpcp_and_dissonance` are standalone (the Python bindings call some of them). The analysis
+//! computes HPCP, chords and dissonance in its fused pass with `fused_spectral_peaks`,
+//! `fused_hpcp_add`, `fused_frame_dissonance` and `chords_and_dissonance`; the two sets are
+//! separate code.
 
 use ndarray::{Array2, ArrayView1, ArrayView2};
 
@@ -665,7 +671,7 @@ pub(crate) fn chord_events_from_labels(
 
 /// Chords and the mean dissonance of a track from the fused pass's per-frame HPCP,
 /// which is L1-normalized in place first.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::needless_borrow, clippy::type_complexity)]
 pub(crate) fn chords_and_dissonance(
     wants_chords: bool,
     wants_diss: bool,

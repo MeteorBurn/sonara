@@ -1,8 +1,6 @@
-//! Mood heuristics isolated from the fused analysis orchestration.
-//!
-//! This module preserves heuristic v1 bit-for-bit. Future aggression research
-//! can evolve here without assigning the whole analyzer to one accuracy
-//! domain or disturbing the other perceptual descriptors.
+//! Mood heuristics (heuristic v1): the four affinities happy / aggressive / relaxed / sad, each
+//! a weighted sum of scalars the analysis already produced. The analysis calls it as
+//! `perceptual::mood_scores`, which re-exports the function from here.
 
 use crate::perceptual::{danceability_heuristic, energy, KeyResult};
 use crate::types::Float;
@@ -101,5 +99,219 @@ pub fn mood_scores(
         aggressive,
         relaxed,
         sad,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ---- mood (heuristic v1) ----
+
+    /// A regular ~120-BPM beat grid so danceability has something to chew on.
+    fn regular_beats() -> Vec<usize> {
+        (0..16).map(|i| i * 43).collect()
+    }
+
+    #[test]
+    fn test_mood_happy_fast_bright_major() {
+        let major = KeyResult {
+            key: "C",
+            mode: "major",
+            confidence: 0.5,
+        };
+        let beats = regular_beats();
+        // fast, bright, major, high-energy
+        let m = mood_scores(
+            Some(&major),
+            140.0,
+            0.4,
+            3500.0,
+            4.0,
+            2500.0,
+            &beats,
+            None,
+            8.0,
+        );
+        assert!(m.happy > 0.6, "happy {} should be > 0.6", m.happy);
+        assert!(
+            m.happy > m.sad,
+            "happy {} should exceed sad {}",
+            m.happy,
+            m.sad
+        );
+        for v in [m.happy, m.aggressive, m.relaxed, m.sad] {
+            assert!(
+                (0.0..=1.0).contains(&v) && v.is_finite(),
+                "out of range {}",
+                v
+            );
+        }
+    }
+
+    #[test]
+    fn test_mood_sad_relaxed_slow_dark_minor() {
+        let minor = KeyResult {
+            key: "A",
+            mode: "minor",
+            confidence: 0.5,
+        };
+        let beats = regular_beats();
+        // slow, dark, minor, low-energy, sparse onsets, narrow dynamics
+        let m = mood_scores(
+            Some(&minor),
+            70.0,
+            0.05,
+            800.0,
+            1.0,
+            600.0,
+            &beats,
+            None,
+            5.0,
+        );
+        assert!(m.sad > 0.6, "sad {} should be > 0.6", m.sad);
+        assert!(
+            m.sad > m.happy,
+            "sad {} should exceed happy {}",
+            m.sad,
+            m.happy
+        );
+        assert!(
+            m.relaxed > m.aggressive,
+            "relaxed {} should exceed aggressive {}",
+            m.relaxed,
+            m.aggressive
+        );
+    }
+
+    #[test]
+    fn test_mood_aggressive_dense_dissonant() {
+        let minor = KeyResult {
+            key: "E",
+            mode: "minor",
+            confidence: 0.5,
+        };
+        let beats = regular_beats();
+        // high onset density + dissonance + loud/bright → aggressive high
+        let m = mood_scores(
+            Some(&minor),
+            150.0,
+            0.45,
+            4000.0,
+            9.0,
+            3000.0,
+            &beats,
+            Some(0.8),
+            12.0,
+        );
+        assert!(
+            m.aggressive > 0.6,
+            "aggressive {} should be > 0.6",
+            m.aggressive
+        );
+        assert!(
+            m.aggressive > m.relaxed,
+            "aggressive {} should exceed relaxed {}",
+            m.aggressive,
+            m.relaxed
+        );
+    }
+
+    #[test]
+    fn test_mood_v1_characterization_bits() {
+        let minor = KeyResult {
+            key: "E",
+            mode: "minor",
+            confidence: 0.5,
+        };
+        let major = KeyResult {
+            key: "C",
+            mode: "major",
+            confidence: 0.8,
+        };
+        let cases = [
+            mood_scores(
+                Some(&minor),
+                150.0,
+                0.45,
+                4000.0,
+                9.0,
+                3000.0,
+                &regular_beats(),
+                Some(0.8),
+                12.0,
+            ),
+            mood_scores(None, 72.0, 0.08, 900.0, 0.7, 800.0, &[], None, 5.0),
+            mood_scores(
+                Some(&major),
+                122.0,
+                0.3,
+                2500.0,
+                4.0,
+                1800.0,
+                &[0, 500, 1050, 1500],
+                Some(0.25),
+                9.0,
+            ),
+        ];
+        let expected = [
+            [0x3ed067b3, 0x3f664862, 0x3e46fc25, 0x3ee4e368],
+            [0x3e4ce027, 0x3e308c9e, 0x3f5795cc, 0x3f4263dd],
+            [0x3f415c66, 0x3ec4cd72, 0x3efedec8, 0x3ea185bb],
+        ];
+        for (mood, bits) in cases.into_iter().zip(expected) {
+            assert_eq!(
+                [
+                    mood.happy.to_bits(),
+                    mood.aggressive.to_bits(),
+                    mood.relaxed.to_bits(),
+                    mood.sad.to_bits(),
+                ],
+                bits
+            );
+        }
+    }
+
+    #[test]
+    fn test_mood_range_on_boundaries() {
+        let beats = regular_beats();
+        // Extreme inputs and a None key must all stay within [0,1].
+        for kr in [
+            None,
+            Some(&KeyResult {
+                key: "C",
+                mode: "major",
+                confidence: 0.0,
+            }),
+        ] {
+            let lo = mood_scores(kr, 0.0, 0.0, 0.0, 0.0, 0.0, &beats, Some(0.0), 0.0);
+            let hi = mood_scores(
+                kr,
+                400.0,
+                2.0,
+                12000.0,
+                40.0,
+                9000.0,
+                &beats,
+                Some(2.0),
+                60.0,
+            );
+            for v in [
+                lo.happy,
+                lo.aggressive,
+                lo.relaxed,
+                lo.sad,
+                hi.happy,
+                hi.aggressive,
+                hi.relaxed,
+                hi.sad,
+            ] {
+                assert!(
+                    (0.0..=1.0).contains(&v) && v.is_finite(),
+                    "out of range {}",
+                    v
+                );
+            }
+        }
     }
 }

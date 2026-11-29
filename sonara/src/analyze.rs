@@ -42,8 +42,10 @@
 //! - `pipeline`: `analyze_signal_inner`, the track-level values and the assembly of the result.
 //! - `augment`: recomputing features onto a stored record.
 //!
-//! The formulas are not here: they are in `crate::feature`, `crate::beat`, `crate::beatgrid`,
-//! `crate::tonal`, `crate::perceptual`, `crate::mood`, `crate::vocal` and `crate::structure`.
+//! The formulas are not here: they are in `crate::feature`, `crate::onset`, `crate::beat`,
+//! `crate::beatgrid`, `crate::tonal`, `crate::perceptual`, `crate::mood`, `crate::vocal`,
+//! `crate::native_dynamics`, `crate::loudness_ext`, `crate::structure`, `crate::fingerprint`
+//! and `crate::similarity`.
 
 pub(crate) mod augment;
 pub(crate) mod config;

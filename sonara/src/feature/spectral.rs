@@ -6,6 +6,11 @@
 //! Optimization: fused STFT→magnitude→power→mel projection avoids
 //! intermediate allocations. Spectral moments (centroid, bandwidth)
 //! computed in a single pass over frequency bins per frame.
+//!
+//! These are the standalone functions (the Python bindings call some of them).
+//! `sonara::analyze` does not call them: its fused pass computes the same quantities in
+//! `feature/frame_basics.rs`, `feature/contrast.rs`, `feature/mfcc.rs` and
+//! `feature/chroma.rs`. A change here does not change `TrackAnalysis`.
 
 use std::f32::consts::PI;
 

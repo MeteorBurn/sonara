@@ -1,4 +1,8 @@
-//! Legacy pitched-melodic-content heuristic (`vocalness` v1).
+//! Vocalness. The formula in use is `vocalness_heuristic_v2` at the end of this file (mid-band
+//! spectral contrast); `instrumentalness` is `1 - vocalness`. Everything else in this file is
+//! the legacy v1 heuristic, which the analysis does not call.
+//!
+//! ## Legacy pitched-melodic-content heuristic (`vocalness` v1)
 //!
 //! **Superseded.** This module measures *tonal + syllabic modulation* — NOT
 //! vocal presence. It inverts on real music: distorted/screamed vocals are
