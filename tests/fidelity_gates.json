@@ -480,6 +480,8 @@
         "sonara-python/src/record_dict.rs",
         "sonara-python/src/lib.rs",
         "sonara/src/analyze.rs",
+        "sonara/src/analyze/frame_pass.rs",
+        "sonara/src/analyze/tables.rs",
         "sonara/src/feature/contrast.rs",
         "sonara/src/feature/frame_basics.rs",
         "sonara/src/feature/mfcc.rs",

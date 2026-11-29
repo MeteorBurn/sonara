@@ -32,9 +32,11 @@
 
 pub(crate) mod augment;
 pub(crate) mod config;
+pub(crate) mod frame_pass;
 pub(crate) mod input;
 pub(crate) mod pipeline;
 pub(crate) mod registry;
+pub(crate) mod tables;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod track_analysis;
