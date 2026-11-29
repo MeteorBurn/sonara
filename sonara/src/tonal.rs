@@ -11,9 +11,9 @@
 //! Two sets of functions live here. `hpcp`, `dissonance`, `dissonance_from_peaks` and
 //! `hpcp_and_dissonance` are standalone (the Python bindings call some of them). The analysis
 //! computes HPCP, chords and dissonance in its fused pass with `fused_spectral_peaks`,
-//! `fused_hpcp_add`, `fused_frame_dissonance` and `chords_and_dissonance`; the two sets are
-//! separate code. The aggression lane (`feature/aggression.rs`) calls `fused_spectral_peaks`
-//! and `fused_frame_dissonance` too.
+//! `fused_hpcp_add`, `fused_frame_dissonance`, `fused_mean_dissonance` and
+//! `chords_from_fused_hpcp`; the two sets are separate code. The aggression lane
+//! (`feature/aggression.rs`) calls `fused_spectral_peaks` and `fused_frame_dissonance` too.
 
 use ndarray::{Array2, ArrayView1, ArrayView2};
 
@@ -670,67 +670,42 @@ pub(crate) fn chord_events_from_labels(
     events
 }
 
-/// Chords and the mean dissonance of a track from the fused pass's per-frame HPCP,
-/// which is L1-normalized in place first.
-#[allow(clippy::too_many_arguments, clippy::needless_borrow, clippy::type_complexity)]
-pub(crate) fn chords_and_dissonance(
-    wants_chords: bool,
-    wants_diss: bool,
+/// The chords of a track as `chords_from_fused_hpcp` returns them.
+pub(crate) struct ChordSummary {
+    pub(crate) sequence: Vec<String>,
+    pub(crate) events: Vec<ChordEvent>,
+    pub(crate) change_rate: Float,
+    pub(crate) predominant_chord: String,
+}
+
+/// Chords of a track from the fused pass's per-frame HPCP, which is L1-normalized in
+/// place first.
+pub(crate) fn chords_from_fused_hpcp(
     n_frames: usize,
     hpcp_raw: &mut Array2<Float>,
     beats: &[usize],
     duration_sec: Float,
     sr_f: Float,
     hop_length: usize,
-    dissonance_acc: Float,
-) -> (
-    Option<Vec<String>>,
-    Option<Vec<ChordEvent>>,
-    Option<Float>,
-    Option<String>,
-    Option<Float>,
-) {
-    if (wants_chords || wants_diss) && n_frames > 0 {
-        // L1-normalize HPCP per frame (in-place on hpcp_raw)
-        for t in 0..n_frames {
-            let sum: Float = (0..12).map(|c| hpcp_raw[(c, t)]).sum();
-            if sum > 0.0 {
-                for c in 0..12 {
-                    hpcp_raw[(c, t)] /= sum;
-                }
+) -> ChordSummary {
+    // L1-normalize HPCP per frame (in-place on hpcp_raw)
+    for t in 0..n_frames {
+        let sum: Float = (0..12).map(|c| hpcp_raw[(c, t)]).sum();
+        if sum > 0.0 {
+            for c in 0..12 {
+                hpcp_raw[(c, t)] /= sum;
             }
         }
+    }
 
-        let (cs, ce, ccr, pc) = if wants_chords {
-            let chords = crate::tonal::chords_from_beats(hpcp_raw.view(), &beats);
-            let desc = crate::tonal::chord_descriptors(&chords, duration_sec);
-            let events = chord_events_from_labels(
-                &chords,
-                &beats,
-                n_frames,
-                sr_f,
-                hop_length,
-                duration_sec,
-            );
-            (
-                Some(chords),
-                Some(events),
-                Some(desc.change_rate),
-                Some(desc.predominant_chord),
-            )
-        } else {
-            (None, None, None, None)
-        };
-
-        let dv = if wants_diss {
-            Some(dissonance_acc / n_frames as Float)
-        } else {
-            None
-        };
-
-        (cs, ce, ccr, pc, dv)
-    } else {
-        (None, None, None, None, None)
+    let chords = crate::tonal::chords_from_beats(hpcp_raw.view(), beats);
+    let desc = crate::tonal::chord_descriptors(&chords, duration_sec);
+    let events = chord_events_from_labels(&chords, beats, n_frames, sr_f, hop_length, duration_sec);
+    ChordSummary {
+        sequence: chords,
+        events,
+        change_rate: desc.change_rate,
+        predominant_chord: desc.predominant_chord,
     }
 }
 
@@ -846,6 +821,11 @@ pub(crate) fn fused_frame_dissonance(
         }
     }
     frame_diss
+}
+
+/// Dissonance of a track: the mean of its frames' dissonance, from their sum.
+pub(crate) fn fused_mean_dissonance(dissonance_acc: Float, n_frames: usize) -> Float {
+    dissonance_acc / n_frames as Float
 }
 
 /// Number of HPCP harmonics.

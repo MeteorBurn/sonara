@@ -33,7 +33,7 @@ use crate::feature::tuning::tuning_summary;
 use crate::feature::zero_crossing::frame_zero_crossing_rates;
 use crate::perceptual;
 use crate::types::*;
-use crate::vocal::vocalness_heuristic_v2;
+use crate::vocal::{instrumentalness_from_vocalness, vocalness_heuristic_v2};
 
 /// Minimum number of frames to justify rayon thread overhead.
 pub(crate) const PARALLEL_THRESHOLD: usize = 32;
@@ -488,18 +488,34 @@ pub(crate) fn analyze_signal_inner(
     let wants_chords = extended && config.wants("chords");
     let wants_diss = extended && config.wants("dissonance");
 
-    let (chord_sequence, chord_events, chord_change_rate, predominant_chord, dissonance_val) =
-        crate::tonal::chords_and_dissonance(
-            wants_chords,
-            wants_diss,
-            n_frames,
-            &mut hpcp_raw,
-            &beats,
-            duration_sec,
-            sr_f,
-            hop_length,
+    let (chord_sequence, chord_events, chord_change_rate, predominant_chord) =
+        if wants_chords && n_frames > 0 {
+            let chords = crate::tonal::chords_from_fused_hpcp(
+                n_frames,
+                &mut hpcp_raw,
+                &beats,
+                duration_sec,
+                sr_f,
+                hop_length,
+            );
+            (
+                Some(chords.sequence),
+                Some(chords.events),
+                Some(chords.change_rate),
+                Some(chords.predominant_chord),
+            )
+        } else {
+            (None, None, None, None)
+        };
+
+    let dissonance_val = if wants_diss && n_frames > 0 {
+        Some(crate::tonal::fused_mean_dissonance(
             dissonance_acc,
-        );
+            n_frames,
+        ))
+    } else {
+        None
+    };
 
     // ================================================================
     // PERCEPTUAL FEATURES (from already-computed scalars, ~0 extra cost)
@@ -618,23 +634,12 @@ pub(crate) fn analyze_signal_inner(
     // key_result may also have been computed solely to feed mood; only surface
     // the key fields when key/valence was actually requested (no mood leakage).
     let emit_key = wants_key || wants_valence;
-    let key = if emit_key {
-        key_result.as_ref().map(perceptual::format_key)
-    } else {
-        None
-    };
-    let key_confidence = if emit_key {
-        key_result.as_ref().map(|kr| kr.confidence)
-    } else {
-        None
-    };
-    let key_camelot = if emit_key {
-        key_result
-            .as_ref()
-            .and_then(|kr| perceptual::camelot(kr.key, kr.mode))
-            .map(|c| c.to_string())
-    } else {
-        None
+    let (key, key_confidence, key_camelot) = match key_result.as_ref() {
+        Some(kr) if emit_key => {
+            let (key, confidence, camelot) = perceptual::key_fields(kr);
+            (Some(key), Some(confidence), camelot)
+        }
+        _ => (None, None, None),
     };
 
     // ================================================================
@@ -713,7 +718,7 @@ pub(crate) fn analyze_signal_inner(
         None
     };
     let instrumentalness = if config.wants("instrumentalness") {
-        vocalness_val.map(|v| (1.0 - v).clamp(0.0, 1.0))
+        instrumentalness_from_vocalness(vocalness_val)
     } else {
         None
     };

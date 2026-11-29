@@ -14,7 +14,7 @@ use super::track_analysis::{TrackAnalysis, ANALYSIS_SCHEMA_VERSION};
 use crate::error::{Result, SonaraError};
 use crate::perceptual;
 use crate::types::Float;
-use crate::vocal::vocalness_heuristic_v2;
+use crate::vocal::{instrumentalness_from_vocalness, vocalness_heuristic_v2};
 
 // ============================================================
 // Augment: recompute named features onto a cached record
@@ -182,9 +182,10 @@ pub fn can_augment(cached: &TrackAnalysis, feature: &str) -> bool {
 
 /// The three key fields exactly as the pipeline formats them.
 fn write_key_fields(out: &mut TrackAnalysis, kr: &perceptual::KeyResult) {
-    out.key = Some(perceptual::format_key(kr));
-    out.key_confidence = Some(kr.confidence);
-    out.key_camelot = perceptual::camelot(kr.key, kr.mode).map(|c| c.to_string());
+    let (key, confidence, camelot) = perceptual::key_fields(kr);
+    out.key = Some(key);
+    out.key_confidence = Some(confidence);
+    out.key_camelot = camelot;
 }
 
 /// Decode-free recompute of one feature onto `out` (evidence pre-checked by
@@ -254,7 +255,7 @@ fn recompute_decode_free(out: &mut TrackAnalysis, name: &str) {
                 out.rms_mean,
             );
             out.vocalness = v;
-            out.instrumentalness = v.map(|value| (1.0 - value).clamp(0.0, 1.0));
+            out.instrumentalness = instrumentalness_from_vocalness(v);
         }
         "mood" => {
             let chroma = out.chroma_mean.as_ref().expect("evidence checked");

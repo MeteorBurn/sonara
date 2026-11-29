@@ -1,6 +1,7 @@
 //! Vocalness. The formula in use is `vocalness_heuristic_v2` at the end of this file (mid-band
-//! spectral contrast); `instrumentalness` is `1 - vocalness`. Everything else in this file is
-//! the legacy v1 heuristic, which the analysis does not call.
+//! spectral contrast); `instrumentalness` is `1 - vocalness` (`instrumentalness_from_vocalness`,
+//! next to it). Everything else in this file is the legacy v1 heuristic, which the analysis
+//! does not call.
 //!
 //! ## Legacy pitched-melodic-content heuristic (`vocalness` v1)
 //!
@@ -279,6 +280,12 @@ pub(crate) fn vocalness_heuristic_v2(
         let lift = 0.15 * ((flat - 0.02) / 0.05).clamp(0.0, 1.0);
         Some((v_contrast + lift).min(1.0))
     })
+}
+
+/// `instrumentalness` from `vocalness`: its inverse, shared by the fused pipeline and
+/// [`augment_analysis`](crate::analyze::augment_analysis).
+pub(crate) fn instrumentalness_from_vocalness(vocalness: Option<Float>) -> Option<Float> {
+    vocalness.map(|v| (1.0 - v).clamp(0.0, 1.0))
 }
 
 #[cfg(test)]

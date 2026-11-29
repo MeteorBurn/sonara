@@ -394,12 +394,6 @@
       "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/perceptual.rs",
-      "base_sha256": "cbcabdf7d6db4e8b170b2f7959cae48973699708ed20c27c0fd00aada58cfde7",
-      "head_sha256": "e26d31714d0e79f3e1bea0538aacaebfbd91325bd8ac9736f2bc5431f50b1f43",
-      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
       "path": "sonara/src/feature/dynamic_range.rs",
       "base_sha256": "8a22c24ce15353fd3daa1ed1822abeb71476b0bb769feb10afe042bfc43ac66b",
       "head_sha256": null,
@@ -430,16 +424,22 @@
       "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
     },
     {
-      "path": "sonara/src/vocal.rs",
-      "base_sha256": "b4f304a5af51e2d33167ec994c40fe039cd7f841d3b6cf5684a25905ff4efc3c",
-      "head_sha256": "722acdc0435e4573e9e7097795a647646047bb24d04283368d3567f7d790fe21",
-      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "path": "sonara/src/perceptual.rs",
+      "base_sha256": "e26d31714d0e79f3e1bea0538aacaebfbd91325bd8ac9736f2bc5431f50b1f43",
+      "head_sha256": "7c6951e60ab019ae4fa26a1694af4983dac45b9e71a8ccd702d3a17fd0d419b9",
+      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. The 60-track snapshot and the edge cases are run once at the end of the series"
     },
     {
       "path": "sonara/src/tonal.rs",
-      "base_sha256": "360e92fff660576fda28a1c091ee9a30cc67a9080883c8c20a8eedae493a60d3",
-      "head_sha256": "f31141a8518bb2ad07fbe8d7714b5df406873eb5a4aceb09ed299e0bcc561fb0",
-      "reason": "Stage 3a step 4 (2026-11-30): tonal.rs declares C_REF and the five Sethares constants once at module level instead of once per function (same literals, same types, expressions unchanged); feature/aggression.rs calls fused_spectral_peaks and fused_frame_dissonance from its second lane instead of repeating them. No statement of a calculation changes. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "base_sha256": "f31141a8518bb2ad07fbe8d7714b5df406873eb5a4aceb09ed299e0bcc561fb0",
+      "head_sha256": "55a913401db6bb1a53188111a44ab9847b1768a51f7d595a76593f98bb06d946",
+      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. The 60-track snapshot and the edge cases are run once at the end of the series"
+    },
+    {
+      "path": "sonara/src/vocal.rs",
+      "base_sha256": "722acdc0435e4573e9e7097795a647646047bb24d04283368d3567f7d790fe21",
+      "head_sha256": "435b68ddca2cbbc1abf4ae7dc25717bb453b9350486c5e17591d79148018e2cd",
+      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. The 60-track snapshot and the edge cases are run once at the end of the series"
     }
   ],
   "domains": {

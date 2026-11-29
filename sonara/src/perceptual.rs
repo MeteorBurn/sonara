@@ -368,6 +368,15 @@ pub fn camelot(tonic: &str, mode: &str) -> Option<&'static str> {
     }
 }
 
+/// The `key`, `key_confidence` and `key_camelot` fields of a detected key.
+pub(crate) fn key_fields(kr: &KeyResult) -> (String, Float, Option<String>) {
+    (
+        format_key(kr),
+        kr.confidence,
+        camelot(kr.key, kr.mode).map(|c| c.to_string()),
+    )
+}
+
 // --- key candidates ---
 // Opt-in top-3 key detection. Mirrors the `bpm_candidates` design: a ranked
 // list of `(key string, Camelot code, score)`. This does NOT alter the existing

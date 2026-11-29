@@ -13,7 +13,7 @@ use crate::feature::aggression::{aggression_frame_crest_db, AggressionFrames};
 use crate::feature::chroma::frame_chroma;
 use crate::feature::contrast::{frame_contrast, N_CONTRAST_BANDS};
 use crate::feature::frame_basics::{
-    frame_bandwidth_rolloff_flatness, frame_power_mag_centroid, frame_rms,
+    frame_bandwidth_rolloff_flatness, frame_power_mag_centroid, frame_rms, FrameSpectralBasics,
 };
 use crate::feature::hpss::{hpss_kernel, hpss_median, HpssStream};
 use crate::feature::spectral_shape::{
@@ -191,27 +191,23 @@ pub(crate) fn frame_pass(
         } else {
             0.0
         };
-        let (
-            bandwidth,
-            rolloff,
-            flatness,
-            aggression_high_energy_ratio,
-            aggression_high_flatness,
-            aggression_peak_ratio,
-        ) = frame_bandwidth_rolloff_flatness(
-            extended,
-            wants_aggression,
-            n_bins,
-            freqs_raw,
-            &mag_col,
-            &power_col,
-            centroid,
-            cent_den,
-        );
+        let basics = if extended {
+            frame_bandwidth_rolloff_flatness(
+                wants_aggression,
+                freqs_raw,
+                &mag_col,
+                &power_col,
+                centroid,
+                cent_den,
+            )
+        } else {
+            FrameSpectralBasics::default()
+        };
 
         let spectral_shape = if wants_spectral_shape {
             let (skewness, kurtosis) =
-                spectral_shape_moments(&mag_col, freqs_raw, centroid, cent_den, bandwidth).unzip();
+                spectral_shape_moments(&mag_col, freqs_raw, centroid, cent_den, basics.bandwidth)
+                    .unzip();
             [
                 skewness,
                 kurtosis,
@@ -291,9 +287,9 @@ pub(crate) fn frame_pass(
             mel_col,
             centroid,
             rms,
-            bandwidth,
-            rolloff,
-            flatness,
+            bandwidth: basics.bandwidth,
+            rolloff: basics.rolloff,
+            flatness: basics.flatness,
             chroma_col,
             contrast_bands: contrast_bands_out,
             hpcp_col,
@@ -308,9 +304,9 @@ pub(crate) fn frame_pass(
                 (mag_col, percussive)
             }),
             aggression_crest_db,
-            aggression_high_energy_ratio,
-            aggression_high_flatness,
-            aggression_peak_ratio,
+            aggression_high_energy_ratio: basics.aggression_high_energy_ratio,
+            aggression_high_flatness: basics.aggression_high_flatness,
+            aggression_peak_ratio: basics.aggression_peak_ratio,
         }
     };
 
