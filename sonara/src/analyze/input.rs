@@ -13,8 +13,8 @@ use super::config::AnalysisConfig;
 use super::registry::analysis_feature_names;
 use super::track_analysis::TrackAnalysis;
 #[cfg(feature = "bench-internals")]
-use super::RHYTHM_CAPTURE;
-use super::{analyze_signal_inner, FRAME_CHUNK};
+use super::pipeline::RHYTHM_CAPTURE;
+use super::pipeline::{analyze_signal_inner, FRAME_CHUNK};
 use crate::core::audio;
 use crate::error::{Result, SonaraError};
 use crate::feature::aggression as aggression_dsp;
@@ -354,6 +354,7 @@ mod tests {
     use super::*;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
+    use ndarray::Array1;
     use std::collections::HashSet;
     use std::f32::consts::PI;
 

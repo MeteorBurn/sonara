@@ -636,6 +636,7 @@ impl TrackAnalysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyze::pipeline::HOP_LENGTH;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
 

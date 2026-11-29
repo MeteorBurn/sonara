@@ -366,6 +366,9 @@ impl FeatureDependency {
 mod tests {
     use super::*;
     use crate::analyze::*;
+    use crate::error::SonaraError;
+    use crate::types::Float;
+    use ndarray::Array1;
     use std::collections::HashSet;
 
     #[test]

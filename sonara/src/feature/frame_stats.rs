@@ -65,6 +65,7 @@ pub(crate) fn sorted_iqr(sorted: &[Float]) -> Float {
 mod tests {
     use super::*;
     use crate::analyze::augment::merge_feature_fields;
+    use crate::analyze::pipeline::{N_CONTRAST_BANDS, N_MFCC};
     use crate::analyze::test_support::*;
     use crate::analyze::*;
 

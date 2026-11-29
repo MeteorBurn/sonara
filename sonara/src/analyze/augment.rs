@@ -697,6 +697,7 @@ mod tests {
     use super::*;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
+    use ndarray::Array1;
     use std::f32::consts::PI;
 
     // ---- augment (decode-free recompute onto cached records) ----

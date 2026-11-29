@@ -3,8 +3,11 @@
 use std::f32::consts::PI;
 use std::path::Path;
 
+use ndarray::Array1;
+
+use super::input::{measure_channels, ChannelMeasures};
 use super::*;
-use super::input::measure_channels;
+use crate::types::Float;
 
 pub(crate) fn sine(freq: Float, sr: u32, dur: Float) -> Array1<Float> {
     let n = (sr as Float * dur) as usize;

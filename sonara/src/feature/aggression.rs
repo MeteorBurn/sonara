@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use ndarray::{s, Array1, Array2, ArrayView1};
 use rayon::prelude::*;
 
-use crate::analyze::{HOP_LENGTH, PARALLEL_THRESHOLD};
+use crate::analyze::pipeline::{HOP_LENGTH, PARALLEL_THRESHOLD};
 use crate::core::{convert, fft, spectrum};
 use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
