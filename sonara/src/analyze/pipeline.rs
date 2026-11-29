@@ -18,9 +18,10 @@ use crate::core::spectrum;
 use crate::error::{Result, SonaraError};
 use crate::feature::aggression::aggression_from_frames;
 use crate::feature::chroma::chroma_series_mean;
-use crate::feature::dynamic_range::dynamic_range_db;
+use crate::feature::contrast::{contrast_mean, contrast_std};
 use crate::feature::frame_stats::{
-    series_delta_mean, series_std, sorted_iqr, sorted_quantile, sorted_series, sounding_frames,
+    dynamic_range_db, series_delta_mean, series_std, sorted_iqr, sorted_quantile, sorted_series,
+    sounding_frames,
 };
 use crate::feature::mel_bands::mel_bands;
 use crate::feature::mfcc::mfcc_series_mean;
@@ -260,15 +261,24 @@ pub(crate) fn analyze_signal_inner(
     // EXTENDED: MFCCs via pre-computed DCT matrix (no per-frame cos())
     // ================================================================
 
-    let (mfcc_frames, mfcc_mean) =
-        mfcc_series_mean(extended, n_frames, n_mels, &tables.dct_matrix, &s_db);
+    let (mfcc_frames, mfcc_mean) = if extended {
+        let (series, mean) = mfcc_series_mean(n_frames, n_mels, &tables.dct_matrix, &s_db);
+        (series, Some(mean))
+    } else {
+        (Vec::new(), None)
+    };
 
     // ================================================================
     // CHROMA: proper filterbank (always, computed in the fused loop)
     // L-inf normalize per frame, then average across frames.
     // ================================================================
 
-    let (chroma_frames, chroma_mean) = chroma_series_mean(extended, n_frames, &chroma_raw);
+    let (chroma_frames, chroma_mean) = if extended && n_frames > 0 {
+        let (series, mean) = chroma_series_mean(n_frames, &chroma_raw);
+        (series, Some(mean))
+    } else {
+        (Vec::new(), None)
+    };
 
     let sounding: Vec<usize> = if extended {
         sounding_frames(&rms_frames, n_frames)
@@ -281,16 +291,7 @@ pub(crate) fn analyze_signal_inner(
     // ================================================================
 
     let spectral_contrast_mean = if extended && n_frames > 0 {
-        Some(
-            contrast_frames
-                .rows()
-                .into_iter()
-                .map(|row| {
-                    sounding.iter().fold(0.0_f32, |sum, &t| sum + row[t])
-                        / sounding.len().max(1) as Float
-                })
-                .collect::<Vec<Float>>(),
-        )
+        Some(contrast_mean(&contrast_frames, &sounding))
     } else {
         None
     };
@@ -382,13 +383,9 @@ pub(crate) fn analyze_signal_inner(
     let spectral_flatness_p90 = extended.then(|| sorted_quantile(&flatness_sorted, 0.90));
 
     // Vector features follow their `_mean` (`None` exactly when it is).
-    let spectral_contrast_std = spectral_contrast_mean.as_ref().map(|_| {
-        contrast_frames
-            .rows()
-            .into_iter()
-            .map(|row| series_std(&sounding.iter().map(|&t| row[t]).collect::<Vec<Float>>()))
-            .collect::<Vec<Float>>()
-    });
+    let spectral_contrast_std = spectral_contrast_mean
+        .as_ref()
+        .map(|_| contrast_std(&contrast_frames, &sounding));
     let mfcc_std = mfcc_mean.as_ref().map(|_| {
         mfcc_frames
             .iter()

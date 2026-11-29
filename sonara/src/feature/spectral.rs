@@ -106,18 +106,7 @@ fn melspectrogram_fused(
 
     // Pre-compute sparse mel filterbank: for each mel band, store (start_bin, weights[])
     // Triangular filters are ~97% zero — this cuts mel projection from 131K to ~4K muls/frame
-    let sparse_mel: Vec<(usize, Vec<Float>)> = (0..n_mels)
-        .map(|m| {
-            let row = mel_fb.row(m);
-            let first = row.iter().position(|&v| v > 0.0).unwrap_or(0);
-            let last = row.iter().rposition(|&v| v > 0.0).unwrap_or(0);
-            if first > last {
-                (0, vec![])
-            } else {
-                (first, row.slice(s![first..=last]).to_vec())
-            }
-        })
-        .collect();
+    let sparse_mel = filters::sparse_rows(mel_fb.view());
 
     // Power function dispatch
     let use_norm_sqr = (power - 2.0).abs() < 1e-12;

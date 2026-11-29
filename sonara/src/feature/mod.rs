@@ -1,7 +1,6 @@
 pub(crate) mod aggression;
 pub(crate) mod chroma;
 pub(crate) mod contrast;
-pub(crate) mod dynamic_range;
 pub(crate) mod frame_basics;
 pub(crate) mod frame_stats;
 pub(crate) mod hpss;

@@ -172,18 +172,7 @@ fn cache() -> &'static AggressionCache {
             false,
             "slaney",
         );
-        let sparse_mel = (0..N_MELS)
-            .map(|index| {
-                let row = mel.row(index);
-                let first = row.iter().position(|&value| value > 0.0).unwrap_or(0);
-                let last = row.iter().rposition(|&value| value > 0.0).unwrap_or(0);
-                if first > last {
-                    (0, Vec::new())
-                } else {
-                    (first, row.slice(s![first..=last]).to_vec())
-                }
-            })
-            .collect();
+        let sparse_mel = filters::sparse_rows(mel.view());
         let freqs = convert::fft_frequencies(sample_rate, N_FFT);
         let window = windows::get_window(&WindowSpec::Named("hann".into()), N_FFT, true)
             .expect("hann window");

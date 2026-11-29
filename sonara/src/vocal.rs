@@ -251,7 +251,7 @@ fn modulation_fraction(env: &[Float], mean: Float, sr: u32, hop_length: usize) -
 ///
 /// Peak-to-valley contrast at `C_HI` reads as fully instrumental, at `C_LO` as
 /// fully vocal. Bands 2..=4 cover ~0.8-5.6 kHz (geometric edges over
-/// [200, sr/2], see the contrast-band setup in `analyze/tables.rs`).
+/// [200, sr/2], see `contrast_band_bins` in `feature/contrast.rs`).
 /// Returns `None` without usable contrast (defensive; the extended pass always
 /// computes it when vocalness is wanted) — no vocalness rather than a wrong one.
 pub(crate) fn vocalness_heuristic_v2(

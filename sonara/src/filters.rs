@@ -4,7 +4,7 @@
 //! spectral analysis. Includes get_window, window_sumsquare,
 //! window_bandwidth, and cq_to_chroma.
 
-use ndarray::{Array1, Array2};
+use ndarray::{s, Array1, Array2, ArrayView2};
 
 use crate::core::convert;
 use crate::dsp::windows;
@@ -162,6 +162,23 @@ pub fn chroma(sr: Float, n_fft: usize, n_chroma: usize, tuning: Float) -> Filter
     }
 
     fb
+}
+
+/// The rows of a filterbank in sparse form, in row order: the index of the first positive
+/// weight and the weights from it up to the last positive one.
+pub(crate) fn sparse_rows(filterbank: ArrayView2<Float>) -> Vec<(usize, Vec<Float>)> {
+    (0..filterbank.nrows())
+        .map(|m| {
+            let row = filterbank.row(m);
+            let first = row.iter().position(|&v| v > 0.0).unwrap_or(0);
+            let last = row.iter().rposition(|&v| v > 0.0).unwrap_or(0);
+            if first > last {
+                (0, vec![])
+            } else {
+                (first, row.slice(s![first..=last]).to_vec())
+            }
+        })
+        .collect()
 }
 
 /// Compute constant-Q filter lengths for given frequencies.

@@ -70,6 +70,7 @@
 
 use ndarray::ArrayView2;
 
+use crate::feature::mfcc::N_MFCC;
 use crate::perceptual;
 use crate::types::Float;
 
@@ -99,9 +100,6 @@ const SNAP_SEC: Float = 5.0;
 const NOVELTY_THRESH_STD: Float = 2.0;
 /// Absolute floor for the normalised novelty threshold.
 const NOVELTY_THRESH_FLOOR: Float = 0.25;
-
-/// Number of MFCC coefficients used for the timbral descriptor.
-const N_MFCC: usize = 13;
 
 /// A structural section with its time span, in seconds.
 ///

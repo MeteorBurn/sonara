@@ -124,12 +124,6 @@
       "reason": "load releases the GIL while decoding (2026-11-26); the same core call with the same arguments, no value changes"
     },
     {
-      "path": "sonara/src/structure.rs",
-      "base_sha256": "f63a409b5a9d2501dbb47c92a19dc63f29502e127aa64be7a65e9c5d14d25eed",
-      "head_sha256": "cba45afa633a79d0d985f790dc83abb48d28e28b859401a17e2b55a62fb2fbb6",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
-    },
-    {
       "path": "sonara/src/beatgrid.rs",
       "base_sha256": "9f65d811636dd9f366d563f1768a84b388ffafb79c9813c0c623a78e90b7e7ea",
       "head_sha256": "c929f43a3e3fccf0d575e86590cdaa986218b2d22cf569c3a72e248580d3bfeb",
@@ -340,12 +334,6 @@
       "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): the array variants hz_to_mel_array, mel_to_hz_array and power_to_db_1d, which nothing in Rust or the Python bindings referenced; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/filters.rs",
-      "base_sha256": "b359be70406ebb79f5f660912cdfa872cf04326480663e0df9d9586a52135fe6",
-      "head_sha256": "3f7f774f4bc54b5510b22c7ea354cda32fa2de7eb044ab5ea369a7a32683219f",
-      "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): wavelet_lengths and mr_frequencies, which nothing in Rust or the Python bindings referenced, and the import only they used; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
       "path": "sonara/src/aggression_dsp.rs",
       "base_sha256": "81743c5b3d3332d120671e75a934266cac003969147038f1548ad83b7ffd921c",
       "head_sha256": null,
@@ -388,12 +376,6 @@
       "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/feature/mod.rs",
-      "base_sha256": "6b63b716265e74a2c86ea5772d89814b48a1a56f658183d921f74a218f204c42",
-      "head_sha256": "e44efa9b2165f0067e1c74d0742911c149ba2a712d00d9e10f53bc49cb51784a",
-      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; chords_and_dissonance and the per-frame peaks, HPCP and dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
       "path": "sonara/src/beat.rs",
       "base_sha256": "5de84aebbb874c731bb3a0f6b6afa401b6a7783a225e931def1c47e4fc9ff6df",
       "head_sha256": "b80177458a0e714a2293b15cbf37b0da2e90b88e82a58aefe24063851c4353f5",
@@ -403,12 +385,6 @@
       "path": "sonara/src/feature/rhythm.rs",
       "base_sha256": "2639b9012638f49598b77d77d99a2bc03c788373f7bd9243b8b7ea37c3830a60",
       "head_sha256": "522eed0dd399fa7e3151f3b44018065aff4b89bae91522e181ef211c218898f1",
-      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
-      "path": "sonara/src/feature/spectral.rs",
-      "base_sha256": "d0a05a3ee7871c8b73b635c641c43a77e6faabbbebf47fa9607a4d729db77898",
-      "head_sha256": "463cf6e38ef384287be4c65cecad2e1c67b3929af42e1c0e9538614662c4cacb",
       "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
@@ -430,10 +406,40 @@
       "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
+      "path": "sonara/src/feature/dynamic_range.rs",
+      "base_sha256": "8a22c24ce15353fd3daa1ed1822abeb71476b0bb769feb10afe042bfc43ac66b",
+      "head_sha256": null,
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+    },
+    {
+      "path": "sonara/src/feature/mod.rs",
+      "base_sha256": "e44efa9b2165f0067e1c74d0742911c149ba2a712d00d9e10f53bc49cb51784a",
+      "head_sha256": "775e45c97ccdb96f4e04014c4703497083d591acc2643a8f8a909d795b0e1711",
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+    },
+    {
+      "path": "sonara/src/feature/spectral.rs",
+      "base_sha256": "463cf6e38ef384287be4c65cecad2e1c67b3929af42e1c0e9538614662c4cacb",
+      "head_sha256": "810523eb67467ee503de5f448bf3fb851c9d5893e8ae1d37d0c9369ae41d01ac",
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+    },
+    {
+      "path": "sonara/src/filters.rs",
+      "base_sha256": "3f7f774f4bc54b5510b22c7ea354cda32fa2de7eb044ab5ea369a7a32683219f",
+      "head_sha256": "9986d156f10d00c2bb8951c07baf7b2bcd829886381acb0e34f4fc9be868d4a0",
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+    },
+    {
+      "path": "sonara/src/structure.rs",
+      "base_sha256": "cba45afa633a79d0d985f790dc83abb48d28e28b859401a17e2b55a62fb2fbb6",
+      "head_sha256": "f6cf1b3932c94e887f199d79e18b6cf6b9cc5940e014651104592ef446d1756a",
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+    },
+    {
       "path": "sonara/src/vocal.rs",
-      "base_sha256": "d1fb8991425c19810cadd6e4ec31b545cbf3ae3c6b5269e4cd6983fd060447b9",
-      "head_sha256": "b4f304a5af51e2d33167ec994c40fe039cd7f841d3b6cf5684a25905ff4efc3c",
-      "reason": "comments and a test move only (2026-11-29, REWORK_DECISIONS stage 2, tidy after the layout audit): file descriptions say which functions the analysis calls; the mood tests move unchanged from perceptual.rs to mood.rs; in tonal.rs one allow attribute lists two more clippy lints; no formula line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "b4f304a5af51e2d33167ec994c40fe039cd7f841d3b6cf5684a25905ff4efc3c",
+      "head_sha256": "722acdc0435e4573e9e7097795a647646047bb24d04283368d3567f7d790fe21",
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
     }
   ],
   "domains": {

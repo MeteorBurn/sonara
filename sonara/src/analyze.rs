@@ -37,7 +37,8 @@
 //! - `config`: the request, `AnalysisConfig`, and the presets.
 //! - `track_analysis`: the result, `TrackAnalysis`, its provenance and the schema version.
 //! - `input`: the entry points and what is measured on the input's own channels.
-//! - `tables`: the filterbanks and other tables the pass reuses between calls.
+//! - `tables`: the cache of the filterbanks and other tables the pass reuses between calls;
+//!   the feature files build them.
 //! - `frame_pass`: the per-frame loop.
 //! - `pipeline`: `analyze_signal_inner`, the track-level values and the assembly of the result.
 //! - `augment`: recomputing features onto a stored record.

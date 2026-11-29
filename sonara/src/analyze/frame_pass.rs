@@ -10,6 +10,7 @@ use super::pipeline::{HOP_LENGTH, N_BINS, N_FFT, N_MELS, PARALLEL_THRESHOLD};
 use super::tables::AnalysisTables;
 use crate::core::fft;
 use crate::feature::aggression::aggression_frame_crest_db;
+use crate::feature::chroma::frame_chroma;
 use crate::feature::contrast::{frame_contrast, N_CONTRAST_BANDS};
 use crate::feature::frame_basics::{
     frame_bandwidth_rolloff_flatness, frame_power_mag_centroid, frame_rms,
@@ -256,19 +257,17 @@ pub(crate) fn frame_pass(
             .collect();
 
         // Sparse chroma projection
-        let mut chroma_col = [0.0_f32; 12];
-        if extended {
-            for (c, (sb, weights)) in tables.sparse_chroma.iter().enumerate() {
-                let mut sum = 0.0;
-                for (k, &w) in weights.iter().enumerate() {
-                    sum += w * power_col[sb + k];
-                }
-                chroma_col[c] = sum;
-            }
-        }
+        let chroma_col = if extended {
+            frame_chroma(&tables.sparse_chroma, &power_col)
+        } else {
+            [0.0; 12]
+        };
 
-        let contrast_bands_out =
-            frame_contrast(extended, &tables.contrast_bands, &mag_col, cent_den, n_bins);
+        let contrast_bands_out = if extended {
+            frame_contrast(&tables.contrast_bands, &mag_col, cent_den, n_bins)
+        } else {
+            [0.0; N_CONTRAST_BANDS + 1]
+        };
 
         // --- Fused HPCP + dissonance (inline, sharing peak detection) ---
         let mut hpcp_col = [0.0_f32; 12];

@@ -1,16 +1,17 @@
-//! The tables the fused pass reuses between calls: sparse mel and chroma filterbanks, FFT bin
-//! frequencies, the padded window, the MFCC DCT matrix, the spectral contrast bands and the
-//! HPCP harmonic weights.
+//! The cache of the tables the fused pass reuses between calls: sparse mel and chroma
+//! filterbanks, FFT bin frequencies, the padded window, the MFCC DCT matrix, the spectral
+//! contrast bands and the HPCP harmonic weights. The DCT matrix is built by `feature/mfcc.rs`,
+//! the contrast bands by `feature/contrast.rs`, the sparse rows by `filters::sparse_rows`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ndarray::{s, Array1, Array2};
+use ndarray::{Array1, Array2};
 
 use crate::core::convert;
 use crate::dsp::windows;
-use crate::feature::contrast::N_CONTRAST_BANDS;
-use crate::feature::mfcc::N_MFCC;
+use crate::feature::contrast::contrast_band_bins;
+use crate::feature::mfcc::mfcc_dct_matrix;
 use crate::filters;
 use crate::tonal::N_HPCP_HARMONICS;
 use crate::types::{Float, WindowSpec};
@@ -80,18 +81,7 @@ pub(crate) fn analysis_tables(
             return tables;
         }
         let mel_fb = filters::mel(sr_f, n_fft, n_mels, 0.0, sr_f / 2.0, false, "slaney");
-        let sparse_mel: Vec<(usize, Vec<Float>)> = (0..n_mels)
-            .map(|m| {
-                let row = mel_fb.row(m);
-                let first = row.iter().position(|&v| v > 0.0).unwrap_or(0);
-                let last = row.iter().rposition(|&v| v > 0.0).unwrap_or(0);
-                if first > last {
-                    (0, vec![])
-                } else {
-                    (first, row.slice(s![first..=last]).to_vec())
-                }
-            })
-            .collect();
+        let sparse_mel = filters::sparse_rows(mel_fb.view());
         let f = convert::fft_frequencies(sr_f, n_fft);
         let win = windows::get_window(&WindowSpec::Named("hann".into()), n_fft, true)
             .expect("hann window");
@@ -99,51 +89,13 @@ pub(crate) fn analysis_tables(
 
         // Sparse chroma filterbank
         let cfb = filters::chroma(sr_f, n_fft, 12, 0.0);
-        let sparse_chroma: Vec<(usize, Vec<Float>)> = (0..12)
-            .map(|c| {
-                let row = cfb.row(c);
-                let first = row.iter().position(|&v| v > 0.0).unwrap_or(0);
-                let last = row.iter().rposition(|&v| v > 0.0).unwrap_or(0);
-                if first > last {
-                    (0, vec![])
-                } else {
-                    (first, row.slice(s![first..=last]).to_vec())
-                }
-            })
-            .collect();
+        let sparse_chroma = filters::sparse_rows(cfb.view());
 
         // Pre-computed DCT-II matrix (n_mfcc × n_mels)
-        let dct_matrix = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| {
-            let norm = if k == 0 {
-                (1.0 / n_mels as Float).sqrt()
-            } else {
-                (2.0 / n_mels as Float).sqrt()
-            };
-            norm * (std::f32::consts::PI * k as Float * (2 * m + 1) as Float
-                / (2.0 * n_mels as Float))
-                .cos()
-        });
+        let dct_matrix = mfcc_dct_matrix(n_mels);
 
         // Spectral contrast band bin boundaries
-        let fmin: Float = 200.0;
-        let fmax = sr_f / 2.0;
-        let freqs_slice = f.as_slice().unwrap();
-        let mut band_edges = vec![fmin];
-        for i in 1..=N_CONTRAST_BANDS {
-            band_edges.push(fmin * (fmax / fmin).powf(i as Float / N_CONTRAST_BANDS as Float));
-        }
-        let contrast_bands: Vec<(usize, usize)> = (0..N_CONTRAST_BANDS)
-            .map(|b| {
-                let lo = band_edges[b];
-                let hi = band_edges[b + 1];
-                let start = freqs_slice.iter().position(|&freq| freq >= lo).unwrap_or(0);
-                let end = freqs_slice
-                    .iter()
-                    .position(|&freq| freq >= hi)
-                    .unwrap_or(n_bins);
-                (start, end)
-            })
-            .collect();
+        let contrast_bands = contrast_band_bins(f.as_slice().unwrap(), sr_f, n_bins);
 
         let harmonic_weights: [Float; N_HPCP_HARMONICS] =
             std::array::from_fn(|h| 1.0 / (h as Float + 1.0));

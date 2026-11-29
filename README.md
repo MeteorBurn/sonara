@@ -1103,10 +1103,10 @@ sonara/src/
     spectral.rs   — Standalone mel, MFCC, chroma, centroid, bandwidth, rolloff, flatness, contrast
     rhythm.rs     — Tempogram, metrogram, time signature detection
     One file per feature of the analysis, named after the feature:
-    aggression.rs, chroma.rs, contrast.rs, dynamic_range.rs, frame_basics.rs (centroid, RMS,
-    bandwidth, rolloff, flatness), frame_stats.rs, hpss.rs, mel_bands.rs, mfcc.rs,
-    rhythm_levels.rs, silence.rs, spectral_shape.rs, spectral_texture.rs, stereo_field.rs,
-    tuning.rs, zero_crossing.rs
+    aggression.rs, chroma.rs, contrast.rs, frame_basics.rs (centroid, RMS, bandwidth, rolloff,
+    flatness), frame_stats.rs (frame statistics, dynamic range), hpss.rs, mel_bands.rs,
+    mfcc.rs, rhythm_levels.rs, silence.rs, spectral_shape.rs, spectral_texture.rs,
+    stereo_field.rs, tuning.rs, zero_crossing.rs
   dsp/
     windows.rs    — Window functions (Hann, Hamming, Blackman, Kaiser, Tukey, Gaussian)
     iir.rs        — IIR filters (lfilter, filtfilt, sosfiltfilt)
