@@ -5,7 +5,7 @@
 //! ```
 //! The playlist line number is the 1-based `idx`; `--idx` limits the run to the listed idx
 //! (one per line); `--no-range` passes no BPM range; `--cascade`
-//! writes the BPM-dependent fields instead (build with `--features aggression`);
+//! writes the BPM-dependent fields instead;
 //! `--dump-envelopes <dir>` also writes each track's rhythm envelopes to `<dir>/<idx>.env`
 //! (build with `--features bench-internals`, format in `dump.rs`); `--replay-envelopes <dir>`
 //! reruns only the tempo and beat stage on such envelopes, without audio (`replay.rs`).

@@ -63,19 +63,6 @@ where
     }
 }
 
-/// A mono audio argument: an [`ArrayIn1<f32>`] that accepts floating-point
-/// samples only. Cast to `f32` as they are, 16-bit PCM values would be read as
-/// samples up to ±32768 instead of ±1, about 90 dB too loud, with no error.
-pub struct AudioIn1<'py>(ArrayIn1<'py, f32>);
-
-impl<'py> Deref for AudioIn1<'py> {
-    type Target = PyReadonlyArray<'py, f32, Ix1>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
 /// `numpy.asarray(ob)`, refused unless its samples are floating-point.
 fn float_samples<'py>(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let py = ob.py();
@@ -93,19 +80,10 @@ fn float_samples<'py>(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Bound<'py, PyAny
     Ok(array)
 }
 
-impl<'a, 'py> FromPyObject<'a, 'py> for AudioIn1<'py> {
-    type Error = PyErr;
-
-    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        if ob.cast::<PyArray<f32, Ix1>>().is_err() {
-            float_samples(ob)?;
-        }
-        ArrayIn1::extract(ob).map(Self)
-    }
-}
-
 /// An audio argument of the analyzer: mono samples (1-D) or channels (2-D,
-/// shaped (channels, samples)). Floating-point only, as [`AudioIn1`].
+/// shaped (channels, samples)). Floating-point only: cast to `f32` as they
+/// are, 16-bit PCM values would be read as samples up to ±32768 instead of ±1,
+/// about 90 dB too loud, with no error.
 pub enum AudioIn<'py> {
     Mono(ArrayIn1<'py, f32>),
     Channels(ArrayIn2<'py, f32>),

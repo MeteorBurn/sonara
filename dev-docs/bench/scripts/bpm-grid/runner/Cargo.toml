@@ -24,7 +24,5 @@ codegen-units = 16
 incremental = true
 
 [features]
-# The Python wheel always enables aggression; the cascade run needs its fields.
-aggression = ["sonara/aggression"]
-# `--dump-envelopes`: the fused pass's rhythm envelopes (implies aggression).
+# `--dump-envelopes`: the fused pass's rhythm envelopes.
 bench-internals = ["sonara/bench-internals"]

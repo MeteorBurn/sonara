@@ -101,6 +101,18 @@ All notable changes to sonara are documented in this file.
   `onset_strength_bands` and `onset_band_edges_hz`; and the standalone
   `onset_strength_bands()` function. Either name in `features=[...]` is an
   unknown feature name. No other output changes.
+- The bundled aggression model: the result keys `aggression_score` and
+  `aggression_confidence`, `provenance["aggression_model_id"]`, the Python
+  functions `aggression_score`, `analyze_aggression_file`,
+  `analyze_aggression_signal` and `analyze_aggression_batch`, the constants
+  `AGGRESSION_MODEL_VERSION`, `AGGRESSION_SAMPLE_RATE`,
+  `AGGRESSION_EMBEDDING_VERSION`, `AGGRESSION_MODEL_ID` and
+  `LEGACY_AGGRESSION_MODEL_ID`, the Rust module `sonara::aggression`, and the
+  `aggression` Cargo feature with its FerricML and SHA-2 dependencies. The
+  feature name `aggression` remains (`full` mode or `features=["aggression"]`)
+  and returns the four components measured from the signal,
+  `aggression_forcefulness`, `aggression_harshness`, `aggression_tension` and
+  `aggression_rhythm`, computed as before and now part of every build.
 
 ### Fixed
 

@@ -38,9 +38,6 @@ fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound
     if let Some(ref id) = r.provenance.vocalness_model_id {
         prov.set_item("vocalness_model_id", id.clone())?;
     }
-    if let Some(ref id) = r.provenance.aggression_model_id {
-        prov.set_item("aggression_model_id", id.clone())?;
-    }
     d.set_item("provenance", prov)?;
     d.set_item("duration_sec", r.duration_sec)?;
     d.set_item("bpm", r.bpm)?;
@@ -266,10 +263,8 @@ fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound
     if let Some(v) = r.embedding_version {
         d.set_item("embedding_version", v)?;
     }
-    if let Some(v) = r.aggression_confidence {
-        d.set_item("aggression_score", r.aggression_score)?;
-        d.set_item("aggression_confidence", v)?;
-        d.set_item("aggression_forcefulness", r.aggression_forcefulness)?;
+    if let Some(v) = r.aggression_forcefulness {
+        d.set_item("aggression_forcefulness", v)?;
         d.set_item("aggression_harshness", r.aggression_harshness)?;
         d.set_item("aggression_tension", r.aggression_tension)?;
         d.set_item("aggression_rhythm", r.aggression_rhythm)?;
@@ -845,13 +840,6 @@ fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis>
             String,
             "a string"
         ),
-        aggression_model_id: opt_named!(
-            prov,
-            "aggression_model_id",
-            "provenance.aggression_model_id",
-            String,
-            "a string"
-        ),
     };
 
     // --- structured sub-objects ---
@@ -1139,10 +1127,6 @@ fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis>
         valence: opt_field!(cached, "valence", f32, "a float"),
         acousticness: opt_field!(cached, "acousticness", f32, "a float"),
         embedding: opt_field!(cached, "embedding", Vec<f32>, "a list of floats"),
-        // The aggression fields are emitted together, keyed on a present
-        // confidence; `aggression_score` itself may be a stored None (abstain).
-        aggression_score: opt_field!(cached, "aggression_score", f32, "a float or None"),
-        aggression_confidence: opt_field!(cached, "aggression_confidence", f32, "a float"),
         aggression_forcefulness: opt_field!(cached, "aggression_forcefulness", f32, "a float"),
         aggression_harshness: opt_field!(cached, "aggression_harshness", f32, "a float"),
         aggression_tension: opt_field!(cached, "aggression_tension", f32, "a float"),

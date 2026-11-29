@@ -22,7 +22,7 @@ SONARA — библиотека анализа музыки на Rust с Python-
 | [API и конвейер](api.md) | Установка, примеры Rust/Python, режимы и полный реестр групп, формы данных, ошибки, JSON, кеш и augment |
 | [Численное ядро и DSP](dsp.md) | Загрузка/ресэмплинг, FFT/STFT/CQT, фильтры, MFCC/chroma, pitch, разделение, эффекты и последовательности |
 | [Ритм, темп и гармония](rhythm-tonality.md) | Onset, ACF/DP, beat grid, tempogram, размер, HPCP, аккорды, тональность, диссонанс |
-| [Признаки, структура и модели](descriptors-models.md) | LUFS/true peak, энергия и настроение, структура, similarity/fingerprint, вокальность, жанр и aggression |
+| [Признаки, структура и модели](descriptors-models.md) | LUFS/true peak, энергия и настроение, структура, similarity/fingerprint, вокальность, жанр и компоненты aggression |
 
 Если задача — проанализировать музыкальную библиотеку, начните с API.
 Если нужно понять, почему изменился BPM или что именно означает оценка,
@@ -106,8 +106,7 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [vocal.rs](../../sonara/src/vocal.rs) | Историческая mel-эвристика вокальности, не текущий default конвейера | [Вокальность](descriptors-models.md) |
 | [vocal_model.rs](../../sonara/src/vocal_model.rs) | Версионированная модель вокальности и встроенный артефакт | [Модели](descriptors-models.md) |
 | [genre.rs](../../sonara/src/genre.rs) | JSON MLP, валидация/инференс пользовательских моделей, JSON-парсер | [Модели](descriptors-models.md) |
-| [aggression.rs](../../sonara/src/aggression.rs) | Модель агрессивности, проверка артефактов и публичный API под feature | [Модели](descriptors-models.md) |
-| [aggression_dsp.rs](../../sonara/src/aggression_dsp.rs) | Специализированное извлечение входов модели aggression | [Модели](descriptors-models.md) |
+| [aggression_dsp.rs](../../sonara/src/aggression_dsp.rs) | Четыре компонента aggression и их измерение на 22 050 Гц | [Признаки](descriptors-models.md) |
 | [decompose.rs](../../sonara/src/decompose.rs) | HPSS, NMF, фильтрация по соседям | [DSP](dsp.md) |
 | [effects.rs](../../sonara/src/effects.rs) | Изменение времени/высоты, тишина, remix и разделение мелодии | [DSP](dsp.md) |
 | [segment.rs](../../sonara/src/segment.rs) | Матрицы повторяемости, cross-similarity и усиление путей | [DSP](dsp.md) |
@@ -126,7 +125,6 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 |---|---|
 | [lib.rs](../../sonara-python/src/lib.rs) | Инициализация `_sonara`, версия, регистрация и верхнеуровневые экспорты |
 | [analyze.rs](../../sonara-python/src/analyze.rs) | Анализ, конфигурация, result → dict, batch/progress, fingerprint match, augment |
-| [aggression.rs](../../sonara-python/src/aggression.rs) | Legacy scorer и отдельные вызовы анализа aggression |
 | [beat.rs](../../sonara-python/src/beat.rs) | Beat tracker, tempo curve и variability |
 | [onset.rs](../../sonara-python/src/onset.rs) | Атаки и выбор метода onset strength |
 | [tonal.rs](../../sonara-python/src/tonal.rs) | HPCP, аккорды, дескрипторы и диссонанс |
@@ -155,7 +153,6 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [vocal_model.py](../../python/sonara/vocal_model.py) | Обучение, калибровка и загрузка вокальной модели |
 | [models](../../python/sonara/models/) | JSON-артефакты, включаемые в Python-пакет |
 | [Rust models](../../sonara/models/) | Модель вокальности для встраивания в Rust |
-| [aggression_linear.ferricml](../../sonara/src/aggression_linear.ferricml), [aggression_model.bin](../../sonara/src/aggression_model.bin) | Версионированные бинарные артефакты aggression, не аудиоданные |
 
 ## Зависимости и служебные части
 
@@ -180,8 +177,8 @@ RIFF-чанков нечётной длины. Это внешняя библи�
 исключает синкопированный рисунок. `instrumentalness` означает отсутствие
 выраженного вокала, а не наличие живых инструментов. `similarity` ищет похожее
 звучание, тогда как fingerprint сопоставляет одну запись в разных файлах.
-`mood_aggressive` — эвристика настроения; `aggression_score` — другой,
-обученный ранжирующий показатель. Значения `[0, 1]` не становятся
+`mood_aggressive` — эвристика настроения; компоненты `aggression_*` —
+отдельные измерения сигнала. Значения `[0, 1]` не становятся
 вероятностями только из-за своего диапазона.
 
 Результаты зависят от содержимого, параметров и версии алгоритма. На тишине,

@@ -297,13 +297,12 @@ def reviewed_transition_applies(data: dict, path: str, root: Path, merge_base: s
 def check_contract(data: dict) -> None:
     expected = {
         "sonara/models/vocalness_v2.json": {"vocalness"},
-        "sonara/src/aggression.rs": {"aggression_api", "aggression_semantic"},
         "sonara/src/beat.rs": {"bpm"},
         "sonara/src/fingerprint.rs": {"fingerprint"},
         "sonara/src/genre.rs": {"genre"},
         "sonara/src/similarity.rs": {"similarity"},
         "tests/python/test_similarity_real.py": {"local_similarity"},
-        "sonara/src/analyze.rs": {"aggression_api", "aggression_semantic"},
+        "sonara/src/analyze.rs": {"aggression_api"},
         "sonara/src/perceptual.rs": {"cross_cutting", "mood_aggression"},
     }
     for path, domains in expected.items():

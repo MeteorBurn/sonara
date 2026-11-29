@@ -241,7 +241,7 @@ result = sonara.analyze_file("track.mp3", features=features)
 | `rhythm_levels` | `rhythm_level_double_ratio`, `rhythm_level_one_and_half_ratio`, `rhythm_level_confidence` | Playlist | C |
 | `structure` | `energy_curve`, `energy_curve_hop_sec`, `segments`, `intro_end_sec`, `outro_start_sec`, `energy_level` | Opt-in | C |
 | `embedding` | `embedding`, `embedding_version` и компоненты | Opt-in | E |
-| `aggression` | `aggression_score`, `aggression_confidence`, `aggression_forcefulness`, `aggression_harshness`, `aggression_tension`, `aggression_rhythm` | Opt-in, Cargo feature | A |
+| `aggression` | `aggression_forcefulness`, `aggression_harshness`, `aggression_tension`, `aggression_rhythm` | Opt-in | A |
 | `fingerprint` | `fingerprint`; Python добавляет `fingerprint_version` | Opt-in | A |
 | `loudness` | `true_peak_db`, `replaygain_db`, `loudness_curve`, `loudness_momentary_max_db`, `loudness_short_term_max_db`, `loudness_range_lu` | Opt-in | A |
 | `native_dynamics` | `sample_peak_dbfs`, `crest_factor_db`, `crest_factor_frame_mean_db` | Opt-in | A |
@@ -353,7 +353,7 @@ beat_seconds = [
 
 В Rust необязательные поля имеют `Option<T>`. В Python обычное отсутствующее
 поле чаще **не включается** в словарь. Исключение — измерения с отказом от
-оценки: при запрошенной aggression confidence
+оценки: у `tuning` и `rhythm_levels` confidence
 сохраняется, а сама оценка может быть `None`. У `time_signature` отказ от
 оценки — строка `"N/A"`, а не `None`.
 
@@ -399,14 +399,14 @@ for item in results:
 `progress(done, total)` вызывается после завершения каждого файла, включая
 неуспешный; это порядок завершения, а не индекс входного списка. Исключение
 в callback не отменяет batch. Callback должен быть коротким. GIL освобождается
-на время batch в обеих ветках, с callback и без него (`analyze_aggression_batch`
-тоже), поэтому другие Python-потоки продолжают работу. Одиночные вызовы
-(`analyze_file`, `analyze_signal`, `augment_analysis`, `analyze_aggression_file`,
-`analyze_aggression_signal`, `load`) тоже освобождают GIL на время расчёта.
-Массив, переданный в `analyze_signal` или `analyze_aggression_signal`, в это
+на время batch в обеих ветках, с callback и без него, поэтому другие
+Python-потоки продолжают работу. Одиночные вызовы
+(`analyze_file`, `analyze_signal`, `augment_analysis`, `load`) тоже
+освобождают GIL на время расчёта.
+Массив, переданный в `analyze_signal`, в это
 время нельзя менять из другого потока.
 
-`analyze_signal` и `analyze_aggression_signal` принимают звук только дробными
+`analyze_signal` принимает звук только дробными
 числами: целые (например, 16-битный PCM) дают `TypeError`. `similarity` и
 `embedding_distance` для векторов разной длины, с NaN или бесконечностью дают
 `ValueError`.
@@ -515,16 +515,14 @@ Matplotlib — необязательная зависимость: при её 
 ## Проверка и развитие проекта
 
 У [ядра](../../sonara/Cargo.toml) пустой набор Cargo features по умолчанию.
-`aggression` включает FerricML и SHA-256; Python-привязка включает этот feature.
-`accelerate` включает Apple Accelerate/BLAS; `bench-internals` нужен для
-внутреннего benchmark модели и подразумевает aggression. PyO3 и NumPy остаются
-в binding-крейте, а не попадают в Rust-ядро.
+`accelerate` включает Apple Accelerate/BLAS; `bench-internals` нужен служебным
+инструментам для выгрузки ритмических огибающих объединённого прохода. PyO3 и
+NumPy остаются в binding-крейте, а не попадают в Rust-ядро.
 
 Команды проверки из [руководства участника](../../CONTRIBUTING.md):
 
 ```powershell
 cargo test -p sonara
-cargo test -p sonara --features aggression
 cargo check -p sonara-python
 python scripts/run_python_tests.py --check-contract
 python scripts/run_python_tests.py

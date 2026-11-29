@@ -3,9 +3,9 @@
     .\\.venv\\Scripts\\python.exe scripts/run_gate.py [--base REV]
 
 Runs, from the repo root and with the interpreter that launched it: the core
-tests in both build configurations, the bindings build, the Python suites and
-the fidelity gates. Prints one line per step and a verdict; on the first
-failure it prints the tail of that step's output and exits 1.
+tests, the bindings build, the Python suites and the fidelity gates. Prints one
+line per step and a verdict; on the first failure it prints the tail of that
+step's output and exits 1.
 
 `--base` is the revision the fidelity gates compare against. The default
 `HEAD` fits uncommitted work; after committing, pass the commit before it.
@@ -25,7 +25,6 @@ def steps(base):
     python = sys.executable
     return [
         ("core tests", ["cargo", "test", "-p", "sonara"]),
-        ("core tests, optional descriptors", ["cargo", "test", "-p", "sonara", "--features", "aggression"]),
         ("bindings build", [str(SCRIPTS / "maturin"), "develop", "--release", "--locked"]),
         ("python suites", [python, "scripts/run_python_tests.py"]),
         ("fidelity gates", [python, "scripts/run_fidelity_gate.py", "--base", base]),

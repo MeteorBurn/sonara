@@ -294,9 +294,10 @@ pub fn beat_track_detailed_with_dp_envelope(
 
 /// [`beat_track_detailed_with_dp_envelope`], plus, when `range_free_beats` is
 /// set, the beats a call without a BPM range would return (bit-identical to
-/// one). `tempo_raw` is that call's tempo. The aggression model reads both, so
-/// its score does not move with the caller's display range. The last value is
-/// the sub-frame positions of the returned beats ([`refine_beats`]).
+/// one). `tempo_raw` is that call's tempo. The aggression lane reads both, so
+/// its rhythm component does not move with the caller's display range. The
+/// last value is the sub-frame positions of the returned beats
+/// ([`refine_beats`]).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn beat_track_with_range_free_beats(
     y: Option<ArrayView1<Float>>,

@@ -69,9 +69,8 @@ Verified against sonara 0.3.5 on 2026-07-29 and re-verified against 0.3.7 on
   transitively. *(Verified: no `pyo3` / `numpy` in the `sonara` tree.)*
 - **`default = []`.** Platform acceleration (`accelerate` → `ndarray/blas` +
   `blas-src/accelerate`) is opt-in. *(Verified.)*
-- **No ML/ONNX runtime in the default feature set.** The `aggression` feature
-  is the only path that pulls a learning runtime (`ferricml`, `sha2`), and it
-  is off by default. *(Verified.)*
+- **No ML/ONNX runtime in the default feature set.** No Cargo feature of the
+  core crate pulls a learning runtime. *(Verified.)*
   - Clarification added 2026-07-29: the **bundled/bring-your-own vocalness
     classifier** (`sonara::vocal_model`) is *in* the default build and does not
     breach this. It is a pure-Rust feed-forward evaluator over the existing
@@ -123,9 +122,7 @@ schema-7 values differ from a fresh run:
   `top_db`); each is 0.0 when no frame counts. A stored schema-7 value counts
   every frame, where a silent frame enters as flatness 1.0 and contrast 0.
   `acousticness` and the built-in `vocalness` / `instrumentalness` are
-  computed from the two means and differ with them. The aggression model
-  keeps its own contrast input over every frame, so `aggression_score` is
-  unchanged.
+  computed from the two means and differ with them.
 - `embedding`, dimensions 25-30 (contrast), 34 (flatness), 39 (loudness) and
   42 (the chord change rate) only,
   and what a supplied genre or vocalness model derives from the embedding.
@@ -233,7 +230,7 @@ the whole-record version moves only when existing field meaning or units
 change. A consumer deciding whether a stored record needs refreshing should
 therefore key **per feature**, not on the whole-record version: field presence
 on the record, the per-feature model ids in provenance (`vocalness_model_id`,
-`genre_model_id`, `aggression_model_id`), and the declared dependency map
+`genre_model_id`), and the declared dependency map
 `feature_dependencies()` —
 which names each feature's dependency class and the record fields a decode-free
 recompute reads (`augment_analysis` / `can_augment` consume the same map, so a
@@ -602,6 +599,16 @@ Man et al. give a side/mid ratio of 0.101 ± 0.049 for finished mixes (averaged
 over frames there), a share of about 0.09. The keys
 travel with `stereo_field` and `augment_analysis` refills them from the audio
 path (class `A`); they are not embedding evidence.
+
+Aggression components (MeteorBurn fork). The opt-in `aggression` feature
+(`full` mode or `features=["aggression"]`; `compact` and `playlist` do not
+compute it) adds four dimensionless keys in 0..1: `aggression_forcefulness`,
+`aggression_harshness`, `aggression_tension` and `aggression_rhythm`. They are
+measured at 22050 Hz whatever the analysis sample rate (the audio is resampled
+for them alone) and do not depend on `bpm_min`/`bpm_max`. The feature does
+**not abstain** and has no confidence field: the four keys are present exactly
+when it ran. They travel with `aggression`, `augment_analysis` refills them
+from the audio path (class `A`), and they are not embedding evidence.
 
 `mood_aggressive` no longer depends on the rest of the request (2026-10-03, no
 schema bump): a `mood` request computes `dissonance` for its `0.20·dissonance`

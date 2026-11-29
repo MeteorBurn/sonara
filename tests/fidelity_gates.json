@@ -8,8 +8,6 @@
     "sonara-python/src/*.rs",
     "sonara-python/src/**/*.rs",
     "sonara/models/*.json",
-    "sonara/src/aggression_model.bin",
-    "sonara/src/aggression_linear.ferricml",
     "sonara/src/*.rs",
     "sonara/src/**/*.rs",
     "sonara/tests/*.rs",
@@ -135,15 +133,15 @@
     },
     {
       "path": "sonara/src/beat.rs",
-      "base_sha256": "bfe0d1216cd377ad5b0c76813c93bc87704923ed25fdf2a877f6fc3f04401f55",
-      "head_sha256": "da916ad770699dc0d4fb905092a323a6ff10f4a6d6cbb9bd89bf07d713e7b506",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "da916ad770699dc0d4fb905092a323a6ff10f4a6d6cbb9bd89bf07d713e7b506",
+      "head_sha256": "471a7376265fd3acccbbbb68b60de87df7c3200ca7118e72c1049d13040c203f",
+      "reason": "one doc comment reworded (2026-11-29): the aggression model is removed, the lane that reads the range-free beats remains; no code change"
     },
     {
       "path": "sonara-python/src/array.rs",
-      "base_sha256": "7843e3e64dcbe252f3796d05bb0f61e02746dcc2d7043b035b5f90295981b1f6",
-      "head_sha256": "06f0403f31224b756d56738c1d50cc30fb06d230b9a37eb15c7ec703383960e1",
-      "reason": "AudioIn accepts a 1-D or a 2-D (channels, samples) floating-point array for analyze_signal (2026-11-28); AudioIn1 and the integer-dtype refusal are unchanged; all 17 Python suites pass"
+      "base_sha256": "06f0403f31224b756d56738c1d50cc30fb06d230b9a37eb15c7ec703383960e1",
+      "head_sha256": "e954338c7be783f107aa83dbbfffa1c3dacf14cc5ee86b7a4aee76a6bd3b871b",
+      "reason": "AudioIn1 is removed (2026-11-29): its only user was analyze_aggression_signal, which went with the aggression model; AudioIn, ArrayIn and the integer-dtype refusal are unchanged"
     },
     {
       "path": "sonara-python/src/core/audio.rs",
@@ -288,15 +286,41 @@
       "base_sha256": "ec78e3acf0838c3c6de16b459148cddcff59ccca0ed44f181005cc856011e197",
       "head_sha256": "b482ce8ce95d6842d4d2c680baa49732eb18b2afc6c8ada84a334a542578a6eb",
       "reason": "the Python onset_strength_bands function is removed with the onset_bands feature by the owner's decision (2026-11-28); the other functions are unchanged"
+    },
+    {
+      "path": "sonara/src/aggression.rs",
+      "base_sha256": "97b44365ee55d03171c3645a4171725407dc4e2dfcdadf3f511ef3b2f3922f46",
+      "head_sha256": null,
+      "reason": "removed with the aggression model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "sonara-python/src/aggression.rs",
+      "base_sha256": "656f254e8b4849405e3be99ca1f7d846e312e81126ddfdb585267784c814f76a",
+      "head_sha256": null,
+      "reason": "removed with the aggression model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "tests/python/test_aggression_semantic.py",
+      "base_sha256": "016c32bc9c5548ed0628b7c7298c535baf9d02cc3ef0547f16863bd5503364fe",
+      "head_sha256": null,
+      "reason": "removed with the aggression model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "tests/reference_data/aggression_v2_evidence.json",
+      "base_sha256": "8f93639d8a5aa7c5d5b2102d7af40ff841ac48a0a8dce6d4d8e0c0e600b237b6",
+      "head_sha256": null,
+      "reason": "removed with the aggression model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "tests/reference_data/aggression_v2_performance.json",
+      "base_sha256": "7e4690878b0bf494a20ddd4a0351d765e81ca9428e0da098d2358a64cf06fb38",
+      "head_sha256": null,
+      "reason": "removed with the aggression model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
     }
   ],
   "domains": {
     "aggression_api": {
       "command": ["{python}", "tests/python/test_aggression.py"]
-    },
-    "aggression_semantic": {
-      "command": ["{python}", "tests/python/test_aggression_semantic.py"],
-      "transition_policy": "forbid"
     },
     "vocalness": {
       "command": ["{python}", "tests/python/test_vocalness_frozen.py"]
@@ -335,9 +359,7 @@
   "ownership": [
     {
       "paths": [
-        "sonara/src/aggression.rs",
         "sonara/src/aggression_dsp.rs",
-        "sonara-python/src/aggression.rs",
         "tests/python/test_aggression.py",
         "tests/python/test_augment.py",
         "python/sonara/__init__.py",
@@ -348,17 +370,7 @@
         "sonara/src/analyze.rs",
         "sonara/src/lib.rs"
       ],
-      "domains": ["aggression_api", "aggression_semantic"]
-    },
-    {
-      "paths": [
-        "sonara/src/aggression_model.bin",
-        "sonara/src/aggression_linear.ferricml",
-        "tests/python/test_aggression_semantic.py",
-        "tests/reference_data/aggression_v2_evidence.json",
-        "tests/reference_data/aggression_v2_performance.json"
-      ],
-      "domains": ["aggression_semantic"]
+      "domains": ["aggression_api"]
     },
     {
       "paths": [

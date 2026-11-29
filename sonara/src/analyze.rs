@@ -45,7 +45,6 @@ use crate::perceptual;
 use crate::types::*;
 use crate::util::utils;
 
-#[cfg(feature = "aggression")]
 #[path = "aggression_dsp.rs"]
 mod aggression_dsp;
 
@@ -1057,7 +1056,6 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     feature("rhythm_levels", false, false, false, C, &[]),
     feature("structure", true, true, false, C, &[]),
     feature("embedding", true, true, false, E, EMBEDDING_EVIDENCE),
-    #[cfg(feature = "aggression")]
     feature("aggression", true, true, false, A, &[]),
     feature("fingerprint", false, true, false, A, &[]),
     // Measured on the input's own channels and sample rate, before the mono
@@ -1242,7 +1240,7 @@ pub struct AnalysisConfig {
     /// `hpss` (percussive share of the energy),
     /// `structure` (energy curve, segments, intro/outro, energy level),
     /// `embedding` (similarity vector; auto-pulls the features it is built from),
-    /// `aggression` (bundled model score; available with the `aggression` Cargo feature),
+    /// `aggression` (forcefulness, harshness, tension and rhythm components),
     /// `fingerprint` (duplicate-detection fingerprint),
     /// `loudness` (true peak, ReplayGain, loudness curve, momentary and
     /// short-term max, LRA), `native_dynamics` (sample peak and crest factors),
@@ -1383,7 +1381,6 @@ impl AnalysisConfig {
         if self.has_internal_embedding_consumer() && EMBEDDING_DEPS.contains(&name) {
             return true;
         }
-        #[cfg(feature = "aggression")]
         if self.needs_aggression() && AGGRESSION_DEPS.contains(&name) {
             return true;
         }
@@ -1438,7 +1435,6 @@ impl AnalysisConfig {
         self.has_embedding_model()
     }
 
-    #[cfg(feature = "aggression")]
     fn needs_aggression(&self) -> bool {
         self.emits("aggression")
     }
@@ -1460,7 +1456,6 @@ impl AnalysisConfig {
         if self.has_internal_embedding_consumer() {
             return true;
         }
-        #[cfg(feature = "aggression")]
         if self.needs_aggression() {
             return true;
         }
@@ -1509,8 +1504,7 @@ const EMBEDDING_COMPONENTS: &[&str] = &[
     "chords",
 ];
 
-#[cfg(feature = "aggression")]
-const AGGRESSION_DEPS: &[&str] = &["energy", "danceability", "dissonance"];
+const AGGRESSION_DEPS: &[&str] = &["danceability", "dissonance"];
 
 /// Version of the `TrackAnalysis` result schema. Bump whenever the meaning,
 /// unit, or time base of an existing field changes (e.g. a different
@@ -1618,11 +1612,10 @@ thread_local! {
     static ANALYSIS_CACHE: RefCell<Option<AnalysisCache>> = const { RefCell::new(None) };
 }
 
-#[cfg(feature = "aggression")]
 thread_local! {
     // A canonical aggression pass commonly alternates between the caller's
     // rate and 22.05 kHz. Keep the established primary-cache hot path and one
-    // feature-gated secondary entry so neither table is rebuilt per track.
+    // secondary entry so neither table is rebuilt per track.
     static SECONDARY_ANALYSIS_CACHE: RefCell<Option<AnalysisCache>> = const { RefCell::new(None) };
 }
 
@@ -1692,11 +1685,6 @@ pub struct AnalysisProvenance {
     /// (schema-versioned) produced them. Cache consumers should treat a change
     /// in this field as invalidating stored vocalness/instrumentalness scores.
     pub vocalness_model_id: Option<String>,
-    /// Identity of the bundled aggression model that produced
-    /// [`TrackAnalysis::aggression_score`]. Present exactly when the score was
-    /// requested. Cache consumers should invalidate the score when it changes.
-    #[cfg(feature = "aggression")]
-    pub aggression_model_id: Option<String>,
 }
 
 pub use crate::core::audio::TrackTags;
@@ -2087,22 +2075,11 @@ pub struct TrackAnalysis {
     /// Opt-in via `features=["embedding"]` or Full mode.
     pub embedding: Option<Vec<Float>>,
 
-    /// Bundled perceptual rank in `[0, 1]`, opt-in via
-    /// `features=["aggression"]`. This is a rank, not a probability. `None`
-    /// with a present confidence means the model abstained for insufficient
-    /// musical evidence.
-    #[cfg(feature = "aggression")]
-    pub aggression_score: Option<Float>,
-    /// Independent content/evidence support for `aggression_score`.
-    #[cfg(feature = "aggression")]
-    pub aggression_confidence: Option<Float>,
-    #[cfg(feature = "aggression")]
+    /// Aggression components in `[0, 1]`, measured from the signal at
+    /// 22.05 kHz. Opt-in via `features=["aggression"]` or Full mode.
     pub aggression_forcefulness: Option<Float>,
-    #[cfg(feature = "aggression")]
     pub aggression_harshness: Option<Float>,
-    #[cfg(feature = "aggression")]
     pub aggression_tension: Option<Float>,
-    #[cfg(feature = "aggression")]
     pub aggression_rhythm: Option<Float>,
 
     // -- Mood + instrumentalness (heuristic v1, opt-in) --
@@ -2278,15 +2255,9 @@ struct FrameResult {
     tuning: [f64; 3],
     /// `(|X|, its median over frequency)` for `hpss`; `None` when unwanted.
     hpss: Option<(Vec<Float>, Vec<Float>)>,
-    #[cfg(feature = "aggression")]
     aggression_crest_db: Float,
-    #[cfg(feature = "aggression")]
     aggression_high_energy_ratio: Float,
-    #[cfg(feature = "aggression")]
     aggression_high_flatness: Float,
-    #[cfg(feature = "aggression")]
-    aggression_high_total: Float,
-    #[cfg(feature = "aggression")]
     aggression_peak_ratio: Float,
 }
 
@@ -2426,11 +2397,10 @@ fn analyze_native_mono(
     // The resampler panics on non-finite samples: reject them before it runs.
     let native_zcr = validated_zero_crossing_rate(native.view())?;
     let caller_sr = if sr == 0 { native_sr } else { sr };
-    // At the model's own rate one lane serves both: the plain path below, which
-    // also frees the native copy once it is resampled.
-    #[cfg(feature = "aggression")]
-    if config.needs_aggression() && caller_sr != crate::aggression::AGGRESSION_SAMPLE_RATE {
-        // Derive the caller and model lanes independently from the source
+    // At the aggression lane's own rate one lane serves both: the plain path
+    // below, which also frees the native copy once it is resampled.
+    if config.needs_aggression() && caller_sr != aggression_dsp::AGGRESSION_SAMPLE_RATE {
+        // Derive the caller and aggression lanes independently from the source
         // rate. This prevents a lossy caller-rate roundtrip, preserves generic
         // field semantics, and avoids a second file decode.
         let caller = (caller_sr != native_sr)
@@ -2440,12 +2410,12 @@ fn analyze_native_mono(
             .as_ref()
             .map(|audio| audio.view())
             .unwrap_or_else(|| native.view());
-        let canonical = (native_sr != crate::aggression::AGGRESSION_SAMPLE_RATE)
+        let canonical = (native_sr != aggression_dsp::AGGRESSION_SAMPLE_RATE)
             .then(|| {
                 audio::resample(
                     native.view(),
                     native_sr,
-                    crate::aggression::AGGRESSION_SAMPLE_RATE,
+                    aggression_dsp::AGGRESSION_SAMPLE_RATE,
                 )
             })
             .transpose()?;
@@ -2457,7 +2427,7 @@ fn analyze_native_mono(
             caller_view,
             caller_sr,
             canonical_view,
-            crate::aggression::AGGRESSION_SAMPLE_RATE,
+            aggression_dsp::AGGRESSION_SAMPLE_RATE,
             config,
             measured,
         );
@@ -2509,7 +2479,6 @@ pub fn analyze_signal(
     analyze_channels(y.insert_axis(ndarray::Axis(0)), sr, sr, config)
 }
 
-#[cfg(feature = "aggression")]
 #[inline(never)]
 fn analyze_signal_with_precomputed_aggression(
     y: ndarray::ArrayView1<Float>,
@@ -2519,14 +2488,17 @@ fn analyze_signal_with_precomputed_aggression(
     config: &AnalysisConfig,
     measured: ChannelMeasures,
 ) -> Result<TrackAnalysis> {
-    if canonical_sr != crate::aggression::AGGRESSION_SAMPLE_RATE {
-        return Err(SonaraError::ModelError(format!(
-            "aggression model requires {} Hz audio, got {canonical_sr} Hz",
-            crate::aggression::AGGRESSION_SAMPLE_RATE
-        )));
+    if canonical_sr != aggression_dsp::AGGRESSION_SAMPLE_RATE {
+        return Err(SonaraError::InvalidParameter {
+            param: "canonical_sr",
+            reason: format!(
+                "aggression lane requires {} Hz audio, got {canonical_sr} Hz",
+                aggression_dsp::AGGRESSION_SAMPLE_RATE
+            ),
+        });
     }
     // Preserve every generic field in the caller's sample-rate domain. Merely
-    // remove the opt-in aggression request so its trained DSP dependencies do
+    // remove the opt-in aggression request so its DSP dependencies do
     // not force an unnecessary native-rate extended pass.
     let mut native_config = config.clone();
     match native_config.features.as_mut() {
@@ -2554,21 +2526,17 @@ fn analyze_signal_with_precomputed_aggression(
     )?;
 
     let aggression = analyze_canonical_aggression(canonical)?;
-    result.aggression_score = aggression.score;
-    result.aggression_confidence = Some(aggression.confidence);
     result.aggression_forcefulness = Some(aggression.forcefulness);
     result.aggression_harshness = Some(aggression.harshness);
     result.aggression_tension = Some(aggression.tension);
     result.aggression_rhythm = Some(aggression.rhythm);
     result.provenance.requested_features = config.requested_feature_names();
-    result.provenance.aggression_model_id = Some(crate::aggression::AGGRESSION_MODEL_ID.to_owned());
     Ok(result)
 }
 
-#[cfg(feature = "aggression")]
-pub(crate) fn analyze_canonical_aggression(
+fn analyze_canonical_aggression(
     canonical: ndarray::ArrayView1<Float>,
-) -> Result<crate::aggression::AggressionAnalysis> {
+) -> Result<aggression_dsp::AggressionAnalysis> {
     if canonical.is_empty() {
         return Err(SonaraError::InvalidAudio(
             "signal must contain at least one sample".into(),
@@ -2633,7 +2601,6 @@ fn analyze_signal_inner(
     frame_chunk: usize,
     measured: ChannelMeasures,
 ) -> Result<TrackAnalysis> {
-    #[cfg(feature = "aggression")]
     let wants_aggression = config.needs_aggression();
 
     let sr_f = sr as Float;
@@ -2665,7 +2632,6 @@ fn analyze_signal_inner(
                 );
             }
         }
-        #[cfg(feature = "aggression")]
         if let Some(data) = SECONDARY_ANALYSIS_CACHE.with(|secondary| {
             let secondary = secondary.borrow();
             secondary.as_ref().filter(|c| c.key == cache_key).map(|c| {
@@ -2761,16 +2727,11 @@ fn analyze_signal_inner(
             contrast_bands: contrast_bands.clone(),
             harmonic_weights,
         };
-        #[cfg(feature = "aggression")]
         if cache.is_some() {
             SECONDARY_ANALYSIS_CACHE.with(|secondary| {
                 *secondary.borrow_mut() = Some(entry);
             });
         } else {
-            *cache = Some(entry);
-        }
-        #[cfg(not(feature = "aggression"))]
-        {
             *cache = Some(entry);
         }
 
@@ -2850,17 +2811,10 @@ fn analyze_signal_inner(
         Array2::zeros((0, 0))
     };
     // Fused contrast + dissonance accumulators
-    #[cfg(feature = "aggression")]
     let mut aggression_crest_db = wants_aggression.then(|| vec![0.0; n_frames]);
-    #[cfg(feature = "aggression")]
     let mut aggression_dissonance = wants_aggression.then(|| vec![0.0; n_frames]);
-    #[cfg(feature = "aggression")]
     let mut aggression_high_energy_ratio = wants_aggression.then(|| vec![0.0; n_frames]);
-    #[cfg(feature = "aggression")]
     let mut aggression_high_flatness = wants_aggression.then(|| vec![0.0; n_frames]);
-    #[cfg(feature = "aggression")]
-    let mut aggression_high_total = wants_aggression.then(|| vec![0.0; n_frames]);
-    #[cfg(feature = "aggression")]
     let mut aggression_peak_ratio = wants_aggression.then(|| vec![0.0; n_frames]);
 
     let wants_spectral_shape = extended && config.wants("spectral_shape");
@@ -2940,7 +2894,6 @@ fn analyze_signal_inner(
         }
         let rms = (sum_sq / n_fft as Float).sqrt();
 
-        #[cfg(feature = "aggression")]
         let aggression_crest_db = if wants_aggression {
             const EPS: Float = 1.0e-12;
             let peak = y_raw[start..start + n_fft]
@@ -2952,13 +2905,8 @@ fn analyze_signal_inner(
         } else {
             0.0
         };
-        #[cfg(feature = "aggression")]
         let mut aggression_high_energy_ratio = 0.0;
-        #[cfg(feature = "aggression")]
         let mut aggression_high_flatness = 0.0;
-        #[cfg(feature = "aggression")]
-        let mut aggression_high_total = 0.0;
-        #[cfg(feature = "aggression")]
         let mut aggression_peak_ratio = 0.0;
 
         let (bandwidth, rolloff, flatness) = if extended {
@@ -2990,17 +2938,12 @@ fn analyze_signal_inner(
             let amin: Float = 1e-10;
             let mut log_sum = 0.0_f32;
             let mut arith_sum = 0.0_f32;
-            #[cfg(feature = "aggression")]
             let mut aggression_total = 0.0_f32;
-            #[cfg(feature = "aggression")]
+            let mut aggression_high_total = 0.0_f32;
             let mut aggression_high_log_sum = 0.0_f32;
-            #[cfg(feature = "aggression")]
             let mut aggression_high_arith_sum = 0.0_f32;
-            #[cfg(feature = "aggression")]
             let mut aggression_high_count = 0_usize;
-            #[cfg(feature = "aggression")]
             let mut aggression_strongest = [0.0_f32; 8];
-            #[cfg(feature = "aggression")]
             if wants_aggression {
                 for i in 0..n_bins {
                     let v = power_col[i].max(amin);
@@ -3021,19 +2964,12 @@ fn analyze_signal_inner(
                     }
                 }
             }
-            #[cfg(feature = "aggression")]
             if !wants_aggression {
                 for &power in power_col.iter().take(n_bins) {
                     let v = power.max(amin);
                     log_sum += v.ln();
                     arith_sum += v;
                 }
-            }
-            #[cfg(not(feature = "aggression"))]
-            for &power in power_col.iter().take(n_bins) {
-                let v = power.max(amin);
-                log_sum += v.ln();
-                arith_sum += v;
             }
             let geo_mean = (log_sum / n_bins as Float).exp();
             let arith_mean = arith_sum / n_bins as Float;
@@ -3042,7 +2978,6 @@ fn analyze_signal_inner(
             } else {
                 0.0
             };
-            #[cfg(feature = "aggression")]
             if wants_aggression {
                 const EPS: Float = 1.0e-12;
                 let high_mean = aggression_high_arith_sum / aggression_high_count.max(1) as Float;
@@ -3258,15 +3193,9 @@ fn analyze_signal_inner(
                 let percussive = hpss_median(&mag_col, hpss_bins);
                 (mag_col, percussive)
             }),
-            #[cfg(feature = "aggression")]
             aggression_crest_db,
-            #[cfg(feature = "aggression")]
             aggression_high_energy_ratio,
-            #[cfg(feature = "aggression")]
             aggression_high_flatness,
-            #[cfg(feature = "aggression")]
-            aggression_high_total,
-            #[cfg(feature = "aggression")]
             aggression_peak_ratio,
         }
     };
@@ -3321,13 +3250,11 @@ fn analyze_signal_inner(
             for (sum, v) in tuning_sum.iter_mut().zip(fr.tuning) {
                 *sum += v;
             }
-            #[cfg(feature = "aggression")]
             if wants_aggression {
                 aggression_crest_db.as_mut().unwrap()[t] = fr.aggression_crest_db;
                 aggression_dissonance.as_mut().unwrap()[t] = fr.dissonance;
                 aggression_high_energy_ratio.as_mut().unwrap()[t] = fr.aggression_high_energy_ratio;
                 aggression_high_flatness.as_mut().unwrap()[t] = fr.aggression_high_flatness;
-                aggression_high_total.as_mut().unwrap()[t] = fr.aggression_high_total;
                 aggression_peak_ratio.as_mut().unwrap()[t] = fr.aggression_peak_ratio;
             }
             for (m, val) in fr.mel_col.into_iter().enumerate() {
@@ -3432,12 +3359,9 @@ fn analyze_signal_inner(
     // BEAT TRACKING + ONSET DETECTION
     // ================================================================
 
-    // The aggression model must not see the caller's range fold (the canonical
-    // lane tracks without one), so with a range it also gets the range-free beats.
-    #[cfg(feature = "aggression")]
+    // The aggression components must not see the caller's range fold (the canonical
+    // lane tracks without one), so with a range they also get the range-free beats.
     let want_range_free_beats = wants_aggression && config.bpm_min.is_some();
-    #[cfg(not(feature = "aggression"))]
-    let want_range_free_beats = false;
     // `beat_positions`: the beats at sub-frame precision, for the tempo curve
     // and the grid stability (whole frames quantize both).
     let (tempo_estimate, beats, range_free_beats, beat_positions) =
@@ -3454,8 +3378,6 @@ fn analyze_signal_inner(
             Some(beat_env_padded.view()),
             want_range_free_beats,
         )?;
-    #[cfg(not(feature = "aggression"))]
-    let _ = range_free_beats;
     let bpm = tempo_estimate.tempo;
     let bpm_raw = tempo_estimate.tempo_raw;
     let bpm_candidates = tempo_estimate.candidates;
@@ -4022,13 +3944,11 @@ fn analyze_signal_inner(
         None
     };
 
-    #[cfg(feature = "aggression")]
     let aggression_analysis = if wants_aggression {
         let crest = aggression_crest_db.as_deref().unwrap();
         let diss = aggression_dissonance.as_deref().unwrap();
         let high_energy = aggression_high_energy_ratio.as_deref().unwrap();
         let high_flatness = aggression_high_flatness.as_deref().unwrap();
-        let high_total = aggression_high_total.as_deref().unwrap();
         let peak_ratio = aggression_peak_ratio.as_deref().unwrap();
 
         let onset_p90 = aggression_quantile(oenv_padded.as_slice().unwrap(), 0.90);
@@ -4045,101 +3965,35 @@ fn analyze_signal_inner(
             .filter_map(|(index, value)| (*value >= onset_threshold).then_some(index))
             .collect::<Vec<_>>();
         let aggression_onset_density = aggression_onsets.len() as Float / duration_sec;
-        let high_flux = high_total
-            .windows(2)
-            .map(|pair| (pair[1] - pair[0]).max(0.0) / pair[1].max(1.0e-12))
-            .collect::<Vec<_>>();
-        let rms_slice = rms_frames.as_slice().unwrap();
-        let rms_sorted = aggression_sorted(rms_slice);
-        let rms_p10 = aggression_quantile_sorted(&rms_sorted, 0.10);
-        let rms_p90 = aggression_quantile_sorted(&rms_sorted, 0.90);
-        let signal_rms =
-            (y.iter().map(|value| value * value).sum::<Float>() / y.len() as Float).sqrt();
-        let non_silent_threshold = 0.10 * rms_p90.max(1.0e-12);
-        let non_silent = rms_slice
-            .iter()
-            .filter(|value| **value >= non_silent_threshold)
-            .count() as Float
-            / rms_slice.len().max(1) as Float;
         let peak_sorted = aggression_sorted(peak_ratio);
         let peak_p50 = aggression_quantile_sorted(&peak_sorted, 0.50);
         let high_flatness_sorted = aggression_sorted(high_flatness);
         let high_flatness_p50 = aggression_quantile_sorted(&high_flatness_sorted, 0.50);
-        let content_support = if signal_rms <= 1.0e-6 {
-            0.0
-        } else {
-            non_silent * (0.5 * peak_p50 + 0.5 * (1.0 - high_flatness_p50))
-        }
-        .clamp(0.0, 1.0);
-        let (
-            window_force_top2,
-            window_harshness_top2,
-            window_impact_persistence,
-            window_impact_top2,
-        ) = aggression_window_summaries(
-            crest,
-            high_energy,
-            high_flatness,
-            peak_ratio,
-            &onset_norm,
-            sr,
-            hop_length,
-        );
-        let mfcc = mfcc_mean.as_deref().unwrap_or(&[]);
-        // The model input is the contrast mean over every frame, as
-        // `aggression_dsp` computes it, not `spectral_contrast_mean`.
-        let contrast: Vec<Float> = contrast_frames
-            .rows()
-            .into_iter()
-            .map(|row| row.iter().fold(0.0_f32, |sum, &v| sum + v) / n_frames as Float)
-            .collect();
         // With a range, read the tempo and beats a range-free call reports, as the
         // canonical lane does; without one they are the pipeline's own.
-        let (aggression_bpm, aggression_beats, aggression_danceability) =
-            match range_free_beats.as_deref() {
-                Some(free) => {
-                    let free_bpm = bpm_raw.clamp(30.0, 320.0);
-                    let dance = perceptual::danceability_heuristic(free_bpm, free, onset_density);
-                    (free_bpm, free, dance)
-                }
-                None => (bpm, beats.as_slice(), danceability.unwrap_or(0.5)),
-            };
+        let (aggression_beats, aggression_danceability) = match range_free_beats.as_deref() {
+            Some(free) => {
+                let free_bpm = bpm_raw.clamp(30.0, 320.0);
+                let dance = perceptual::danceability_heuristic(free_bpm, free, onset_density);
+                (free, dance)
+            }
+            None => (beats.as_slice(), danceability.unwrap_or(0.5)),
+        };
         let crest_sorted = aggression_sorted(crest);
         let diss_sorted = aggression_sorted(&aggression_evenly_sample(diss, 48));
         let high_energy_sorted = aggression_sorted(high_energy);
-        let high_flux_sorted = aggression_sorted(&high_flux);
-        Some(crate::aggression::score_evidence(
-            &crate::aggression::AggressionEvidence {
+        Some(aggression_dsp::components_from_evidence(
+            &aggression_dsp::AggressionEvidence {
                 crest_p50: aggression_quantile_sorted(&crest_sorted, 0.50),
-                crest_p90: aggression_quantile_sorted(&crest_sorted, 0.90),
-                dissonance_p50: aggression_quantile_sorted(&diss_sorted, 0.50),
                 dissonance_p90: aggression_quantile_sorted(&diss_sorted, 0.90),
-                mfcc_0: mfcc.first().copied().unwrap_or(-180.0),
-                mfcc_2: mfcc.get(2).copied().unwrap_or(0.0),
-                contrast: std::array::from_fn(|index| contrast.get(index).copied().unwrap_or(0.0)),
-                centroid: centroid_mean,
-                bandwidth: bw_mean,
-                bpm: aggression_bpm,
                 onset_density_embedding: onset_density,
                 danceability: aggression_danceability,
                 grid_regularity: aggression_grid_regularity(aggression_beats),
-                dynamic_range_db,
-                energy: energy.unwrap_or(0.5),
                 high_energy_p50: aggression_quantile_sorted(&high_energy_sorted, 0.50),
-                high_energy_p90: aggression_quantile_sorted(&high_energy_sorted, 0.90),
                 high_flatness_p50,
-                high_flux_p90: aggression_quantile_sorted(&high_flux_sorted, 0.90),
                 onset_density: aggression_onset_density,
-                onset_interval_cv: aggression_interval_cv(&aggression_onsets),
                 onset_strength_p50: onset_p50,
-                onset_strength_p90: aggression_quantile_sorted(&onset_sorted, 0.90),
-                rms_dynamic_ratio: rms_p90 / rms_p10.max(1.0e-12),
                 spectral_peak_ratio: peak_p50,
-                window_force_top2,
-                window_harshness_top2,
-                window_impact_persistence,
-                window_impact_top2,
-                content_support,
             },
         )?)
     } else {
@@ -4275,10 +4129,6 @@ fn analyze_signal_inner(
             bpm_max: config.bpm_max,
             genre_model_id: config.genre_model.as_ref().and_then(|m| m.id.clone()),
             vocalness_model_id: config.vocalness_model.as_ref().map(|m| m.id().to_string()),
-            #[cfg(feature = "aggression")]
-            aggression_model_id: config
-                .needs_aggression()
-                .then(|| crate::aggression::AGGRESSION_MODEL_ID.to_owned()),
         },
         duration_sec,
         bpm,
@@ -4378,27 +4228,15 @@ fn analyze_signal_inner(
         acousticness,
         // Filled below when the similarity embedding is wanted.
         embedding: None,
-        #[cfg(feature = "aggression")]
-        aggression_score: aggression_analysis
-            .as_ref()
-            .and_then(|analysis| analysis.score),
-        #[cfg(feature = "aggression")]
-        aggression_confidence: aggression_analysis
-            .as_ref()
-            .map(|analysis| analysis.confidence),
-        #[cfg(feature = "aggression")]
         aggression_forcefulness: aggression_analysis
             .as_ref()
             .map(|analysis| analysis.forcefulness),
-        #[cfg(feature = "aggression")]
         aggression_harshness: aggression_analysis
             .as_ref()
             .map(|analysis| analysis.harshness),
-        #[cfg(feature = "aggression")]
         aggression_tension: aggression_analysis
             .as_ref()
             .map(|analysis| analysis.tension),
-        #[cfg(feature = "aggression")]
         aggression_rhythm: aggression_analysis.as_ref().map(|analysis| analysis.rhythm),
         // Mood + instrumentalness: heuristic v1 (opt-in), None unless computed.
         mood_happy: mood.as_ref().map(|m| m.happy),
@@ -4475,16 +4313,7 @@ fn analyze_signal_inner(
 
     // Internal models reuse computed components, but only explicitly requested
     // groups belong in the returned TrackAnalysis.
-    if config.has_internal_embedding_consumer() || {
-        #[cfg(feature = "aggression")]
-        {
-            config.needs_aggression()
-        }
-        #[cfg(not(feature = "aggression"))]
-        {
-            false
-        }
-    } {
+    if config.has_internal_embedding_consumer() || config.needs_aggression() {
         suppress_internal_embedding_components(&mut result, config);
     } else if config.features.is_some() {
         suppress_unrequested_spectral_summaries(&mut result, config);
@@ -4585,7 +4414,6 @@ fn suppress_internal_embedding_components(result: &mut TrackAnalysis, config: &A
     }
 }
 
-#[cfg(feature = "aggression")]
 fn aggression_quantile(values: &[Float], fraction: Float) -> Float {
     if values.is_empty() {
         return 0.0;
@@ -4599,14 +4427,12 @@ fn aggression_quantile(values: &[Float], fraction: Float) -> Float {
     sorted[lower] * (1.0 - weight) + sorted[upper] * weight
 }
 
-#[cfg(feature = "aggression")]
 fn aggression_sorted(values: &[Float]) -> Vec<Float> {
     let mut sorted = values.to_vec();
     sorted.sort_by(Float::total_cmp);
     sorted
 }
 
-#[cfg(feature = "aggression")]
 fn aggression_quantile_sorted(sorted: &[Float], fraction: Float) -> Float {
     if sorted.is_empty() {
         return 0.0;
@@ -4618,7 +4444,6 @@ fn aggression_quantile_sorted(sorted: &[Float], fraction: Float) -> Float {
     sorted[lower] * (1.0 - weight) + sorted[upper] * weight
 }
 
-#[cfg(feature = "aggression")]
 fn aggression_evenly_sample(values: &[Float], limit: usize) -> Vec<Float> {
     if values.len() <= limit {
         return values.to_vec();
@@ -4632,28 +4457,6 @@ fn aggression_evenly_sample(values: &[Float], limit: usize) -> Vec<Float> {
         .collect()
 }
 
-#[cfg(feature = "aggression")]
-fn aggression_interval_cv(frames: &[usize]) -> Float {
-    if frames.len() < 3 {
-        return 0.0;
-    }
-    let intervals = frames
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]) as Float)
-        .collect::<Vec<_>>();
-    let mean = intervals.iter().sum::<Float>() / intervals.len() as Float;
-    if mean <= 0.0 {
-        return 0.0;
-    }
-    let variance = intervals
-        .iter()
-        .map(|value| (value - mean).powi(2))
-        .sum::<Float>()
-        / intervals.len() as Float;
-    variance.sqrt() / mean
-}
-
-#[cfg(feature = "aggression")]
 fn aggression_grid_regularity(beats: &[usize]) -> Float {
     if beats.len() < 3 {
         return 0.0;
@@ -4672,71 +4475,6 @@ fn aggression_grid_regularity(beats: &[usize]) -> Float {
         .sum::<Float>()
         / intervals.len() as Float;
     (1.0 - variance.sqrt() / mean).clamp(0.0, 1.0)
-}
-
-#[cfg(feature = "aggression")]
-fn aggression_window_summaries(
-    crest: &[Float],
-    high_energy: &[Float],
-    high_flatness: &[Float],
-    peak_ratio: &[Float],
-    onset: &[Float],
-    sr: u32,
-    hop_length: usize,
-) -> (Float, Float, Float, Float) {
-    let length = crest
-        .len()
-        .min(high_energy.len())
-        .min(high_flatness.len())
-        .min(peak_ratio.len())
-        .min(onset.len());
-    if length == 0 {
-        return (0.0, 0.0, 0.0, 0.0);
-    }
-    let block = ((20.0 * sr as Float / hop_length as Float).round() as usize).max(1);
-    let step = (block / 2).max(1);
-    let mut starts = (0..=length.saturating_sub(block))
-        .step_by(step)
-        .collect::<Vec<_>>();
-    let final_start = length.saturating_sub(block);
-    if starts.last().copied() != Some(final_start) {
-        starts.push(final_start);
-    }
-    let mut windows = Vec::with_capacity(starts.len());
-    for start in starts {
-        let end = (start + block).min(length);
-        let onset_slice = &onset[start..end];
-        let threshold = (aggression_quantile(onset_slice, 0.50) + 0.25).max(0.30);
-        let duration = (end - start) as Float * hop_length as Float / sr as Float;
-        let onset_density = onset_slice
-            .iter()
-            .filter(|value| **value >= threshold)
-            .count() as Float
-            / duration.max(Float::EPSILON);
-        let force = ((1.0
-            - (aggression_quantile(&crest[start..end], 0.50) / 20.0).clamp(0.0, 1.0))
-            + (onset_density / 15.0).clamp(0.0, 1.0)
-            + (aggression_quantile(onset_slice, 0.50) / 2.0).clamp(0.0, 1.0))
-            / 3.0;
-        let harshness = ((aggression_quantile(&high_energy[start..end], 0.50) / 0.35)
-            .clamp(0.0, 1.0)
-            + aggression_quantile(&high_flatness[start..end], 0.50).clamp(0.0, 1.0)
-            + 1.0
-            - aggression_quantile(&peak_ratio[start..end], 0.50).clamp(0.0, 1.0))
-            / 3.0;
-        windows.push((force, harshness, force * harshness));
-    }
-    let top_two = |index: usize| {
-        let mut values = windows
-            .iter()
-            .map(|window| [window.0, window.1, window.2][index])
-            .collect::<Vec<_>>();
-        values.sort_by(|left, right| right.total_cmp(left));
-        values.iter().take(2).sum::<Float>() / values.len().min(2) as Float
-    };
-    let impact_persistence =
-        windows.iter().filter(|window| window.2 >= 0.25).count() as Float / windows.len() as Float;
-    (top_two(0), top_two(1), impact_persistence, top_two(2))
 }
 
 // ============================================================
@@ -5022,8 +4760,7 @@ fn embedding_evidence_blocker(record: &TrackAnalysis) -> Option<AugmentBlocker> 
 /// Why `feature` cannot be recomputed decode-free from `cached`, or `None`
 /// when [`augment_analysis`] can do it without audio.
 ///
-/// The check mirrors the double-check pattern of
-/// [`crate::aggression::score_versioned`]: class and evidence are validated
+/// The check is double: class and evidence are validated
 /// against this record AND the record's versions are validated against this
 /// build (`schema_version` vs [`ANALYSIS_SCHEMA_VERSION`]; a recorded
 /// `embedding_version` vs [`crate::similarity::SIMILARITY_VERSION`] for the
@@ -5354,15 +5091,11 @@ fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysis, name: &s
             out.embedding = fresh.embedding.clone();
             out.embedding_version = fresh.embedding_version;
         }
-        #[cfg(feature = "aggression")]
         "aggression" => {
-            out.aggression_score = fresh.aggression_score;
-            out.aggression_confidence = fresh.aggression_confidence;
             out.aggression_forcefulness = fresh.aggression_forcefulness;
             out.aggression_harshness = fresh.aggression_harshness;
             out.aggression_tension = fresh.aggression_tension;
             out.aggression_rhythm = fresh.aggression_rhythm;
-            out.provenance.aggression_model_id = fresh.provenance.aggression_model_id.clone();
         }
         "fingerprint" => out.fingerprint = fresh.fingerprint.clone(),
         "loudness" => {
@@ -5769,7 +5502,7 @@ mod tests {
 
     #[test]
     fn test_feature_registry_validates_routes_and_canonicalizes() {
-        let mut expected = vec![
+        let expected = vec![
             "bpm",
             "beats",
             "onsets",
@@ -5802,6 +5535,7 @@ mod tests {
             "rhythm_levels",
             "structure",
             "embedding",
+            "aggression",
             "fingerprint",
             "loudness",
             "native_dynamics",
@@ -5814,10 +5548,6 @@ mod tests {
             "instrumentalness",
             "tags",
         ];
-        if cfg!(feature = "aggression") {
-            let embedding = expected.iter().position(|&name| name == "embedding").unwrap();
-            expected.insert(embedding + 1, "aggression");
-        }
         assert_eq!(analysis_feature_names().collect::<Vec<_>>(), expected);
         let unique: HashSet<_> = analysis_feature_names().collect();
         assert_eq!(unique.len(), expected.len());
@@ -5886,7 +5616,6 @@ mod tests {
         assert_eq!(class_of("vocalness"), DependencyClass::Scalars);
         assert_eq!(class_of("mood"), DependencyClass::Scalars);
         assert_eq!(class_of("embedding"), DependencyClass::Embedding);
-        #[cfg(feature = "aggression")]
         assert_eq!(class_of("aggression"), DependencyClass::Audio);
 
         // The routing flags surface the registry's booleans verbatim; pin one
@@ -6180,16 +5909,13 @@ mod tests {
         let result = analyze_signal(y.view(), 22050, &compact()).unwrap();
         assert!(result.provenance.vocalness_model_id.is_none());
         assert!(result.provenance.genre_model_id.is_none());
-        #[cfg(feature = "aggression")]
-        assert!(result.provenance.aggression_model_id.is_none());
     }
 
-    #[cfg(feature = "aggression")]
     #[test]
     fn test_aggression_ignores_the_bpm_range_fold() {
-        // The in-pass lane (22050 Hz) fed the model the range-folded tempo and the
-        // beats retracked at it, while the canonical lane tracks without a range,
-        // so a folding range moved the score at 22050 Hz only.
+        // The in-pass lane (22050 Hz) must not read the range-folded tempo and the
+        // beats retracked at it: the canonical lane tracks without a range, so a
+        // folding range would move the rhythm component at 22050 Hz only.
         let (y, sr) = audio::load(&fixture("corrupt.mp3"), 22050, true, 0.0, 0.0).unwrap();
         let free = analyze_signal(y.view(), sr, &feature_config(&["aggression"])).unwrap();
         let mut folding = feature_config(&["aggression"]);
@@ -6202,14 +5928,12 @@ mod tests {
             folded.beats != free.beats,
             "the folded tempo must retrack the beats"
         );
-        assert_eq!(folded.aggression_score, free.aggression_score);
         assert_eq!(folded.aggression_rhythm, free.aggression_rhythm);
         assert_eq!(folded.aggression_forcefulness, free.aggression_forcefulness);
         assert_eq!(folded.aggression_harshness, free.aggression_harshness);
         assert_eq!(folded.aggression_tension, free.aggression_tension);
     }
 
-    #[cfg(feature = "aggression")]
     #[test]
     fn test_aggression_uses_fused_evidence_without_dependency_leakage() {
         let y = sine(440.0, 22050, 2.0);
@@ -6219,17 +5943,14 @@ mod tests {
         };
         assert!(aggression_only.needs_extended());
         let result = analyze_signal(y.view(), 22050, &aggression_only).unwrap();
-        let score = result.aggression_score.expect("aggression requested");
-        assert!((0.0..=1.0).contains(&score));
-        assert!(result.aggression_confidence.is_some());
-        assert!(result.aggression_forcefulness.is_some());
-        assert!(result.aggression_harshness.is_some());
-        assert!(result.aggression_tension.is_some());
-        assert!(result.aggression_rhythm.is_some());
-        assert_eq!(
-            result.provenance.aggression_model_id.as_deref(),
-            Some(crate::aggression::AGGRESSION_MODEL_ID)
-        );
+        let components = [
+            result.aggression_forcefulness,
+            result.aggression_harshness,
+            result.aggression_tension,
+            result.aggression_rhythm,
+        ]
+        .map(|value| value.expect("aggression requested"));
+        assert!(components.iter().all(|value| (0.0..=1.0).contains(value)));
         assert!(result.embedding.is_none());
         assert!(result.embedding_version.is_none());
         assert!(result.mfcc_mean.is_none());
@@ -6251,22 +5972,21 @@ mod tests {
         };
         let both = analyze_signal(y.view(), 22050, &with_embedding).unwrap();
         assert_eq!(
-            score.to_bits(),
-            both.aggression_score
-                .expect("aggression requested")
-                .to_bits()
+            components.map(Float::to_bits),
+            [
+                both.aggression_forcefulness,
+                both.aggression_harshness,
+                both.aggression_tension,
+                both.aggression_rhythm,
+            ]
+            .map(|value| value.expect("aggression requested").to_bits())
         );
-        // The retained embedding scorer is explicitly legacy-v1 and does not
-        // define the fused audio rank.
-        assert!((0.0..=1.0)
-            .contains(&crate::aggression::score(both.embedding.as_deref().unwrap()).unwrap()));
         assert_eq!(
             both.embedding_version,
             Some(crate::similarity::SIMILARITY_VERSION)
         );
     }
 
-    #[cfg(feature = "aggression")]
     fn same_lane_file_config() -> AnalysisConfig {
         AnalysisConfig {
             mode: AnalysisMode::Playlist,
@@ -6284,17 +6004,16 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "aggression")]
     fn legacy_same_lane_file(path: &Path, config: &AnalysisConfig) -> TrackAnalysis {
         let (channels, native_sr, tags) = decoded_channels(path, true);
         let measured = measure_channels(channels.view(), native_sr, config).unwrap();
         let native = audio::to_mono(channels.view());
-        let canonical = (native_sr != crate::aggression::AGGRESSION_SAMPLE_RATE)
+        let canonical = (native_sr != aggression_dsp::AGGRESSION_SAMPLE_RATE)
             .then(|| {
                 audio::resample(
                     native.view(),
                     native_sr,
-                    crate::aggression::AGGRESSION_SAMPLE_RATE,
+                    aggression_dsp::AGGRESSION_SAMPLE_RATE,
                 )
             })
             .transpose()
@@ -6305,9 +6024,9 @@ mod tests {
             .unwrap_or_else(|| native.view());
         let mut result = analyze_signal_with_precomputed_aggression(
             canonical_view,
-            crate::aggression::AGGRESSION_SAMPLE_RATE,
+            aggression_dsp::AGGRESSION_SAMPLE_RATE,
             canonical_view,
-            crate::aggression::AGGRESSION_SAMPLE_RATE,
+            aggression_dsp::AGGRESSION_SAMPLE_RATE,
             config,
             measured,
         )
@@ -6316,7 +6035,6 @@ mod tests {
         result
     }
 
-    #[cfg(feature = "aggression")]
     #[test]
     fn test_aggression_file_same_lane_is_bit_identical_to_two_pass_route() {
         let config = same_lane_file_config();
@@ -6349,7 +6067,7 @@ mod tests {
         assert_eq!(
             analyze_file(
                 &noncanonical,
-                crate::aggression::AGGRESSION_SAMPLE_RATE,
+                aggression_dsp::AGGRESSION_SAMPLE_RATE,
                 &config,
             )
             .unwrap(),
@@ -6977,15 +6695,16 @@ mod tests {
     }
 
     // Full turns aggression on without a feature list: in the fused pass at
-    // the model's rate, through the separate 22.05 kHz lane off it.
-    #[cfg(feature = "aggression")]
+    // 22.05 kHz, through the separate 22.05 kHz lane off it.
     #[test]
     fn test_full_mode_computes_aggression_at_any_rate() {
         for sr in [SR, 44100] {
             let y = sine(440.0, sr, 15.0);
             let r = analyze_signal(y.view(), sr, &full()).unwrap();
-            assert!(r.aggression_confidence.is_some(), "{sr}");
-            assert!(r.provenance.aggression_model_id.is_some(), "{sr}");
+            assert!(r.aggression_forcefulness.is_some(), "{sr}");
+            assert!(r.aggression_harshness.is_some(), "{sr}");
+            assert!(r.aggression_tension.is_some(), "{sr}");
+            assert!(r.aggression_rhythm.is_some(), "{sr}");
             assert!(r.provenance.requested_features.is_none(), "{sr}");
             assert!(r.tempo_curve.is_some(), "full-only kept");
             assert!(r.embedding.is_some(), "opt-in kept");
@@ -7944,26 +7663,6 @@ mod tests {
         );
     }
 
-    // The standalone model lane resamples inside the loader, so the file with
-    // a non-finite sample panics in the resampler: the batch still returns one
-    // entry per path and keeps the results of the other files.
-    #[cfg(feature = "aggression")]
-    #[test]
-    fn test_batch_survives_a_panic_inside_one_file() {
-        let dir = std::env::temp_dir();
-        let good = dir.join(format!("sonara-panic-good-{}.wav", std::process::id()));
-        let bad = dir.join(format!("sonara-panic-nan-{}.wav", std::process::id()));
-        write_float_wav(&good, None);
-        write_float_wav(&bad, Some(1000));
-        let paths: Vec<&Path> = vec![good.as_path(), bad.as_path(), good.as_path()];
-        let results = crate::aggression::analyze_batch(&paths, 22050);
-        let _ = std::fs::remove_file(&good);
-        let _ = std::fs::remove_file(&bad);
-        assert_eq!(results.len(), 3);
-        assert!(results[0].is_ok() && results[2].is_ok());
-        assert!(results[1].is_err());
-    }
-
     // A decoded file and the same channels passed as a signal take one path:
     // the records are equal at the file's rate and resampled, mono and stereo.
     #[test]
@@ -7995,7 +7694,6 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "aggression")]
     #[test]
     fn test_augment_aggression_routes_through_audio_fallback_lane() {
         let path = std::env::temp_dir().join(format!(
@@ -8029,13 +7727,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(aug.aggression_score, direct.aggression_score);
-        assert_eq!(aug.aggression_confidence, direct.aggression_confidence);
+        assert!(direct.aggression_forcefulness.is_some());
+        assert_eq!(aug.aggression_forcefulness, direct.aggression_forcefulness);
         assert_eq!(aug.aggression_harshness, direct.aggression_harshness);
-        assert_eq!(
-            aug.provenance.aggression_model_id.as_deref(),
-            Some(crate::aggression::AGGRESSION_MODEL_ID)
-        );
+        assert_eq!(aug.aggression_tension, direct.aggression_tension);
+        assert_eq!(aug.aggression_rhythm, direct.aggression_rhythm);
         // Cached generic fields stay in the caller-rate domain, untouched.
         assert_eq!(aug.bpm, record.bpm);
         assert_eq!(aug.rms_mean, record.rms_mean);
@@ -9345,10 +9041,7 @@ mod tests {
     #[test]
     fn test_native_dynamics_leave_other_fields_bit_identical() {
         let wav = write_native_dynamics_wav("identical", Some(-6.0), 3);
-        let mut bases = vec![vec!["rms"], vec!["rms", "tags"]];
-        if cfg!(feature = "aggression") {
-            bases.push(vec!["rms", "aggression"]);
-        }
+        let bases = [vec!["rms"], vec!["rms", "tags"], vec!["rms", "aggression"]];
         for path in [wav.clone(), fixture("tagged.flac")] {
             for base in &bases {
                 // 0 = native rate; 22050 and 16000 resample (and split the

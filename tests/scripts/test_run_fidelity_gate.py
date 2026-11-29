@@ -76,7 +76,7 @@ class FidelityMapContractTests(unittest.TestCase):
             "sonara/src/genre.rs": {"genre"},
             "sonara/src/similarity.rs": {"similarity"},
             "tests/python/test_similarity_real.py": {"local_similarity"},
-            "sonara/src/analyze.rs": {"aggression_api", "aggression_semantic"},
+            "sonara/src/analyze.rs": {"aggression_api"},
             "sonara/src/perceptual.rs": {"cross_cutting", "mood_aggression"},
         }
         for path, domains in expected.items():

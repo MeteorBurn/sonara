@@ -1,7 +1,7 @@
 """Type stubs for sonara — high-performance audio analysis."""
 
 import os
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, TypedDict, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
@@ -11,11 +11,10 @@ AudioArray = NDArray[np.float32]
 SpectrogramArray = NDArray[np.float32]
 ComplexArray = NDArray[np.complex64]
 # Array arguments take any numeric array or sequence; sonara casts it to float32
-# (complex64), borrowing a float32 array without a copy. analyze_signal and
-# analyze_aggression_signal refuse integer samples with TypeError: audio is
-# floating point in [-1, 1]. analyze_signal takes mono (1-D) or channels (2-D,
-# shaped (channels, samples)); a 2-D array with more channels than samples
-# raises ValueError.
+# (complex64), borrowing a float32 array without a copy. analyze_signal
+# refuses integer samples with TypeError: audio is floating point in [-1, 1].
+# It takes mono (1-D) or channels (2-D, shaped (channels, samples)); a 2-D
+# array with more channels than samples raises ValueError.
 AudioInput = ArrayLike
 SpectrogramInput = ArrayLike
 ComplexInput = ArrayLike
@@ -255,7 +254,6 @@ class TrackAnalysis(Dict[str, Any]):
 #                                      # "bpm_raw" stays comparable.
 #     "genre_model_id":     str        # id of the genre_model used; absent otherwise
 #     "vocalness_model_id": str        # id of the vocalness_model used; absent otherwise
-#     "aggression_model_id": str       # with features=["aggression"] or full mode
 #   }
 #
 # When chords are computed (playlist/full modes or features=["chords"]), the
@@ -602,13 +600,10 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #                                  # Prominence of vocal/broadband energy filling the ~0.8-5.6 kHz spectral
 #                                  # valleys; rises harsh > clean > instrumental.
 # --- aggression --- features=["aggression"]
-#   "aggression_score": Optional[float] # perceptual rank; None means abstain
-#   "aggression_confidence": float # evidence support, not score certainty
-#   "aggression_forcefulness": float
-#   "aggression_harshness": float
+#   "aggression_forcefulness": float # the four components, each in [0, 1],
+#   "aggression_harshness": float    # measured from the signal at 22.05 kHz
 #   "aggression_tension": float
 #   "aggression_rhythm": float
-#   provenance["aggression_model_id"]: str
 #                                  # dependencies stay internal unless separately requested.
 # --- mood --- features=["mood"]
 #   "mood_happy": float            # heuristic v1, not an ML classifier — in [0, 1]
@@ -691,25 +686,6 @@ EMBEDDING_DIM: int
 # SIMILARITY_VERSION, while other profiles (e.g. "timbre") version their weight
 # tables independently.
 SIMILARITY_PROFILES: Dict[str, int]
-AGGRESSION_MODEL_VERSION: int
-AGGRESSION_SAMPLE_RATE: int
-AGGRESSION_EMBEDDING_VERSION: int
-AGGRESSION_MODEL_ID: str
-LEGACY_AGGRESSION_MODEL_ID: str
-
-class AggressionAnalysis(TypedDict):
-    aggression_score: Optional[float]
-    aggression_confidence: float
-    aggression_forcefulness: float
-    aggression_harshness: float
-    aggression_tension: float
-    aggression_rhythm: float
-    aggression_model_id: str
 
 def similarity(a: Union[Dict, List[float], NDArray[np.float32]], b: Union[Dict, List[float], NDArray[np.float32]], *, profile: str = "default") -> float: ...
 def embedding_distance(a: List[float], b: List[float], *, profile: str = "default") -> float: ...
-# Retained legacy-v1 scorer for stored 48D similarity embeddings.
-def aggression_score(embedding: List[float], *, embedding_version: int = AGGRESSION_EMBEDDING_VERSION) -> float: ...
-def analyze_aggression_file(path: PathArg, *, sr: int = 22050) -> AggressionAnalysis: ...
-def analyze_aggression_signal(y: AudioInput, *, sr: int = 22050) -> AggressionAnalysis: ...
-def analyze_aggression_batch(paths: Sequence[PathArg], *, sr: int = 22050) -> List[Dict[str, Union[str, float, None]]]: ...

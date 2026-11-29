@@ -2,7 +2,6 @@ use pyo3::prelude::*;
 
 mod analyze;
 mod array;
-mod aggression;
 mod beat;
 mod core;
 mod effects;
@@ -21,7 +20,6 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // Register submodules
     analyze::register(m)?;
-    aggression::register(m)?;
     beat::register(m)?;
     core::register(m)?;
     effects::register(m)?;

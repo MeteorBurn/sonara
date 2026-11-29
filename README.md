@@ -207,7 +207,7 @@ r['time_signature_confidence']  # How clear that grouping is (0..1); absent
                                 # under 18 usable beats
 ```
 
-Full mode also computes every opt-in feature: `beatgrid`, `hpss`, `structure`, `embedding`, `aggression` (only in builds with the `aggression` Cargo feature; the Python wheel has it), `fingerprint`, `loudness`, `native_dynamics`, `amplitude_envelope`, `stereo_field`, `silence`, `key_candidates`, `vocalness`, `mood`, `instrumentalness` and `tags`. Their keys are described in the sections below.
+Full mode also computes every opt-in feature: `beatgrid`, `hpss`, `structure`, `embedding`, `aggression`, `fingerprint`, `loudness`, `native_dynamics`, `amplitude_envelope`, `stereo_field`, `silence`, `key_candidates`, `vocalness`, `mood`, `instrumentalness` and `tags`. Their keys are described in the sections below.
 
 `tags` is file-only: it needs the file's metadata, so in full mode it comes only from `analyze_file` / `analyze_batch`. With `analyze_signal` its key is absent and no error is raised. `genre` and `genre_confidence` still need a genre model (`genre_model=...`); no mode produces them on its own.
 
@@ -880,42 +880,40 @@ for path, score in most_similar(seed, library):
 
 The metric is a **weighted, normalized Euclidean distance** (not cosine): all dimensions are non-negative and bounded to `[0, 1]`, where cosine is biased toward 1 — Euclidean stays discriminative, and per-dimension weights let timbre, harmony and tempo dominate over incidental dimensions like absolute loudness. Because loudness contributes little, the *same* track at a different gain still scores as highly similar. `sonara.similarity()` applies a calibrated stretch (measured on a large commercial library) so scores are interpretable: an unrelated pair lands near **0.5**, close neighbors **0.65+**, identical tracks **1.0**. The stretch is monotone in the raw distance, so nearest-neighbor rankings are unaffected. The hand-crafted vector sits behind `embedding_version`, so a learned (e.g. ONNX) embedding can later replace it behind the same field and API.
 
-## Aggression model
+## Aggression components (opt-in)
 
-sonara includes a bundled perceptual aggression ranker. It combines physical
-force, harshness, tension, and rhythm evidence in the existing analysis pass,
-then applies a compact FerricML linear rank plus a small tree ensemble. The
-rank is in `[0, 1]`; it is not a probability.
+Four components in `[0, 1]`, measured from the signal with fixed formulas. They
+are **opt-in**: computed by `full` mode or an explicit request, not by `compact`
+or `playlist`.
 
 ```python
-# Preferred: include the score in Sonara's single fused analysis pass.
 r = sonara.analyze_file("track.mp3", features=["aggression"])
-score = r["aggression_score"]
-support = r["aggression_confidence"]
-harshness = r["aggression_harshness"]
 
-# The older embedding-only scorer remains available for stored v1 values:
-score = sonara.aggression_score(
-    stored_embedding, embedding_version=stored_embedding_version
-)
-
-# A convenience call is available when aggression is the only desired output:
-aggression = sonara.analyze_aggression_file("track.mp3")
-score = aggression["aggression_score"]  # None when evidence is insufficient
-
-# Parallel fused library scan with one input-ordered result per path:
-results = sonara.analyze_batch(["a.mp3", "b.flac"], features=["aggression"])
-results[0]["aggression_score"]
+r["aggression_forcefulness"]  # low crest factor, dense and strong onsets
+r["aggression_harshness"]     # energy and noise above 4 kHz, no dominant peaks
+r["aggression_tension"]       # sensory dissonance of the rougher frames
+r["aggression_rhythm"]        # onset density, danceability, even beat spacing
 ```
 
-The model artifacts are checksum- and schema-validated once. Feature extraction
-reuses the pipeline's FFT, onset, rhythm, and perceptual work; internal
-dependencies are not exposed unless separately requested. Rust users enable the
-`aggression` Cargo feature and request `"aggression"`, or call
-`sonara::aggression::{score, score_versioned, analyze_file, analyze_signal,
-analyze_batch}`.
-Model inference is allocation-free after one-time artifact loading. FerricML
-and the rank model remain absent from Sonara's default Rust build.
+- **`aggression_forcefulness`** — the mean of three terms, each clamped to
+  `[0, 1]`: `1 - crest / 20`, where `crest` is the median per-frame crest factor
+  in dB; the number of strong onset frames per second divided by 15; and the
+  median onset strength divided by 2. The onset strength is divided by its 90th
+  percentile first.
+- **`aggression_harshness`** — the mean of the median share of the energy above
+  4 kHz divided by 0.35, the median spectral flatness above 4 kHz, and one minus
+  the median share of the energy held by the eight strongest bins.
+- **`aggression_tension`** — the 90th percentile of the per-frame dissonance
+  (read on 48 evenly spaced frames) divided by 0.15, clamped to `[0, 1]`.
+- **`aggression_rhythm`** — the mean of `onset_density` divided by 12, the
+  danceability, and the evenness of the beat intervals (one minus their
+  coefficient of variation), each clamped to `[0, 1]`.
+
+The components are measured at 22 050 Hz. At another analysis rate the audio is
+resampled to 22 050 Hz for them alone; every other field stays at the rate of
+the call. A tempo range (`bpm_min` / `bpm_max`) does not change them. The values
+they are computed from (danceability, dissonance) are not added to the result
+unless requested.
 
 ## Bring your own genre model
 
@@ -1100,13 +1098,13 @@ sonara provides 100+ audio analysis functions:
 
 **Sequence Analysis:** `dtw`, `rqa`, `viterbi`, `viterbi_discriminative`, `viterbi_binary`, `recurrence_matrix`, `cross_similarity`, `path_enhance`
 
-**Perceptual:** `energy`, `danceability`, `detect_key`, `valence`, `acousticness`, `aggression_score`
+**Perceptual:** `energy`, `danceability`, `detect_key`, `valence`, `acousticness`
 
 **Conversions (50+):** `hz_to_mel`, `mel_to_hz`, `hz_to_midi`, `midi_to_hz`, `note_to_hz`, `note_to_midi`, `hz_to_note`, `hz_to_octs`, `hz_to_svara_h`, `hz_to_svara_c`, `hz_to_fjs`, `fft_frequencies`, `mel_frequencies`, `cqt_frequencies`, `frames_to_time`, `time_to_frames`, frequency weighting (A/B/C/D/Z), notation helpers, and more
 
 **Filters & DSP:** `mel` filterbank, `chroma` filterbank, `lfilter`, `filtfilt`, `sosfiltfilt`, window functions (Hann, Hamming, Blackman, Kaiser, Tukey, Gaussian)
 
-**Pipeline:** `analyze_file`, `analyze_signal`, `analyze_batch`, `analyze_aggression_file`, `analyze_aggression_signal`, `analyze_aggression_batch`, `augment_analysis`, `can_augment`, `augment_blocker`, `feature_dependencies`
+**Pipeline:** `analyze_file`, `analyze_signal`, `analyze_batch`, `augment_analysis`, `can_augment`, `augment_blocker`, `feature_dependencies`
 
 ## Architecture
 
@@ -1118,7 +1116,7 @@ sonara is a two-crate Rust workspace:
 ```text
 sonara/src/
   analyze.rs      — Fused analysis pipeline (compact/playlist/full modes)
-  aggression.rs   — Versioned 39-feature fused aggression model
+  aggression_dsp.rs — Aggression components and their 22.05 kHz measurement
   perceptual.rs   — Energy, danceability, key detection, valence, acousticness
   native_dynamics.rs — EBU R128 loudness, sample peak, crest factor, peak envelope
   loudness_ext.rs — True peak (dBTP), ReplayGain

@@ -69,15 +69,10 @@ AGENTS.md
 /dev-docs/bench/scripts/**/__pycache__/
 /dev-docs/bench/scripts/**/node_modules/
 # Audio: 20 s excerpts of commercial recordings (blind-review packets) and
-# synthesized perception-gate controls. Local-only by policy — see
-# bench/scripts/aggression-blind-review/INDEX.md.
+# synthesized perception-gate controls. Local-only by policy.
 /dev-docs/bench/scripts/**/*.wav
 /dev-docs/bench/scripts/**/*.flac
 /dev-docs/bench/scripts/**/*.mp3
-# The SEALED held-out evaluation labels. Publishing them would defeat the seal
-# (INDEX.md: "contents withheld, hash only"); they need an offsite *private*
-# home, not this public repo.
-/dev-docs/bench/scripts/aggression-blind-review/locked_labels.json
 /inbox/
 
 # Coverage / profiling
