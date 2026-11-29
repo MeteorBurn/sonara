@@ -447,26 +447,6 @@ pub fn db_to_amplitude(s_db: ArrayView2<Float>, ref_amplitude: Float) -> Spectro
     s_db.mapv(|v| ref_amplitude * 10.0_f32.powf(v / 20.0))
 }
 
-/// Convenience: power_to_db for 1-D arrays.
-pub fn power_to_db_1d(
-    s: ArrayView1<Float>,
-    ref_power: Float,
-    amin: Float,
-    top_db: Option<Float>,
-) -> Array1<Float> {
-    let ref_power = ref_power.max(amin);
-    let log_ref = 10.0 * ref_power.log10();
-
-    let mut db = s.mapv(|v| 10.0 * v.max(amin).log10() - log_ref);
-
-    if let Some(top_db) = top_db {
-        let max_db = db.iter().copied().fold(Float::NEG_INFINITY, Float::max);
-        db.mapv_inplace(|v| v.max(max_db - top_db));
-    }
-
-    db
-}
-
 // ============================================================
 // Perceptual weighting
 // ============================================================

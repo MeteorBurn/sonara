@@ -258,7 +258,7 @@ y[t]   /= Σ_frames w²[t - offset]     (только там, где сумма 
   (в `mfcc`: `ref = 1`, `amin = 1e-10`, `top_db = 80`).
 - `amplitude_to_db` — `20·log10(max(S, amin)) − 20·log10(max(ref, amin))`
   с аналогичным ограничением `top_db`.
-- `db_to_power`, `db_to_amplitude`, `power_to_db_1d` — обратные и 1-D варианты.
+- `db_to_power`, `db_to_amplitude` — обратные преобразования.
 - `perceptual_weighting(S, freqs, kind)` — **прибавляет** к каждому столбцу
   кривую взвешивания в дБ ([§7](#7-единицы-измерения-и-шкалы)). Вход должен
   быть уже в дБ; сама функция его не логарифмирует.

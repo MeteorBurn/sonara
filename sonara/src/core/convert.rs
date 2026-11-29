@@ -126,16 +126,6 @@ pub fn mel_to_hz(mel: Float, htk: bool) -> Float {
     }
 }
 
-/// Vectorized Hz to mel.
-pub fn hz_to_mel_array(freqs: ArrayView1<Float>, htk: bool) -> Array1<Float> {
-    freqs.mapv(|f| hz_to_mel(f, htk))
-}
-
-/// Vectorized mel to Hz.
-pub fn mel_to_hz_array(mels: ArrayView1<Float>, htk: bool) -> Array1<Float> {
-    mels.mapv(|m| mel_to_hz(m, htk))
-}
-
 // ============================================================
 // Hz ↔ MIDI ↔ Note
 // ============================================================

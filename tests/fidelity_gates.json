@@ -374,6 +374,18 @@
       "base_sha256": "c70ed8820d96d4bfaccd7c0912aa6f3ea3c1e2f58a1576dbbdfefab48a24bb0a",
       "head_sha256": "11cb1a4d3e63df4d2151da2765a70c523894b3f372b2f2ba10dd5952b531eb10",
       "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): the private lfilter_zi, kept under allow(dead_code) and never called; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/convert.rs",
+      "base_sha256": "c97b2332520c7fdba4f3d39a49f6a31813b5816d83c43b2d9a732f1622981233",
+      "head_sha256": "24fe8345b33302915c262ad48c2b7733a77ed723c64022610c259b38e3f9b011",
+      "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): the array variants hz_to_mel_array, mel_to_hz_array and power_to_db_1d, which nothing in Rust or the Python bindings referenced; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/spectrum.rs",
+      "base_sha256": "ae09130751c883d76a841399744cb952f8264612e805372c250f6a1d1852cf51",
+      "head_sha256": "5ce752d76ccf63c05dc1380d7cb0443546f25fec19fd17bce5793530936a160d",
+      "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): the array variants hz_to_mel_array, mel_to_hz_array and power_to_db_1d, which nothing in Rust or the Python bindings referenced; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {

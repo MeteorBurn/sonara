@@ -134,7 +134,8 @@ All notable changes to sonara are documented in this file.
   aliases `AudioBufferView`, `MultiChannelAudio`, `StftView`,
   `SpectrogramView`, `ArrayDynFloatView` and `ArrayDynComplex`;
   in `util::utils`, `valid_int`, `abs2_real`, `phasor_scalar`, `dtype_r2c` and
-  `dtype_c2r`. No output changes.
+  `dtype_c2r`; `core::convert::hz_to_mel_array` and `mel_to_hz_array`;
+  `core::spectrum::power_to_db_1d`. No output changes.
 
 ### Fixed
 
