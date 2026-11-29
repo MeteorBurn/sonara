@@ -368,6 +368,12 @@
       "base_sha256": "13f6356d7e2e7a2a15296f21eaaf69bc7684393601de17160af8c53b33eaeec9",
       "head_sha256": "9a195b335e4f7196457f5a856a8fb8e544a19ea9a26a0d7d8ac4264ea529be16",
       "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): valid_int, abs2_real, phasor_scalar, dtype_r2c and dtype_c2r, which nothing in Rust or the Python bindings referenced; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/dsp/iir.rs",
+      "base_sha256": "c70ed8820d96d4bfaccd7c0912aa6f3ea3c1e2f58a1576dbbdfefab48a24bb0a",
+      "head_sha256": "11cb1a4d3e63df4d2151da2765a70c523894b3f372b2f2ba10dd5952b531eb10",
+      "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): the private lfilter_zi, kept under allow(dead_code) and never called; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {

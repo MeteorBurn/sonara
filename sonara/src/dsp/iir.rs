@@ -70,49 +70,6 @@ pub fn lfilter(
     Ok(y)
 }
 
-/// Compute initial conditions for lfilter to produce steady-state output.
-///
-/// Equivalent to scipy.signal.lfilter_zi. Used by filtfilt for edge padding.
-#[allow(dead_code)]
-fn lfilter_zi(b: &[Float], a: &[Float]) -> Vec<Float> {
-    let order = b.len().max(a.len());
-    if order <= 1 {
-        return vec![];
-    }
-
-    let n = order - 1;
-    let mut zi = vec![0.0; n];
-
-    // Build companion matrix and solve for steady-state
-    // Simplified approach: assume unit step input and solve for zi
-    // such that the output is constant b_sum/a_sum
-    let b_sum: Float = b.iter().sum();
-    let a_sum: Float = a.iter().sum();
-
-    if a_sum.abs() < 1e-15 {
-        return zi;
-    }
-
-    let ss = b_sum / a_sum;
-
-    // Forward substitution: if input is constant ss/b[0] and output is constant ss,
-    // what initial conditions produce this?
-    // Direct computation from the filter difference equation
-    for i in 0..n {
-        let b_i = if i + 1 < b.len() { b[i + 1] } else { 0.0 };
-        let a_i = if i + 1 < a.len() { a[i + 1] } else { 0.0 };
-        zi[i] = b_i - a_i * ss;
-        // Accumulate from remaining terms
-        for j in (i + 1)..n {
-            let b_j = if j + 1 < b.len() { b[j + 1] } else { 0.0 };
-            let a_j = if j + 1 < a.len() { a[j + 1] } else { 0.0 };
-            zi[i] += b_j - a_j * ss;
-        }
-    }
-
-    zi
-}
-
 /// Apply an IIR filter forward and backward for zero-phase filtering.
 ///
 /// Equivalent to scipy.signal.filtfilt. The result has zero phase distortion
