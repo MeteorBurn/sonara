@@ -993,9 +993,8 @@ n_frames`). Форма `log_trans` проверяется. **Вход — уже
   `[0, frames…, n_cols]`, поддерживаются `mean`/`max`/`min` (**медианы нет**);
   выход всегда `(rows, len(frames) + 1)`, даже если последняя граница совпала с
   `n_cols` (тогда последний столбец — нули).
-- `tiny`, `abs2*`, `phasor*`, `valid_audio`, `valid_int`, `valid_intervals`,
-  `dtype_r2c`/`dtype_c2r` — мелкие помощники; `valid_audio` проверяет
-  непустоту и конечность.
+- `tiny`, `abs2`, `abs2_complex`, `phasor`, `valid_audio`, `valid_intervals` —
+  мелкие помощники; `valid_audio` проверяет непустоту и конечность.
 
 **Сопоставление событий.**
 

@@ -244,12 +244,6 @@
       "reason": "the rhythmic_regularity feature is removed by the owner's decision (2026-11-28); only the analyzer read this module; the 60-track snapshot (playlist, full, all_features) measured every remaining value identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/util/utils.rs",
-      "base_sha256": "6c4f9973261050ae7946031c1b4596e5bb77c621d4d5f9f73709bbac9366dd6d",
-      "head_sha256": "13f6356d7e2e7a2a15296f21eaaf69bc7684393601de17160af8c53b33eaeec9",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
-    },
-    {
       "path": "sonara/src/vocal.rs",
       "base_sha256": "4d8d3c917779f88e84894bb8c05824c83ecae61425be8cf0ced0b1e7ad6b57e9",
       "head_sha256": "13a6df01d433e42c61ce76924786725a71f0e9b043f6c1ebeb8f977e9484843a",
@@ -368,6 +362,12 @@
       "base_sha256": "5f5a5353df28cea80d4516ed86ce00a67534bf7a51ff907736432b581dddaabf",
       "head_sha256": "ee921edd1e131edda8a7860f72579f3aa433cb564f3c7c53479965001abad7e4",
       "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): six type aliases that nothing in Rust or the Python bindings referenced; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/util/utils.rs",
+      "base_sha256": "13f6356d7e2e7a2a15296f21eaaf69bc7684393601de17160af8c53b33eaeec9",
+      "head_sha256": "9a195b335e4f7196457f5a856a8fb8e544a19ea9a26a0d7d8ac4264ea529be16",
+      "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): valid_int, abs2_real, phasor_scalar, dtype_r2c and dtype_c2r, which nothing in Rust or the Python bindings referenced; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {

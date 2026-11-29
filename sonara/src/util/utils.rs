@@ -71,21 +71,6 @@ pub fn is_positive_int(x: f32) -> bool {
     x > 0.0 && x == x.floor() && x.is_finite()
 }
 
-/// Cast a float to integer, optionally applying a rounding function.
-pub fn valid_int(x: f32, cast: Option<fn(f32) -> f32>) -> Result<i64> {
-    if !x.is_finite() {
-        return Err(SonaraError::InvalidParameter {
-            param: "x",
-            reason: format!("non-finite value: {x}"),
-        });
-    }
-    let val = match cast {
-        Some(f) => f(x),
-        None => x,
-    };
-    Ok(val as i64)
-}
-
 /// Validate that intervals are well-formed: shape (n, 2) with each start <= end.
 pub fn valid_intervals(intervals: &Array2<Float>) -> Result<bool> {
     if intervals.ncols() != 2 {
@@ -346,11 +331,6 @@ pub fn tiny<T: NumFloat>(x: T) -> T {
     T::min_positive_value()
 }
 
-/// Compute |x|^2 efficiently for complex or real values.
-pub fn abs2_real(x: Float) -> Float {
-    x * x
-}
-
 /// Compute |x|^2 for complex values: re^2 + im^2.
 pub fn abs2_complex(x: Complex<Float>) -> Float {
     x.norm_sqr()
@@ -364,24 +344,6 @@ pub fn abs2(x: ArrayView1<Float>) -> Array1<Float> {
 /// Compute unit phasors: exp(j * angles).
 pub fn phasor(angles: ArrayView1<Float>) -> Array1<Complex<Float>> {
     angles.mapv(|a| Complex::new(a.cos(), a.sin()))
-}
-
-/// Compute unit phasor for a single angle.
-pub fn phasor_scalar(angle: Float) -> Complex<Float> {
-    Complex::new(angle.cos(), angle.sin())
-}
-
-/// Map a real dtype to its complex equivalent (conceptually).
-/// In Rust we just track this as a type-level concern, but this function
-/// documents the mapping f32→c64 for f32 inputs and f64→c128 for f64.
-/// Since we use f32 internally, this returns "complex64".
-pub fn dtype_r2c() -> &'static str {
-    "complex64"
-}
-
-/// Map a complex dtype to its real equivalent.
-pub fn dtype_c2r() -> &'static str {
-    "float32"
 }
 
 /// Synchronize (aggregate) a data matrix `data` at specified frame boundaries.

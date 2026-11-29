@@ -132,8 +132,9 @@ All notable changes to sonara are documented in this file.
   metadata tag `tags["genre"]` stays. No other output changes.
 - Rust items that nothing in the library or its bindings used: the type
   aliases `AudioBufferView`, `MultiChannelAudio`, `StftView`,
-  `SpectrogramView`, `ArrayDynFloatView` and `ArrayDynComplex`. No output
-  changes.
+  `SpectrogramView`, `ArrayDynFloatView` and `ArrayDynComplex`;
+  in `util::utils`, `valid_int`, `abs2_real`, `phasor_scalar`, `dtype_r2c` and
+  `dtype_c2r`. No output changes.
 
 ### Fixed
 
