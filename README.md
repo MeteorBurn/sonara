@@ -209,7 +209,7 @@ r['time_signature_confidence']  # How clear that grouping is (0..1); absent
 
 Full mode also computes every opt-in feature: `beatgrid`, `hpss`, `structure`, `embedding`, `aggression`, `fingerprint`, `loudness`, `native_dynamics`, `amplitude_envelope`, `stereo_field`, `silence`, `key_candidates`, `vocalness`, `mood`, `instrumentalness` and `tags`. Their keys are described in the sections below.
 
-`tags` is file-only: it needs the file's metadata, so in full mode it comes only from `analyze_file` / `analyze_batch`. With `analyze_signal` its key is absent and no error is raised. `genre` and `genre_confidence` still need a genre model (`genre_model=...`); no mode produces them on its own.
+`tags` is file-only: it needs the file's metadata, so in full mode it comes only from `analyze_file` / `analyze_batch`. With `analyze_signal` its key is absent and no error is raised.
 
 ### BPM range alignment
 
@@ -665,8 +665,7 @@ original release year, so prefer `original_year` for era reasoning when present.
 `track_no` is the leading integer of a `"3/12"`-style value. Tags come from **symphonia**-decoded containers
 (FLAC/Vorbis, MP3/AAC ID3v2, MP4, …); **WAV** goes through a separate fast path
 that carries no tags, so `.wav` inputs yield no `tags` values. Note that
-`tags['genre']` is the *file's* metadata genre and is unrelated to the
-top-level `genre`, which a genre model you supply predicts.
+`tags['genre']` is the *file's* metadata genre; sonara does not predict a genre.
 
 ### Batch analysis
 
@@ -704,8 +703,8 @@ container/codec and underlying cause) and `error_kind` — a short stable catego
 or `"compute"`. (`analyze_file` on a single path still raises as before.)
 
 Settings that apply to the whole call are checked before any file is read and
-raise `ValueError`: an unknown `mode` or feature name, `bpm_min` without
-`bpm_max` (or an invalid range), and a model built for another embedding version.
+raise `ValueError`: an unknown `mode` or feature name, or `bpm_min` without
+`bpm_max` (or an invalid range).
 
 ### Augmenting a cached analysis
 
@@ -910,52 +909,6 @@ resampled to 22 050 Hz for them alone; every other field stays at the rate of
 the call. A tempo range (`bpm_min` / `bpm_max`) does not change them. The values
 they are computed from (danceability, dissonance) are not added to the result
 unless requested.
-
-## Bring your own genre model
-
-sonara ships **no** genre model — genre is subjective and library-specific. Instead it exposes a **socket**: train a tiny classifier over the similarity embedding on *your* labeled library, save it as JSON, and pass its path to any `analyze_*` call. The result then carries `genre` and `genre_confidence`.
-
-The full loop — scan for embeddings, label them, train, save, classify:
-
-```python
-import sonara
-from sonara import genre
-
-# 1. Scan a labeled library for embeddings (48-dim vectors).
-files  = [...]                       # paths you already have genre labels for
-labels = [...]                       # one label per file (e.g. "rock", "techno")
-lib = sonara.analyze_batch(files, features=["embedding"])
-X = [r["embedding"] for r in lib]    # (n, 48)
-
-# 2. Train a classifier (pure numpy — no sklearn/torch). hidden=0 is softmax
-#    regression; hidden=N adds one ReLU layer. Deterministic given `seed`.
-model = genre.train(X, labels, hidden=0, epochs=300, lr=0.1, seed=0)
-model.save("genre_model.json")
-
-# 3. Classify new tracks by passing the model path.
-r = sonara.analyze_file("track.mp3", genre_model="genre_model.json")
-print(r["genre"], r["genre_confidence"])   # e.g. "techno" 0.87
-```
-
-`model.predict(x)` runs the same inference numpy-side (label + confidence) for parity with the Rust analysis. The embedding is computed internally whenever a model is set; the `embedding`/`embedding_version` fields are only added to the result if you *also* pass `features=["embedding"]` or analyze in `full` mode.
-
-The model is a small feed-forward net stored as JSON — **hand-writable** as well as numpy-exportable:
-
-```json
-{
-  "format_version": 1,
-  "embedding_version": 2,
-  "labels": ["rock", "electronic"],
-  "layers": [
-    {"weights": [[...], ...], "bias": [...], "activation": "relu"},
-    {"weights": [[...]],       "bias": [...], "activation": "softmax"}
-  ]
-}
-```
-
-Each layer maps `x` → `activation(W·x + b)`, with `W` stored row-major (`out_dim` rows × `in_dim` cols). The first layer's `in_dim` must equal `EMBEDDING_DIM` (48); the last layer must be `softmax` with `out_dim == len(labels)`. Supported activations: `relu`, `softmax`, `identity`.
-
-**Embedding-version note:** the model records the `embedding_version` it was trained against (defaulting to `sonara.SIMILARITY_VERSION`). Because the embedding layout is versioned, a model trained on an older layout would classify on incomparable vectors — so `analyze_*` **fails fast with a `ValueError`** when the model's `embedding_version` does not match the running build. Re-scan your library and re-train when the embedding version bumps.
 
 ## Tonal Analysis
 

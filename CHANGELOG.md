@@ -45,9 +45,9 @@ All notable changes to sonara are documented in this file.
 - **`full` mode computes every registered feature**, the opt-in ones included;
   `compact` and `playlist` leave the opt-in ones out. `rhythm_levels` is part
   of `playlist` and `full`. A `features=[...]` list still replaces the mode.
-- **Python input is checked.** `analyze_signal` and
-  `analyze_aggression_signal` take floating-point samples only and raise
-  `TypeError` otherwise (integer PCM used to come out about 90 dB too loud).
+- **Python input is checked.** `analyze_signal` takes floating-point samples
+  only and raises `TypeError` otherwise (integer PCM used to come out about
+  90 dB too loud).
   `similarity` and `embedding_distance` raise `ValueError` for vectors of
   different lengths or with a non-finite component. `load` with `mono=False`
   is an error for a multi-channel file.
@@ -122,21 +122,25 @@ All notable changes to sonara are documented in this file.
   `vocalness_v2.json`. The feature names `vocalness` and `instrumentalness`
   remain (`full` mode or by name) and return the built-in heuristic, computed
   as before.
+- The genre model socket: the `genre_model=` keyword of `analyze_file`,
+  `analyze_signal`, `analyze_batch` and `augment_analysis`, the result keys
+  `genre` and `genre_confidence`, `provenance["genre_model_id"]`, the Python
+  module `sonara.genre`, the Rust module `sonara::genre` with
+  `AnalysisConfig::genre_model`, `AnalysisProvenance::genre_model_id` and the
+  `TrackAnalysis` fields `genre` and `genre_confidence`, the error variant
+  `SonaraError::ModelError` and the `"model"` value of `error_kind`. The file's
+  metadata tag `tags["genre"]` stays. No other output changes.
 
 ### Fixed
 
 - A panic or a bad file fails that file only, not the whole `analyze_batch`
   call. Non-finite samples are rejected before resampling.
-- Bad settings fail once, before any file is read: an unknown feature name, an
-  invalid tempo range or a model built for another embedding version raises
-  one `ValueError`.
+- Bad settings fail once, before any file is read: an unknown feature name or
+  an invalid tempo range raises one `ValueError`.
 - Single Python calls (`analyze_file`, `analyze_signal`, `augment_analysis`,
-  the aggression entry points, `load`) release the GIL while the Rust code
-  runs.
+  `load`) release the GIL while the Rust code runs.
 - `import sonara` no longer imports matplotlib; `sonara.display` loads on
   first use.
-- A genre or vocalness model file nested deeper than 128 levels is a model
-  error instead of a crash.
 - Memory: loading no longer keeps spare copies of the audio. The peak working
   set on a 30-minute stereo 44.1 kHz file is 633 MB, down from 1541 MB.
 

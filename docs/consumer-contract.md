@@ -116,8 +116,7 @@ schema-7 values differ from a fresh run:
   `acousticness`, `vocalness` and `instrumentalness` are
   computed from the two means and differ with them.
 - `embedding`, dimensions 25-30 (contrast), 34 (flatness), 39 (loudness) and
-  42 (the chord change rate) only,
-  and what a supplied genre model derives from the embedding.
+  42 (the chord change rate) only.
   `SIMILARITY_VERSION` stays 2: the layout and the meaning of every dimension
   are unchanged.
 - `downbeats`, in a record whose request also computed `time_signature`.
@@ -221,7 +220,7 @@ Additive fields and APIs ship **without** an `ANALYSIS_SCHEMA_VERSION` bump —
 the whole-record version moves only when existing field meaning or units
 change. A consumer deciding whether a stored record needs refreshing should
 therefore key **per feature**, not on the whole-record version: field presence
-on the record, the genre model id in provenance (`genre_model_id`), and the
+on the record and the
 declared dependency map
 `feature_dependencies()` —
 which names each feature's dependency class and the record fields a decode-free
@@ -259,7 +258,7 @@ as its `_mean`: `rms_{std,delta_mean,iqr,p10,p90}`, `zero_crossing_rate_std`,
 `chroma_{std,delta_mean}` (12). They travel with their feature name (`rms`,
 `mfcc`, ...): present exactly when it is, and `augment_analysis` refills them
 with it. They need the audio (class `C`/`A`), are not embedding evidence, and
-leave `embedding` and every model input unchanged.
+leave `embedding` unchanged.
 
 Spectral shape (2026-11-17, MeteorBurn fork, no schema bump: additive keys,
 existing values unchanged). The `spectral_shape` group (playlist/full, or
@@ -391,8 +390,7 @@ on the presence of `hpss_percussive_ratio` itself. It is not the Rust
 `decompose::hpss` / `effects::hpss` separation, which handles the spectrogram
 edges differently, and it returns no separated signals. The key travels with
 `hpss`: present exactly when it is, refilled by `augment_analysis` with it. It
-needs the audio (class `C`), is not embedding evidence and is not an input to
-any model.
+needs the audio (class `C`) and is not embedding evidence.
 
 Rhythmic level ratios (2026-11-25, MeteorBurn fork, no schema bump: additive
 keys, existing values unchanged). The `rhythm_levels` feature (part of the

@@ -1259,14 +1259,6 @@ pub struct AnalysisConfig {
     pub bpm_min: Option<Float>,
     /// Optional upper bound for octave-folding tempo normalization.
     pub bpm_max: Option<Float>,
-    /// Optional user-supplied genre classifier over the similarity embedding
-    /// (bring-your-own-model; sonara ships none). When `Some`, analysis computes
-    /// the embedding, runs the model, and populates `genre` + `genre_confidence`.
-    /// The model's `embedding_version` must match
-    /// [`crate::similarity::SIMILARITY_VERSION`], else analysis fails fast with a
-    /// [`SonaraError::ModelError`]. `Arc` so `Clone` (used per-file in batch)
-    /// stays cheap. See [`crate::genre`].
-    pub genre_model: Option<std::sync::Arc<crate::genre::GenreModel>>,
 }
 
 impl Default for AnalysisConfig {
@@ -1276,32 +1268,19 @@ impl Default for AnalysisConfig {
             features: None,
             bpm_min: None,
             bpm_max: None,
-            genre_model: None,
         }
     }
 }
 
 impl AnalysisConfig {
     /// Check the settings that apply to every input, without reading audio:
-    /// feature names, the tempo range and the embedding layout of supplied
-    /// models. Every analysis entry point runs it first; call it once before
-    /// [`analyze_batch`] to get one error instead of one per file.
+    /// feature names and the tempo range. Every analysis entry point runs it
+    /// first; call it once before [`analyze_batch`] to get one error instead
+    /// of one per file.
     pub fn validate(&self) -> Result<()> {
         self.validate_features()?;
         // Only the range check is wanted here; the tempo is a placeholder.
         crate::beat::align_tempo_to_bpm_range(120.0, self.bpm_min, self.bpm_max)?;
-        // Classifying on a mismatched embedding is silently wrong, so refuse
-        // rather than produce a bogus label.
-        if let Some(ref model) = self.genre_model {
-            if model.embedding_version != crate::similarity::SIMILARITY_VERSION {
-                return Err(SonaraError::ModelError(format!(
-                    "genre model embedding_version {} does not match this build's embedding version {}; \
-                     re-export the model against the current embedding",
-                    model.embedding_version,
-                    crate::similarity::SIMILARITY_VERSION
-                )));
-            }
-        }
         Ok(())
     }
 
@@ -1352,11 +1331,6 @@ impl AnalysisConfig {
     /// Check if a feature should be computed.
     fn wants(&self, name: &str) -> bool {
         let spec = feature_spec(name).expect("internal feature name must be registered");
-        // An internal embedding consumer needs the tonal/perceptual inputs even
-        // when those fields were not requested for public emission.
-        if self.has_internal_embedding_consumer() && EMBEDDING_DEPS.contains(&name) {
-            return true;
-        }
         if self.needs_aggression() && AGGRESSION_DEPS.contains(&name) {
             return true;
         }
@@ -1384,8 +1358,8 @@ impl AnalysisConfig {
     }
 
     /// Check whether a computed feature belongs in the public result. Internal
-    /// model dependencies are deliberately excluded so they cannot leak merely
-    /// because a classifier needed the embedding.
+    /// dependencies are deliberately excluded so they cannot leak merely
+    /// because another feature needed them.
     fn emits(&self, name: &str) -> bool {
         let spec = feature_spec(name).expect("internal feature name must be registered");
         if self.features.is_some() {
@@ -1402,36 +1376,12 @@ impl AnalysisConfig {
         }
     }
 
-    /// True if an embedding-consuming model (genre) is set.
-    fn has_embedding_model(&self) -> bool {
-        self.genre_model.is_some()
-    }
-
-    fn has_internal_embedding_consumer(&self) -> bool {
-        self.has_embedding_model()
-    }
-
     fn needs_aggression(&self) -> bool {
         self.emits("aggression")
     }
 
-    /// True if the similarity embedding must be computed: either the feature
-    /// is wanted (`features=["embedding"]` or Full mode) or an embedding model
-    /// is set (genre classifies over the embedding). The
-    /// `embedding`/`embedding_version` fields are emitted only in the first
-    /// case — a model computes the vector without leaking it (mirrors how mood
-    /// computes key silently).
-    fn needs_embedding(&self) -> bool {
-        self.wants("embedding") || self.has_internal_embedding_consumer()
-    }
-
     /// Check if extended features (anything beyond compact) are needed.
     fn needs_extended(&self) -> bool {
-        // An embedding model needs the embedding, which requires the extended
-        // pass (mfcc/chroma/contrast/spectral scalars).
-        if self.has_internal_embedding_consumer() {
-            return true;
-        }
         if self.needs_aggression() {
             return true;
         }
@@ -1448,23 +1398,9 @@ impl AnalysisConfig {
 }
 
 // --- similarity ---
-/// Feature names the similarity embedding is assembled from. Requesting
-/// "embedding" implies each of these (see `AnalysisConfig::wants`). The spectral
-/// timbre features (mfcc/chroma/contrast/bandwidth/rolloff/flatness) are computed
-/// automatically whenever extended analysis runs, so only the wants-gated tonal
-/// and perceptual features need to be listed here.
-const EMBEDDING_DEPS: &[&str] = &[
-    "energy",
-    "danceability",
-    "key",
-    "valence",
-    "dissonance",
-    "chords",
-];
-
 /// Optional result groups physically represented in the similarity vector.
 /// An explicit embedding request continues to surface these for backward
-/// compatibility; internal model consumers compute them without emission.
+/// compatibility.
 const EMBEDDING_COMPONENTS: &[&str] = &[
     "bandwidth",
     "rolloff",
@@ -1651,11 +1587,6 @@ pub struct AnalysisProvenance {
     /// The octave-folding upper tempo bound (`AnalysisConfig::bpm_max`) in
     /// effect at analysis time; see [`bpm_min`](Self::bpm_min).
     pub bpm_max: Option<Float>,
-    /// Identity of the genre model that produced `genre`/`genre_confidence`,
-    /// when a model carrying an `id` was supplied. `None` when no genre model
-    /// ran (or the model has no `id`). Cache consumers should treat a change
-    /// in this field as invalidating stored `genre` fields.
-    pub genre_model_id: Option<String>,
 }
 
 pub use crate::core::audio::TrackTags;
@@ -2066,13 +1997,6 @@ pub struct TrackAnalysis {
     /// contrast/flatness inputs).
     /// Semantics changed in 0.2.4 — see [`vocalness`](Self::vocalness).
     pub instrumentalness: Option<Float>,
-    /// Predicted genre label — populated only when a user-supplied genre model
-    /// is set (`AnalysisConfig::genre_model`); `None` otherwise. sonara ships no
-    /// model. See [`crate::genre`].
-    pub genre: Option<String>,
-    /// Confidence (softmax probability, `(0, 1]`) of the predicted `genre`.
-    /// Populated only when a user-supplied genre model is set; `None` otherwise.
-    pub genre_confidence: Option<Float>,
 
     // --- beat grid ---
     // Opt-in (Full mode or features=["beatgrid"]); `None` in the compact
@@ -2164,8 +2088,7 @@ pub struct TrackAnalysis {
     /// is requested, or Full mode is used, via `analyze_file`/`analyze_batch`;
     /// always `None` for `analyze_signal` (no container) and when not
     /// requested. WAV inputs yield `None`: the WAV path reads no tags. See
-    /// [`TrackTags`]. Note: `TrackTags::genre` (file metadata) is distinct from
-    /// the `genre` field above, which a user-supplied genre model fills.
+    /// [`TrackTags`].
     pub tags: Option<TrackTags>,
 }
 
@@ -4093,7 +4016,6 @@ fn analyze_signal_inner(
             requested_features: config.requested_feature_names(),
             bpm_min: config.bpm_min,
             bpm_max: config.bpm_max,
-            genre_model_id: config.genre_model.as_ref().and_then(|m| m.id.clone()),
         },
         duration_sec,
         bpm,
@@ -4209,9 +4131,6 @@ fn analyze_signal_inner(
         mood_relaxed: mood.as_ref().map(|m| m.relaxed),
         mood_sad: mood.as_ref().map(|m| m.sad),
         instrumentalness,
-        // genre + genre_confidence: populated below iff a genre model is set.
-        genre: None,
-        genre_confidence: None,
 
         // --- beat grid ---
         grid_offset_sec,
@@ -4250,28 +4169,15 @@ fn analyze_signal_inner(
     // and adds near-zero cost (the vector is assembled from features already
     // computed above). A future ML embedding can replace `embed` behind the same
     // version field.
-    // Compute the embedding whenever it is needed — an explicit request OR a
-    // genre model that classifies over it.
-    if config.needs_embedding() {
+    if config.wants("embedding") {
         let emb = crate::similarity::embed(&result);
-        // Run the user-supplied genre model, if any (the version match was
-        // verified up front). Populate genre + genre_confidence.
-        if let Some(ref model) = config.genre_model {
-            let (label, conf) = model.try_predict(&emb)?;
-            result.genre = Some(label);
-            result.genre_confidence = Some(conf);
-        }
-        // Surface the embedding fields only when the feature is wanted — a
-        // model uses the vector internally without leaking it.
-        if config.wants("embedding") {
-            result.embedding = Some(emb);
-            result.embedding_version = Some(crate::similarity::SIMILARITY_VERSION);
-        }
+        result.embedding = Some(emb);
+        result.embedding_version = Some(crate::similarity::SIMILARITY_VERSION);
     }
 
-    // Internal models reuse computed components, but only explicitly requested
+    // Aggression reuses computed components, but only explicitly requested
     // groups belong in the returned TrackAnalysis.
-    if config.has_internal_embedding_consumer() || config.needs_aggression() {
+    if config.needs_aggression() {
         suppress_internal_embedding_components(&mut result, config);
     } else if config.features.is_some() {
         suppress_unrequested_spectral_summaries(&mut result, config);
@@ -4692,8 +4598,7 @@ fn evidence_present(record: &TrackAnalysis, field: &str) -> bool {
 }
 
 /// Blocker for assembling the similarity embedding from this record — the
-/// evidence + version check shared by the `embedding` feature and the
-/// embedding-consuming genre model path.
+/// evidence + version check of the `embedding` feature.
 fn embedding_evidence_blocker(record: &TrackAnalysis) -> Option<AugmentBlocker> {
     if let Some(version) = record.embedding_version {
         if version != crate::similarity::SIMILARITY_VERSION {
@@ -5090,8 +4995,7 @@ fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysis, name: &s
 ///
 /// Semantics (the contract the Python lane binds against):
 /// - **Names** resolve case-insensitively through the registry; any unknown
-///   name is a hard error (no silent fallback). The list may be empty, which
-///   is useful with a genre model (below).
+///   name is a hard error (no silent fallback).
 /// - **Decode-free recompute** (`Scalars`/`Embedding` class with all
 ///   [`FeatureDependency::required_evidence`] present — see [`can_augment`])
 ///   calls the same pure functions the fused pipeline calls, on the cached
@@ -5105,11 +5009,6 @@ fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysis, name: &s
 ///   from raw scalars, never read from the cached `energy`/`danceability`.
 /// - **`vocalness`/`instrumentalness`** are one shared value, so requesting
 ///   either writes *both* fields.
-/// - **Genre** has no registry feature name: carrying
-///   [`AnalysisConfig::genre_model`] *is* the request, as in the pipeline.
-///   The model predicts over the (freshly assembled) embedding and populates
-///   `genre`/`genre_confidence` + `provenance.genre_model_id`. The model's
-///   `embedding_version` is checked fail-fast up front.
 /// - **Audio fallback**: requested features of `Audio`/`FrameCurves` class,
 ///   or whose evidence is missing on this record, need the audio again. With
 ///   `audio: Some(path)`, one `analyze_file` run at the **record's**
@@ -5166,7 +5065,7 @@ pub fn augment_analysis(
         })
         .collect();
 
-    // Fail fast on a bad tempo range or model layout, exactly like the pipeline.
+    // Fail fast on a bad tempo range, exactly like the pipeline.
     config.validate()?;
     if cached.provenance.schema_version != ANALYSIS_SCHEMA_VERSION {
         return Err(SonaraError::InvalidParameter {
@@ -5198,39 +5097,12 @@ pub fn augment_analysis(
         }
     }
 
-    // Genre: carrying the model is the request (no registry name exists).
-    let mut genre_via_fallback = false;
-    if let Some(ref model) = config.genre_model {
-        match embedding_evidence_blocker(&out) {
-            None => {
-                let emb = crate::similarity::embed(&out);
-                let (label, confidence) = model.try_predict(&emb)?;
-                out.genre = Some(label);
-                out.genre_confidence = Some(confidence);
-                out.provenance.genre_model_id = model.id.clone();
-            }
-            Some(AugmentBlocker::EmbeddingVersionMismatch { record, current }) => {
-                return Err(SonaraError::InvalidParameter {
-                    param: "cached",
-                    reason: format!(
-                        "genre model: record embedding_version {record} does not match this \
-                         build's SIMILARITY_VERSION {current}; re-analyze the audio instead"
-                    ),
-                });
-            }
-            Some(_) => genre_via_fallback = true,
-        }
-    }
-
-    if !fallback.is_empty() || genre_via_fallback {
+    if !fallback.is_empty() {
         let Some(path) = audio else {
-            let mut reasons: Vec<String> = fallback
+            let reasons: Vec<String> = fallback
                 .iter()
                 .map(|(name, blocker)| blocker.describe(name))
                 .collect();
-            if genre_via_fallback {
-                reasons.push("genre model: missing embedding evidence".to_string());
-            }
             return Err(SonaraError::InvalidParameter {
                 param: "audio",
                 reason: format!(
@@ -5265,14 +5137,6 @@ pub fn augment_analysis(
             // record predates range recording (provenance None).
             bpm_min: cached.provenance.bpm_min.or(config.bpm_min),
             bpm_max: cached.provenance.bpm_max.or(config.bpm_max),
-            // The model rides along only when its output is still needed from
-            // this run — otherwise it would force an extended pass for
-            // nothing (and re-do work already done decode-free above).
-            genre_model: if genre_via_fallback {
-                config.genre_model.clone()
-            } else {
-                None
-            },
         };
         // The record's sample rate, NOT a caller default: frame-index fields
         // and frame-derived values must stay in the record's rate domain.
@@ -5280,16 +5144,11 @@ pub fn augment_analysis(
         for name in &merge_names {
             merge_feature_fields(&mut out, &fresh, name);
         }
-        if genre_via_fallback {
-            out.genre = fresh.genre.clone();
-            out.genre_confidence = fresh.genre_confidence;
-            out.provenance.genre_model_id = fresh.provenance.genre_model_id.clone();
-        }
     }
 
-    // Provenance: record the union of what this record now carries. A pure
-    // genre-model call (empty `features`) changes no feature set, so the
-    // recorded request stays untouched (`genre_model_id` records the model).
+    // Provenance: record the union of what this record now carries. A call
+    // with an empty `features` changes no feature set, so the recorded
+    // request stays untouched.
     if !requested.is_empty() {
         let mut names: Vec<String> = match &cached.provenance.requested_features {
             // A name this build no longer registers describes no field of the record.
@@ -5750,8 +5609,6 @@ mod tests {
         );
         assert!(result.energy.is_none());
         assert!(result.chroma_mean.is_none());
-        // The model-predicted `genre` field is distinct from the tag genre.
-        assert!(result.genre.is_none());
     }
 
     #[test]
@@ -5761,13 +5618,6 @@ mod tests {
         // Full reads them.
         let result = analyze_file(&fixture("tagged.flac"), 22050, &full()).unwrap();
         assert_eq!(result.tags.unwrap().title.as_deref(), Some("Test Title"));
-    }
-
-    #[test]
-    fn test_no_model_leaves_provenance_ids_none() {
-        let y = sine(440.0, 22050, 2.0);
-        let result = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        assert!(result.provenance.genre_model_id.is_none());
     }
 
     #[test]
@@ -6243,7 +6093,6 @@ mod tests {
             features: None,
             bpm_min: Some(79.0),
             bpm_max: Some(192.0),
-            genre_model: None,
         };
         assert_eq!(config.bpm_min, Some(79.0));
         assert_eq!(config.bpm_max, Some(192.0));
@@ -6899,90 +6748,6 @@ mod tests {
         );
     }
 
-    // ---- genre (bring-your-own model) ----
-
-    /// A trivial 2-class model (48-dim, zero weights + bias favoring "b") at a
-    /// given embedding_version. Class "b" wins for any embedding.
-    fn genre_model_json(embedding_version: u32) -> String {
-        let zeros48 = "0,".repeat(48);
-        let zeros48 = zeros48.trim_end_matches(',');
-        format!(
-            r#"{{"format_version": 1, "embedding_version": {embedding_version},
-                "labels": ["a", "b"],
-                "layers": [{{"weights": [[{zeros48}],[{zeros48}]], "bias": [0.0, 2.0], "activation": "softmax"}}]}}"#
-        )
-    }
-
-    fn genre_config(features: Option<&[&str]>) -> AnalysisConfig {
-        let model =
-            crate::genre::from_json_str(&genre_model_json(crate::similarity::SIMILARITY_VERSION))
-                .unwrap();
-        AnalysisConfig {
-            mode: AnalysisMode::Compact,
-            features: features.map(|f| f.iter().map(|s| s.to_string()).collect()),
-            genre_model: Some(std::sync::Arc::new(model)),
-            ..AnalysisConfig::default()
-        }
-    }
-
-    #[test]
-    fn test_genre_model_predicts_without_leaking_embedding() {
-        let y = sine(440.0, 22050, 3.0);
-        // No feature list → embedding computed internally but NOT emitted.
-        let r = analyze_signal(y.view(), 22050, &genre_config(None)).unwrap();
-        assert_eq!(r.genre.as_deref(), Some("b"));
-        let conf = r.genre_confidence.expect("genre_confidence populated");
-        assert!(conf > 0.5 && conf <= 1.0, "confidence {conf}");
-        // Embedding fields must NOT leak when features didn't request them.
-        assert!(r.embedding.is_none(), "embedding must not be emitted");
-        assert!(r.embedding_version.is_none());
-    }
-
-    #[test]
-    fn test_genre_model_with_embedding_feature_emits_both() {
-        let y = sine(440.0, 22050, 3.0);
-        let r = analyze_signal(y.view(), 22050, &genre_config(Some(&["embedding"]))).unwrap();
-        assert_eq!(r.genre.as_deref(), Some("b"));
-        assert!(r.genre_confidence.is_some());
-        // Now the embedding fields ARE emitted (explicitly requested).
-        assert!(r.embedding.is_some(), "embedding emitted when requested");
-        assert_eq!(
-            r.embedding_version,
-            Some(crate::similarity::SIMILARITY_VERSION)
-        );
-    }
-
-    #[test]
-    fn test_genre_model_version_mismatch_fails_fast() {
-        let y = sine(440.0, 22050, 3.0);
-        let model = crate::genre::from_json_str(&genre_model_json(999)).unwrap();
-        let config = AnalysisConfig {
-            mode: AnalysisMode::Compact,
-            genre_model: Some(std::sync::Arc::new(model)),
-            ..AnalysisConfig::default()
-        };
-        match analyze_signal(y.view(), 22050, &config) {
-            Err(SonaraError::ModelError(msg)) => {
-                assert!(
-                    msg.contains("999"),
-                    "message should name the model version: {msg}"
-                );
-            }
-            Err(other) => panic!("expected ModelError, got {other:?}"),
-            Ok(_) => panic!("expected ModelError, got Ok"),
-        }
-    }
-
-    #[test]
-    fn test_genre_none_without_model() {
-        let y = sine(440.0, 22050, 3.0);
-        for cfg in [compact(), playlist(), full()] {
-            let r = analyze_signal(y.view(), 22050, &cfg).unwrap();
-            assert!(r.genre.is_none(), "genre None without a model");
-            assert!(r.genre_confidence.is_none());
-        }
-    }
-
     // ---- augment (decode-free recompute onto cached records) ----
 
     /// Tonal + rhythmic deterministic signal: the C-major progression under a
@@ -7345,40 +7110,16 @@ mod tests {
     }
 
     #[test]
-    fn test_augment_genre_model_decode_free() {
+    fn test_augment_empty_feature_list_keeps_recorded_request() {
         let y = augment_rich_signal();
         let rich = analyze_signal(y.view(), SR, &evidence_complete_config()).unwrap();
 
-        // Genre: carrying the model IS the request; predicts decode-free.
-        let genre_cfg = AnalysisConfig {
-            genre_model: Some(std::sync::Arc::new(
-                crate::genre::from_json_str(&genre_model_json(
-                    crate::similarity::SIMILARITY_VERSION,
-                ))
-                .unwrap(),
-            )),
-            ..Default::default()
-        };
-        let aug = augment_analysis(&rich, &[], None, &genre_cfg).unwrap();
-        assert_eq!(aug.genre.as_deref(), Some("b"));
-        assert!(aug.genre_confidence.is_some_and(|c| c > 0.5));
+        let aug = augment_analysis(&rich, &[], None, &AnalysisConfig::default()).unwrap();
         // An empty feature list changes no recorded request.
         assert_eq!(
             aug.provenance.requested_features,
             rich.provenance.requested_features
         );
-
-        // Stale model versions fail fast, mirroring the pipeline.
-        let stale_cfg = AnalysisConfig {
-            genre_model: Some(std::sync::Arc::new(
-                crate::genre::from_json_str(&genre_model_json(999)).unwrap(),
-            )),
-            ..Default::default()
-        };
-        assert!(matches!(
-            augment_analysis(&rich, &[], None, &stale_cfg),
-            Err(SonaraError::ModelError(_))
-        ));
     }
 
     #[test]

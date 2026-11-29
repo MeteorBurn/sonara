@@ -19,7 +19,7 @@
 
 Соседние главы: обзор конвейера и API в [README.md](README.md) и [api.md](api.md),
 низкоуровневый DSP (STFT, мел-фильтры, окна, автокорреляция) в [dsp.md](dsp.md),
-эвристические и модельные дескрипторы в [descriptors-models.md](descriptors-models.md).
+эвристические дескрипторы в [descriptors-models.md](descriptors-models.md).
 Пользовательская документация с примерами: корневой [README.md](../../README.md).
 
 ## Два пути: standalone и fused

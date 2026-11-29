@@ -252,7 +252,6 @@ class TrackAnalysis(Dict[str, Any]):
 #                                      # A changed range invalidates stored "bpm"
 #                                      # (out-of-range raw tempos fold into it);
 #                                      # "bpm_raw" stays comparable.
-#     "genre_model_id":     str        # id of the genre_model used; absent otherwise
 #   }
 #
 # When chords are computed (playlist/full modes or features=["chords"]), the
@@ -261,16 +260,16 @@ class TrackAnalysis(Dict[str, Any]):
 #                             #  "end_sec": float} — merged runs of
 #                             # chord_sequence; contiguous, covering the track;
 #                             # label "N" = no chord detected in that span
-def analyze_file(path: PathArg, *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None) -> TrackAnalysis: ...
+def analyze_file(path: PathArg, *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None) -> TrackAnalysis: ...
 # analyze_signal: `sr` is the rate of `y`, `target_sr` the rate the analysis
 # runs at (None = `sr`). The channel features are measured on `y` at `sr`.
-def analyze_signal(y: AudioInput, *, sr: int = 22050, target_sr: Optional[int] = None, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None) -> TrackAnalysis: ...
-def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, progress: Optional[Callable[[int, int], None]] = None, genre_model: Optional[PathArg] = None) -> List[TrackAnalysis]: ...
+def analyze_signal(y: AudioInput, *, sr: int = 22050, target_sr: Optional[int] = None, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None) -> TrackAnalysis: ...
+def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, progress: Optional[Callable[[int, int], None]] = None) -> List[TrackAnalysis]: ...
 # analyze_batch never raises on a per-file decode/IO error. Each input path yields
 # exactly one entry in input order, and every entry carries its input `path`.
 # A failed file's entry has `path`, `error`, and `error_kind` (e.g. "decode",
 # "io", "unsupported_format") instead of feature fields.
-# A bad whole-call setting (mode, feature name, bpm range, model version) raises
+# A bad whole-call setting (mode, feature name, bpm range) raises
 # ValueError before any file is read.
 # `progress`, if given, is called as progress(done, total) after each completed
 # file — `done` counts completions in COMPLETION order (not input order),
@@ -285,12 +284,11 @@ def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "com
 # allows; otherwise pass audio_path to enable ONE re-analysis at the record's
 # own provenance["sample_rate"] computing exactly the blocked features (an
 # "aggression" request auto-routes through its dedicated 22.05 kHz lane).
-# Feature names are case-insensitive; unknown names raise ValueError. Genre has
-# no feature name — passing genre_model IS the request (features=[] is valid);
+# Feature names are case-insensitive; unknown names raise ValueError;
 # vocalness/instrumentalness always update together. A schema_version mismatch
 # raises ValueError (re-analyze instead). Fields not asked about are never
 # cleared; provenance["requested_features"] becomes the union.
-def augment_analysis(cached: Dict, features: Optional[List[str]] = None, *, audio_path: Optional[PathArg] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None) -> TrackAnalysis: ...
+def augment_analysis(cached: Dict, features: Optional[List[str]] = None, *, audio_path: Optional[PathArg] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None) -> TrackAnalysis: ...
 # can_augment: True iff `feature` is decode-free recomputable from THIS record
 # (evidence is per-record; two same-version records can differ). False for
 # unknown names.
@@ -622,8 +620,7 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #                 # "year" is the file/edition date; "original_year" the original
 #                 # release year (ID3 TDOR/TORY/TXXX:originalyear, Vorbis
 #                 # ORIGINALDATE) — prefer it for era reasoning on reissues.
-#                 # NOTE: tags["genre"] is the file's metadata genre, distinct
-#                 # from the top-level "genre" a supplied genre model predicts.
+#                 # NOTE: tags["genre"] is the file's metadata genre.
 # ============================================================
 # Duplicate detection (acoustic fingerprint) — fingerprint
 # ============================================================
@@ -636,40 +633,6 @@ def fingerprint_match(a: Union[str, Dict], b: Union[str, Dict]) -> float: ...
 # Similarity in [0, 1] between two fingerprints, robust to gain / re-encoding /
 # small leading-silence differences. Accepts base64 `fingerprint` strings or
 # analysis dicts containing one. A score above ~0.30 means "same recording".
-# ============================================================
-# Bring-your-own genre model — genre_model=<path>
-# ============================================================
-# sonara ships NO genre model. Pass `genre_model=<path to a JSON model>` to any
-# analyze_* call to classify each track over sonara's similarity embedding; the
-# result dict then carries:
-#   "genre":            str    — predicted label (argmax class)
-#   "genre_confidence": float  — winning softmax probability, in (0, 1]
-# The embedding is computed internally when a model is set, but the "embedding"/
-# "embedding_version" fields are only emitted if you ALSO request
-# features=["embedding"] or analyze in full mode.
-#
-# Model JSON format (hand-writable and numpy-exportable):
-#   {
-#     "format_version": 1,           # schema version this build understands
-#     "embedding_version": 2,        # MUST match sonara.SIMILARITY_VERSION at use
-#                                    # time, else analyze_* raises ValueError
-#     "labels": ["rock", "electronic", ...],
-#     "layers": [                    # feed-forward chain; last activation softmax
-#       {"weights": [[...], ...],    # row-major out_dim x in_dim (W . x)
-#        "bias": [...],              # length out_dim
-#        "activation": "relu"},      # "relu" | "softmax" | "identity"
-#       {"weights": [[...]], "bias": [...], "activation": "softmax"}
-#     ]
-#   }
-# The first layer's in_dim must equal EMBEDDING_DIM (48); the last layer must be
-# softmax with out_dim == len(labels).
-#
-# Train one with the pure-numpy `sonara.genre` module:
-#   from sonara import genre
-#   model = genre.train(X, y, hidden=0, epochs=300, lr=0.1, seed=0)  # X: (n, 48)
-#   model.save("genre_model.json"); genre.load("genre_model.json")
-#   model.predict(x)  # (label, confidence) — numpy parity with the Rust inference
-
 # ============================================================
 # Similarity & embeddings
 # ============================================================

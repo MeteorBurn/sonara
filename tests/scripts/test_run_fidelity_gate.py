@@ -73,7 +73,6 @@ class FidelityMapContractTests(unittest.TestCase):
         data = ROUTER.load_map()
         expected = {
             "sonara/src/fingerprint.rs": {"fingerprint"},
-            "sonara/src/genre.rs": {"genre"},
             "sonara/src/similarity.rs": {"similarity"},
             "tests/python/test_similarity_real.py": {"local_similarity"},
             "sonara/src/analyze.rs": {"aggression_api"},

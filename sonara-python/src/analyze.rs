@@ -31,10 +31,6 @@ fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound
     if let Some(v) = r.provenance.bpm_max {
         prov.set_item("bpm_max", v)?;
     }
-    // Model identities (absent when the built-in paths produced the fields).
-    if let Some(ref id) = r.provenance.genre_model_id {
-        prov.set_item("genre_model_id", id.clone())?;
-    }
     d.set_item("provenance", prov)?;
     d.set_item("duration_sec", r.duration_sec)?;
     d.set_item("bpm", r.bpm)?;
@@ -283,13 +279,6 @@ fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound
     if let Some(v) = r.instrumentalness {
         d.set_item("instrumentalness", v)?;
     }
-    // Genre: populated only when a user-supplied genre model was passed.
-    if let Some(ref v) = r.genre {
-        d.set_item("genre", v.as_str())?;
-    }
-    if let Some(v) = r.genre_confidence {
-        d.set_item("genre_confidence", v)?;
-    }
 
     // --- beat grid ---
     // Opt-in (features=["beatgrid"]); keys absent by default.
@@ -412,7 +401,6 @@ fn parse_config(
     features: Option<Vec<String>>,
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
-    genre_model: Option<PathBuf>,
 ) -> PyResult<rs::AnalysisConfig> {
     let mode = rs::AnalysisMode::from_str(mode).ok_or_else(|| {
         pyo3::exceptions::PyValueError::new_err(format!(
@@ -423,20 +411,11 @@ fn parse_config(
     // Rust owns canonical feature-name validation and case normalization so
     // every binding and direct core caller observes the same contract.
     let features = features.map(|f| f.into_iter().collect::<HashSet<_>>());
-    // Load the bring-your-own genre model once per call (path → validated model),
-    // mapping a load/validation failure to the standard SonaraError → PyErr path.
-    let genre_model = match genre_model {
-        Some(path) => Some(std::sync::Arc::new(
-            sonara::genre::load(&path).into_pyresult()?,
-        )),
-        None => None,
-    };
     let config = rs::AnalysisConfig {
         mode,
         features,
         bpm_min,
         bpm_max,
-        genre_model,
     };
     // A bad setting applies to every input: raise once here, before a batch
     // starts, instead of returning it as an error entry per file.
@@ -445,7 +424,7 @@ fn parse_config(
 }
 
 #[pyfunction]
-#[pyo3(name = "analyze_file", signature = (path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None))]
+#[pyo3(name = "analyze_file", signature = (path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_file<'py>(
     py: Python<'py>,
@@ -455,9 +434,8 @@ pub fn py_analyze_file<'py>(
     features: Option<Vec<String>>,
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
-    genre_model: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let config = parse_config(mode, features, bpm_min, bpm_max, genre_model)?;
+    let config = parse_config(mode, features, bpm_min, bpm_max)?;
     // The analysis never touches Python: release the GIL while it runs.
     let result = py
         .detach(|| rs::analyze_file(&path, sr, &config))
@@ -466,7 +444,7 @@ pub fn py_analyze_file<'py>(
 }
 
 #[pyfunction]
-#[pyo3(name = "analyze_signal", signature = (y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None))]
+#[pyo3(name = "analyze_signal", signature = (y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_signal<'py>(
     py: Python<'py>,
@@ -477,9 +455,8 @@ pub fn py_analyze_signal<'py>(
     features: Option<Vec<String>>,
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
-    genre_model: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let config = parse_config(mode, features, bpm_min, bpm_max, genre_model)?;
+    let config = parse_config(mode, features, bpm_min, bpm_max)?;
     let channels = match &y {
         AudioIn::Mono(y) => y.as_array().insert_axis(Axis(0)),
         AudioIn::Channels(y) => {
@@ -554,8 +531,8 @@ fn batch_results_to_dicts<'py>(
 /// A single bad file therefore cannot abort analysis of a large library.
 /// `ValueError` is raised only for whole-call configuration errors, which
 /// apply to every path and are checked before any file is read: an invalid
-/// `mode`, an unknown feature name, an incomplete or invalid `bpm_min` /
-/// `bpm_max` range, or a model built for another embedding version.
+/// `mode`, an unknown feature name, or an incomplete or invalid `bpm_min` /
+/// `bpm_max` range.
 ///
 /// `progress`, if given, must be callable and is invoked as `progress(done,
 /// total)` after **each** file finishes (success or failure), where `done`
@@ -564,7 +541,7 @@ fn batch_results_to_dicts<'py>(
 /// swallowed (per-file isolation). `progress=None` (the default) takes exactly
 /// the original code path with zero overhead.
 #[pyfunction]
-#[pyo3(name = "analyze_batch", signature = (paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None, genre_model=None))]
+#[pyo3(name = "analyze_batch", signature = (paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_batch<'py>(
     py: Python<'py>,
@@ -575,11 +552,8 @@ pub fn py_analyze_batch<'py>(
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
     progress: Option<Bound<'py, PyAny>>,
-    genre_model: Option<PathBuf>,
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-    // Load the model once for the whole batch (parse_config validates it);
-    // the Arc is cheaply cloned per file inside the core.
-    let config = parse_config(mode, features, bpm_min, bpm_max, genre_model)?;
+    let config = parse_config(mode, features, bpm_min, bpm_max)?;
     let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
 
     let results = match progress {
@@ -790,13 +764,6 @@ fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis>
         ),
         bpm_min: opt_named!(prov, "bpm_min", "provenance.bpm_min", f32, "a float"),
         bpm_max: opt_named!(prov, "bpm_max", "provenance.bpm_max", f32, "a float"),
-        genre_model_id: opt_named!(
-            prov,
-            "genre_model_id",
-            "provenance.genre_model_id",
-            String,
-            "a string"
-        ),
     };
 
     // --- structured sub-objects ---
@@ -1093,8 +1060,6 @@ fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis>
         mood_relaxed: opt_field!(cached, "mood_relaxed", f32, "a float"),
         mood_sad: opt_field!(cached, "mood_sad", f32, "a float"),
         instrumentalness: opt_field!(cached, "instrumentalness", f32, "a float"),
-        genre: opt_field!(cached, "genre", String, "a string"),
-        genre_confidence: opt_field!(cached, "genre_confidence", f32, "a float"),
         grid_offset_sec: opt_field!(cached, "grid_offset_sec", f32, "a float"),
         downbeats: opt_field!(cached, "downbeats", Vec<usize>, "a list of ints"),
         grid_stability: opt_field!(cached, "grid_stability", f32, "a float"),
@@ -1166,7 +1131,7 @@ fn blocker_to_string(blocker: &rs::AugmentBlocker) -> String {
 /// `sonara::analyze::augment_analysis` docs for the full contract; the Python
 /// wrapper in `python/sonara/__init__.py` documents the surface.
 #[pyfunction]
-#[pyo3(name = "augment_analysis", signature = (cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None, genre_model=None))]
+#[pyo3(name = "augment_analysis", signature = (cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_augment_analysis<'py>(
     py: Python<'py>,
@@ -1175,13 +1140,11 @@ pub fn py_augment_analysis<'py>(
     audio_path: Option<PathBuf>,
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
-    genre_model: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let record = analysis_from_dict(cached)?;
-    // Reuse the analyzers' model-loading path; the mode is irrelevant here
-    // (augment's audio fallback requests an explicit feature list, which
-    // overrides any mode).
-    let config = parse_config("compact", None, bpm_min, bpm_max, genre_model)?;
+    // The mode is irrelevant here (augment's audio fallback requests an
+    // explicit feature list, which overrides any mode).
+    let config = parse_config("compact", None, bpm_min, bpm_max)?;
     let names = features.unwrap_or_default();
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let result = py

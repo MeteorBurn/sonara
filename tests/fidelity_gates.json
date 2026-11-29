@@ -71,9 +71,9 @@
     },
     {
       "path": "sonara/src/core/audio.rs",
-      "base_sha256": "473330259670b2e6f0a9e7147360a318b731d9cb958da8f5a7d9c546970b7dfd",
-      "head_sha256": "f1eee125c40de6a0a3e272f4258266c4af3a3860eceb4fd0d783995799645d7c",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "f1eee125c40de6a0a3e272f4258266c4af3a3860eceb4fd0d783995799645d7c",
+      "head_sha256": "29edd5b46b479a7c472dcf9051d4642af42080ea6d0a936942389f537986713e",
+      "reason": "doc comment reworded (2026-11-29): the genre model socket is removed; no code change"
     },
     {
       "path": "sonara/src/native_dynamics.rs",
@@ -161,15 +161,15 @@
     },
     {
       "path": "sonara/src/genre.rs",
-      "base_sha256": "139dc86ba1ae4e155aa0a5dbe85979ab0731f8b05c5f7931920910b9b4ab1534",
-      "head_sha256": "07e046941405003f0a6419e0b656c582f977e160bc65a91063ff3c01acc983a9",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "07e046941405003f0a6419e0b656c582f977e160bc65a91063ff3c01acc983a9",
+      "head_sha256": null,
+      "reason": "removed with the genre model socket by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
     },
     {
       "path": "sonara/src/perceptual.rs",
-      "base_sha256": "ca74d2f3cb44cf557afc53df3da583617b2177ad01578054c85e8ed6f784dc99",
-      "head_sha256": "cced261fb19810c2324eba0846ed60d367ad22db8f66444f19131512ab7e2763",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "cced261fb19810c2324eba0846ed60d367ad22db8f66444f19131512ab7e2763",
+      "head_sha256": "cbcabdf7d6db4e8b170b2f7959cae48973699708ed20c27c0fd00aada58cfde7",
+      "reason": "doc comment reworded (2026-11-29): the genre model socket is removed; no code change"
     },
     {
       "path": "sonara/src/loudness_ext.rs",
@@ -269,9 +269,9 @@
     },
     {
       "path": "sonara/tests/accuracy.rs",
-      "base_sha256": "c79b9da3d0a1c6c2ff90fa4633b9b25a38d3fe0acd45aa591f679d049d3e644a",
-      "head_sha256": "cf971c23a5cab26062ed5cbd65de9da8b342f74a940f8b3d4e3552702d99c43a",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "cf971c23a5cab26062ed5cbd65de9da8b342f74a940f8b3d4e3552702d99c43a",
+      "head_sha256": "db833a5ae92deda116e5cb857e27aba8d97cd1a5e4162224c47c9fcceb4b523a",
+      "reason": "one assertion removed (2026-11-29): the genre result field went with the genre model socket; the other checks are unchanged"
     },
     {
       "path": "sonara/tests/bpm_accuracy.rs",
@@ -344,6 +344,30 @@
       "base_sha256": "ea2a2a7d6c4b79aeeb3c9b43588785ebdab2851942e857f5c987f6518b2e1118",
       "head_sha256": null,
       "reason": "removed with the vocal-presence model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "python/sonara/genre.py",
+      "base_sha256": "203112a131875cec5d7b20eb3a2de3284971ff2e81bff6b6ed1ef80ef895d485",
+      "head_sha256": null,
+      "reason": "removed with the genre model socket by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "tests/python/test_genre.py",
+      "base_sha256": "c852dad9d26703eac8c36886e0339059dadf7b08f734a9d70cb5fedf475ababa",
+      "head_sha256": null,
+      "reason": "removed with the genre model socket by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "sonara/src/error.rs",
+      "base_sha256": "902053d0afcf8b9e6d83df0b3b210bf438a23a055bf302de730ec079729f70b4",
+      "head_sha256": "c87a946998fccb1c17206b18bf39444baa0c5e05842426ccba48989f51bdf9aa",
+      "reason": "the ModelError variant is removed with the genre model socket (2026-11-29); nothing else constructed it; no other change"
+    },
+    {
+      "path": "sonara-python/src/error.rs",
+      "base_sha256": "e5f7ee482ae7371eef756d5042e661961ed028a1a558d84a21c35e7a8127a040",
+      "head_sha256": "5dee76584a61e8e01a78c12db8ceb458f8c881d4a360db409b44b20eae9002bc",
+      "reason": "the ModelError variant is removed with the genre model socket (2026-11-29); nothing else constructed it; no other change"
     }
   ],
   "domains": {
@@ -370,9 +394,6 @@
     },
     "fingerprint": {
       "blocked": "no mandatory labeled real-music fingerprint gate is available"
-    },
-    "genre": {
-      "blocked": "no mandatory labeled real-music genre gate is available"
     },
     "mood_aggression": {
       "blocked": "no frozen aggression semantics and real-music gate are available"
@@ -446,14 +467,6 @@
     {
       "paths": ["sonara/src/fingerprint.rs", "tests/python/test_fingerprint.py"],
       "domains": ["fingerprint"]
-    },
-    {
-      "paths": [
-        "sonara/src/genre.rs",
-        "python/sonara/genre.py",
-        "tests/python/test_genre.py"
-      ],
-      "domains": ["genre"]
     },
     {
       "paths": ["sonara/src/mood.rs"],

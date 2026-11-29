@@ -5,11 +5,9 @@
 //!
 //! Tier 1 (signal-grounded): energy, danceability, key detection
 //! Tier 2 (heuristic approximations): valence, acousticness, mood_*, instrumentalness
-//! Tier 3 (needs a model): genre
 //!
 //! `mood_*` and `instrumentalness` ship as **heuristic v1** (rough hints in the
-//! same spirit as valence/acousticness), not ML classifiers. `genre` is filled
-//! only by a user-supplied genre model (see `crate::genre`); none is bundled.
+//! same spirit as valence/acousticness), not ML classifiers.
 
 use ndarray::ArrayView1;
 

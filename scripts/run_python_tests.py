@@ -23,7 +23,6 @@ STANDARD_TESTS = (
     "test_loudness",
     "test_native_dynamics",
     "test_misc_features",
-    "test_genre",
     "test_augment",
 )
 FIDELITY_TESTS = {

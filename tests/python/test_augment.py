@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Augment lane: dict ingestion round-trip, decode-free recompute equality,
 blockers, the feature-dependency map, provenance bpm range, and the
-model-driven augment path (trained genre; empty request).
+empty request.
 
 Uses the test(name, fn) harness. All
 records come from synthetic signals; the audio-fallback test writes a
@@ -18,7 +18,6 @@ import wave
 import numpy as np
 
 import sonara
-from sonara import genre
 
 passed = 0
 failed = 0
@@ -516,31 +515,15 @@ test("provenance carries the configured bpm range (absent when unset)", _bpm_ran
 
 
 # ------------------------------------------------------------
-# Model-driven augment path
+# Empty request
 # ------------------------------------------------------------
-def _genre_model_empty_request():
-    # Genre has no feature name: passing the model IS the request.
-    rng = np.random.default_rng(0)
-    dim = sonara.EMBEDDING_DIM
-    shift = np.zeros(dim)
-    shift[:6] = 1.5
-    X = np.vstack([
-        rng.normal(0.0, 0.25, size=(100, dim)),
-        rng.normal(0.0, 0.25, size=(100, dim)) + shift,
-    ])
-    labels = ["a"] * 100 + ["b"] * 100
-    model = genre.train(X, labels, hidden=0, epochs=300, lr=0.5, seed=0)
-    path = os.path.join(tempfile.mkdtemp(prefix="sonara_augment_"), "genre.json")
-    model.save(path)
-    aug = sonara.augment_analysis(REC_PLAYLIST, [], genre_model=path)
-    assert aug["genre"] in ("a", "b")
-    assert 0.0 < aug["genre_confidence"] <= 1.0
+def _empty_request():
+    aug = sonara.augment_analysis(REC_PLAYLIST, [])
     # An empty feature request changes no recorded request.
     assert "requested_features" not in aug["provenance"]
-    assert "genre" not in REC_PLAYLIST
 
 
-test("genre model + empty feature list is a valid request", _genre_model_empty_request)
+test("an empty feature list changes no recorded request", _empty_request)
 
 
 # ------------------------------------------------------------

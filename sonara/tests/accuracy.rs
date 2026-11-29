@@ -700,5 +700,4 @@ fn accuracy_perceptual_tier3_placeholders() {
     assert!(r.mood_relaxed.is_none());
     assert!(r.mood_sad.is_none());
     assert!(r.instrumentalness.is_none());
-    assert!(r.genre.is_none());
 }

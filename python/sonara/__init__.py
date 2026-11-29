@@ -18,7 +18,6 @@ from sonara._sonara import (  # noqa: F401 — augment lane introspection
 )
 from sonara._sonara import fingerprint_match  # noqa: F401 — duplicate detection
 from sonara._result import TrackAnalysis
-from sonara import genre  # noqa: F401 — bring-your-own genre model trainer/loader
 
 
 def _register_extension_submodules():
@@ -56,7 +55,7 @@ def __dir__():
     return [*globals(), "display"]
 
 
-def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None):
+def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None):
     """Analyze an audio file and return a `TrackAnalysis` (dict subclass with `.print()`).
 
     ``features`` selects features explicitly (overriding ``mode``). The opt-in
@@ -67,19 +66,13 @@ def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None,
     ``amplitude_envelope``, ``stereo_field``, ``silence``, ``key_candidates``,
     ``vocalness``, ``instrumentalness``, ``mood``, and the file-only ``tags``.
     See the README for what each one returns.
-
-    ``genre_model`` is a path to a user-trained genre model (JSON). When given,
-    the result carries ``genre`` and ``genre_confidence``. See ``sonara.genre``
-    for the trainer and the JSON format; the model's ``embedding_version`` must
-    match ``sonara.SIMILARITY_VERSION`` (else a ``ValueError`` is raised).
     """
     return TrackAnalysis(_analyze_file(
         path, sr=sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
-        genre_model=genre_model,
     ))
 
 
-def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None):
+def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None):
     """Analyze a signal array and return a `TrackAnalysis` (dict subclass with `.print()`).
 
     ``y`` is audio as floating-point samples in ``[-1, 1]``: a 1-D array
@@ -94,17 +87,13 @@ def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None
     computed on the mono mix (the mean of the channels) resampled to
     ``target_sr``. The result carries ``native_sample_rate`` (``sr``) and
     ``native_channels``.
-
-    ``genre_model`` (path to a user-trained model JSON) adds ``genre`` and
-    ``genre_confidence`` to the result. See ``sonara.genre``.
     """
     return TrackAnalysis(_analyze_signal(
         y, sr=sr, target_sr=target_sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
-        genre_model=genre_model,
     ))
 
 
-def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None, genre_model=None):
+def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None):
     """Analyze a list of audio files in parallel; returns a `list[TrackAnalysis]`.
 
     Errors are isolated per file: the returned list has exactly one entry per
@@ -117,8 +106,7 @@ def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=Non
 
     Settings that apply to every file are checked before any file is read and
     raise ``ValueError``: an unknown ``mode`` or feature name, ``bpm_min``
-    without ``bpm_max`` (or an invalid range), a model built for another
-    embedding version.
+    without ``bpm_max`` (or an invalid range).
 
     ``progress``, if given, must be callable and is invoked as
     ``progress(done, total)`` after **each** file finishes (success or failure).
@@ -127,21 +115,18 @@ def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=Non
     its exception is swallowed (per-file isolation is a contract). Passing
     ``progress=None`` (the default) runs the original zero-overhead path. Both
     paths release the GIL while the files are analysed.
-
-    ``genre_model`` (path to a user-trained model JSON) adds ``genre`` and
-    ``genre_confidence`` to each successful entry. See ``sonara.genre``.
     """
     return [
         TrackAnalysis(r)
         for r in _analyze_batch(
             paths, sr=sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
-            progress=progress, genre_model=genre_model,
+            progress=progress,
         )
     ]
 
 
 # --- augment lane ---
-def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None, genre_model=None):
+def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None):
     """Recompute named features onto a copy of a cached analysis dict.
 
     ``cached`` is a ``TrackAnalysis`` (or plain dict of the same shape, e.g.
@@ -161,10 +146,7 @@ def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bp
     each blocked feature and why.
 
     ``vocalness``/``instrumentalness`` are one shared value and always update
-    together (either name requests both). Genre has no feature name: passing
-    ``genre_model`` IS the request (``features=[]`` plus a model is valid) and
-    populates ``genre``/``genre_confidence`` + ``provenance.genre_model_id``.
-    Sonara ships no genre model.
+    together (either name requests both).
 
     A record whose ``provenance.schema_version`` differs from this build's
     schema raises ``ValueError`` (augmenting would mix field eras —
@@ -177,7 +159,6 @@ def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bp
     """
     return TrackAnalysis(_augment_analysis(
         cached, features, audio_path=audio_path, bpm_min=bpm_min, bpm_max=bpm_max,
-        genre_model=genre_model,
     ))
 
 

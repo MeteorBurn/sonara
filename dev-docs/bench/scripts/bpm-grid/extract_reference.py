@@ -54,8 +54,8 @@ PRESET = {
     # Mixed In Key BPM range, as DJTS SONARA_BPM_PRESETS["mixed-in-key"].
     "bpm_min": 79.0,
     "bpm_max": 192.0,
-    # Every feature the Python bindings expose, except `genre` (SONARA ships
-    # no genre model) and `time_signature` (see METER_PASS).
+    # Every feature the Python bindings expose, except `time_signature` (see
+    # METER_PASS).
     "features": [
         # full-mode features
         "bpm", "beats", "onsets", "rms", "dynamic_range", "centroid", "zcr",

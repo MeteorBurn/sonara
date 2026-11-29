@@ -31,9 +31,7 @@ use crate::types::{AudioBuffer, Float};
 /// back to Symphonia 0.6 only when hound rejects the file or its samples.
 /// Neither WAV path exposes tags, so a `.wav` input always yields `None` here.
 ///
-/// Note: `genre` here is the *file's* metadata genre string (e.g. "Electronic"),
-/// which is distinct from `TrackAnalysis::genre` — the latter is the label a
-/// user-supplied genre model predicts and is unrelated to this tag.
+/// Note: `genre` here is the *file's* metadata genre string (e.g. "Electronic").
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TrackTags {
     /// Track title (`TrackTitle`).
