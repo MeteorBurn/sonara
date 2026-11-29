@@ -312,7 +312,7 @@ fn structure_config() -> AnalysisConfig {
     }
 }
 
-// ---- opt-in features: silence, key candidates, vocalness ----
+// ---- opt-in features ----
 
 #[test]
 fn test_full_mode_computes_every_feature() {

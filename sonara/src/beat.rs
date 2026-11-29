@@ -1361,10 +1361,10 @@ pub fn tempo_variability(tempo_curve: &[Float]) -> Float {
     variance.sqrt() / mean
 }
 
-// BPM confidence: a trust signal for the range-aligned `bpm` (not a
-// probability). Combines the dominant autocorrelation peak strength, the
-// agreement between `bpm` and the tracked beat rate (folded by one octave),
-// and rhythmic onset density.
+/// BPM confidence: a trust signal for the range-aligned `bpm` (not a
+/// probability). Combines the dominant autocorrelation peak strength, the
+/// agreement between `bpm` and the tracked beat rate (folded by one octave),
+/// and rhythmic onset density.
 pub(crate) fn bpm_confidence(
     bpm_candidates: &[(Float, Float)],
     beats: &[usize],

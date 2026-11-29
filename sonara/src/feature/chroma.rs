@@ -5,7 +5,9 @@ use ndarray::Array2;
 
 use crate::types::Float;
 
-// Per-class normalized chroma series (12 x n_frames) for the frame statistics.
+/// Chroma per frame, L-inf normalized: the per-class series (12 x n_frames, read by the frame
+/// statistics) and its mean over the frames. Empty and `None` unless `extended` and there is
+/// at least one frame.
 pub(crate) fn chroma_series_mean(
     extended: bool,
     n_frames: usize,

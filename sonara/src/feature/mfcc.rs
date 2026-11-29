@@ -7,7 +7,9 @@ use crate::types::Float;
 /// Number of MFCC coefficients.
 pub(crate) const N_MFCC: usize = 13;
 
-// Per-coefficient MFCC series (N_MFCC x n_frames) for the frame statistics.
+/// The MFCC of every frame through the pre-computed DCT matrix: the per-coefficient series
+/// (N_MFCC x n_frames, read by the frame statistics) and its mean over the frames. Empty and
+/// `None` unless `extended`.
 pub(crate) fn mfcc_series_mean(
     extended: bool,
     n_frames: usize,

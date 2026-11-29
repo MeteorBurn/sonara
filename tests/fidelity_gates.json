@@ -16,12 +16,6 @@
   ],
   "reviewed_transitions": [
     {
-      "path": "sonara/src/mood.rs",
-      "base_sha256": null,
-      "head_sha256": "14a1fadec04735e96772f9e6044fe2748829a98b43d92a49d74c2ce5b798fc25",
-      "reason": "one-time bit-preserving extraction guarded by frozen scalar outputs"
-    },
-    {
       "path": "scripts/mood_aggression_probe.py",
       "base_sha256": "f28de68e811ff7967e96b3382dd4dadfd448feba9a97ab2c7124787482ae9fe0",
       "head_sha256": null,
@@ -376,12 +370,6 @@
       "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map steps 1-3): the feature math and its tests leave analyze.rs for feature files, and aggression_dsp.rs becomes feature/aggression.rs with its five helpers; only use lines, module declarations and visibility prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/vocal.rs",
-      "base_sha256": "13a6df01d433e42c61ce76924786725a71f0e9b043f6c1ebeb8f977e9484843a",
-      "head_sha256": "13b197bec8029994f5839ebe67542b4cb0ef4c4eb3ed439e4325f6275e62f940",
-      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 4): the vocalness formula and its tests come from analyze.rs to vocal.rs, ChordEvent and the chord event builder with their tests come to tonal.rs; the code already in these files is untouched; only use lines and pub(crate) prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
       "path": "sonara/src/core/audio.rs",
       "base_sha256": "d2c7eb4bb9c1091ac86a1a1767ba1a3b348c5c13cfad613c554ac69c6a7a0a94",
       "head_sha256": "00ccdbcee7e91f21303f1300275279bd013d965fbab9ad1c7dfb85b496175472",
@@ -418,22 +406,34 @@
       "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/beat.rs",
-      "base_sha256": "471a7376265fd3acccbbbb68b60de87df7c3200ca7118e72c1049d13040c203f",
-      "head_sha256": "5de84aebbb874c731bb3a0f6b6afa401b6a7783a225e931def1c47e4fc9ff6df",
-      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
       "path": "sonara/src/feature/mod.rs",
       "base_sha256": "6b63b716265e74a2c86ea5772d89814b48a1a56f658183d921f74a218f204c42",
       "head_sha256": "e44efa9b2165f0067e1c74d0742911c149ba2a712d00d9e10f53bc49cb51784a",
       "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; chords_and_dissonance and the per-frame peaks, HPCP and dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
+      "path": "sonara/src/beat.rs",
+      "base_sha256": "5de84aebbb874c731bb3a0f6b6afa401b6a7783a225e931def1c47e4fc9ff6df",
+      "head_sha256": "b80177458a0e714a2293b15cbf37b0da2e90b88e82a58aefe24063851c4353f5",
+      "reason": "comments only (2026-11-29, REWORK_DECISIONS stage 2): doc links and descriptions that named the layout before the module split now name the current files; no code line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/mood.rs",
+      "base_sha256": "14a1fadec04735e96772f9e6044fe2748829a98b43d92a49d74c2ce5b798fc25",
+      "head_sha256": "4b358683b4c9e99ce29fcc80e2d97be83ecfa6a6db3b41e56af72570b54bc375",
+      "reason": "comments only (2026-11-29, REWORK_DECISIONS stage 2): doc links and descriptions that named the layout before the module split now name the current files; no code line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
       "path": "sonara/src/tonal.rs",
-      "base_sha256": "1ba3cab31a86f57db5b9fd0b17c1e568f3112af834c5a24e8180898564d9a973",
-      "head_sha256": "13d3eaf71118423f5d247f19163d398a99d6d4e0e371de7ec2bbfe53578d7c16",
-      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; chords_and_dissonance and the per-frame peaks, HPCP and dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "13d3eaf71118423f5d247f19163d398a99d6d4e0e371de7ec2bbfe53578d7c16",
+      "head_sha256": "ddaf4b8e5532dfb008dbddca8a838de0e2dbc21fd134894369611375e7e498f4",
+      "reason": "comments only (2026-11-29, REWORK_DECISIONS stage 2): doc links and descriptions that named the layout before the module split now name the current files; no code line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/vocal.rs",
+      "base_sha256": "13b197bec8029994f5839ebe67542b4cb0ef4c4eb3ed439e4325f6275e62f940",
+      "head_sha256": "d1fb8991425c19810cadd6e4ec31b545cbf3ae3c6b5269e4cd6983fd060447b9",
+      "reason": "comments only (2026-11-29, REWORK_DECISIONS stage 2): doc links and descriptions that named the layout before the module split now name the current files; no code line changes; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {

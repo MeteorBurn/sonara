@@ -51,6 +51,13 @@ All notable changes to sonara are documented in this file.
   `similarity` and `embedding_distance` raise `ValueError` for vectors of
   different lengths or with a non-finite component. `load` with `mono=False`
   is an error for a multi-channel file.
+- **Source layout.** `sonara/src/analyze.rs` is the module's description and
+  public names; its code lives in `sonara/src/analyze/` (`registry`, `config`,
+  `track_analysis`, `input`, `tables`, `frame_pass`, `pipeline`, `augment`),
+  and each feature's formula in a file of its own under `sonara/src/feature/`
+  or in `beat.rs`, `tonal.rs` and `vocal.rs`. `sonara/src/core/audio.rs` is
+  split the same way into `core/audio/`. Every `sonara::analyze::...` and
+  `sonara::core::audio::...` path and every output value is unchanged.
 
 ### Added
 

@@ -270,7 +270,7 @@ pub(crate) fn frame_pass(
         }
 
         let contrast_bands_out =
-            frame_contrast(extended, &contrast_bands, &mag_col, cent_den, n_bins);
+            frame_contrast(extended, contrast_bands, &mag_col, cent_den, n_bins);
 
         // --- Fused HPCP + dissonance (inline, sharing peak detection) ---
         let mut hpcp_col = [0.0_f32; 12];

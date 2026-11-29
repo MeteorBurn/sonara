@@ -172,7 +172,7 @@ pub fn augment_blocker(cached: &TrackAnalysis, feature: &str) -> Option<AugmentB
 /// Can `feature` be recomputed decode-free from this cached record?
 ///
 /// `true` iff the feature's [`DependencyClass`] is `Scalars`/`Embedding`,
-/// every [`FeatureDependency::required_evidence`] field is actually present
+/// every [`FeatureDependency::required_evidence`](crate::analyze::FeatureDependency::required_evidence) field is actually present
 /// on **this** record (evidence is per-record: emission suppression means two
 /// same-version records can differ), and the record's versions match this
 /// build. `false` for unknown names. [`augment_blocker`] returns the reason.
@@ -507,7 +507,7 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
 /// - **Names** resolve case-insensitively through the registry; any unknown
 ///   name is a hard error (no silent fallback).
 /// - **Decode-free recompute** (`Scalars`/`Embedding` class with all
-///   [`FeatureDependency::required_evidence`] present — see [`can_augment`])
+///   [`FeatureDependency::required_evidence`](crate::analyze::FeatureDependency::required_evidence) present — see [`can_augment`])
 ///   calls the same pure functions the fused pipeline calls, on the cached
 ///   fields, at the record's own `sample_rate`/`hop_length`, reproducing the
 ///   *standalone* meaning of the feature. Features are processed in canonical

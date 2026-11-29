@@ -35,7 +35,7 @@ pub(crate) struct AggressionAnalysis {
     pub rhythm: Float,
 }
 
-/// Fused measurements assembled by `analyze_signal_inner` without a second
+/// Fused measurements assembled by [`aggression_from_frames`] without a second
 /// decode, FFT, onset, or embedding pass.
 struct AggressionEvidence {
     pub crest_p50: Float,

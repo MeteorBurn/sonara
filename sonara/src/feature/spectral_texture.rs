@@ -67,8 +67,8 @@ pub(crate) fn spectral_texture_irregularity(freqs: &[Float], mags: &[Float]) -> 
     Some(diff / energy)
 }
 
-// Spectral texture (group 3.2): flux mean, crest, entropy, irregularity
-// means over defined frames, plus the population std of the flux.
+/// Spectral texture (group 3.2): flux mean, crest, entropy, irregularity
+/// means over defined frames, plus the population std of the flux.
 pub(crate) fn spectral_texture_summary(
     wants_spectral_texture: bool,
     texture_sum: [f64; 4],

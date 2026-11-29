@@ -5,7 +5,8 @@
 
 use crate::types::Float;
 
-// Compute power and magnitude ONCE
+/// Power and magnitude of every bin, computed once per frame, with the sum of the magnitudes
+/// and the spectral centroid.
 pub(crate) fn frame_power_mag_centroid(
     fft_out: &[num_complex::Complex<Float>],
     freqs_raw: &[Float],
@@ -33,7 +34,7 @@ pub(crate) fn frame_power_mag_centroid(
     (power_col, mag_col, cent_den, centroid)
 }
 
-// RMS from time-domain
+/// RMS of the frame's samples, from the time domain.
 pub(crate) fn frame_rms(y_raw: &[Float], start: usize, n_fft: usize) -> Float {
     let mut sum_sq = 0.0_f32;
     for i in 0..n_fft {

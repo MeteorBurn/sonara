@@ -21,10 +21,10 @@ README отстаёт от кода, это отмечено явно в кон�
 | Класс | Что это | Модули | Примеры полей |
 | --- | --- | --- | --- |
 | Детерминированный DSP | Формулы без обучения; часть опирается на стандарты, часть — на собственный формат. Ограничения соответствия стандартам описаны ниже | `native_dynamics.rs` (громкость), `loudness_ext.rs`, `fingerprint.rs` | `loudness_lufs`, `true_peak_db`, `loudness_range_lu`, `fingerprint` |
-| Эвристика (взвешенная сумма нормированных скаляров) | Постоянные веса, подобранные вручную и откалиброванные на реальной музыке; не обучены | `perceptual.rs`, `mood.rs`, `structure.rs`, `similarity.rs`, `vocal.rs`, `analyze.rs` (vocalness v2) | `energy`, `danceability`, `valence`, `acousticness`, `mood_*`, `vocalness`, `energy_level`, `similarity` |
+| Эвристика (взвешенная сумма нормированных скаляров) | Постоянные веса, подобранные вручную и откалиброванные на реальной музыке; не обучены | `perceptual.rs`, `mood.rs`, `structure.rs`, `similarity.rs`, `vocal.rs` (vocalness v2) | `energy`, `danceability`, `valence`, `acousticness`, `mood_*`, `vocalness`, `energy_level`, `similarity` |
 
 Большинство агрегатов переиспользуют общий проход
-[`analyze_signal_inner`](../../sonara/src/analyze.rs). Громкость и true peak
+[`analyze_signal_inner`](../../sonara/src/analyze/pipeline.rs). Громкость и true peak
 измеряются по каналам входа до сведения в моно. У отпечатка отдельный спектральный
 проход на 11 025 Гц. Для компонентов агрессии при другой основной частоте используется
 собственный узкий проход на канонических 22 050 Гц; при совпадении частот
@@ -374,7 +374,7 @@ BER, `score = max(0, 1 - 2·BER)`. По документации модуля п
 | Реализация | Где | Статус | Что измеряет |
 | --- | --- | --- | --- |
 | v1, мел-эвристика | [vocal.rs](../../sonara/src/vocal.rs), функция `vocalness(mel_spec, sr, hop)` | **устарела**, в результат анализа не попадает | тональность + силлабическая модуляция 4–8 Гц в полосе 200–4000 Гц |
-| v2, контрастная эвристика | `vocalness_heuristic_v2` в [analyze.rs](../../sonara/src/analyze.rs) | **значение** `features=["vocalness"]` | заполненность спектральных «долин» 0.8–5.6 кГц |
+| v2, контрастная эвристика | `vocalness_heuristic_v2` в [vocal.rs](../../sonara/src/vocal.rs) | **значение** `features=["vocalness"]` | заполненность спектральных «долин» 0.8–5.6 кГц |
 
 ### 8.1 Почему v1 отброшена
 
@@ -407,8 +407,8 @@ vocalness  = min(v_contrast + lift, 1)
 
 ## 9. Компоненты агрессии (`features=["aggression"]`)
 
-Источники: [aggression_dsp.rs](../../sonara/src/aggression_dsp.rs) и общий
-проход в [analyze.rs](../../sonara/src/analyze.rs). Признак опционален: его
+Источники: [feature/aggression.rs](../../sonara/src/feature/aggression.rs) и общий
+проход в [analyze/frame_pass.rs](../../sonara/src/analyze/frame_pass.rs). Признак опционален: его
 считает режим `full` или явный запрос, режимы `compact` и `playlist` его не
 считают. В результат попадают четыре числа в `[0, 1]`:
 `aggression_forcefulness`, `aggression_harshness`, `aggression_tension` и
@@ -420,7 +420,7 @@ vocalness  = min(v_contrast + lift, 1)
 
 Компоненты измеряются на `AGGRESSION_SAMPLE_RATE = 22 050 Гц`. Если основной
 анализ идёт на этой частоте, покадровые величины берутся из общего прохода.
-При другой частоте сигнал отдельно приводится к 22 050 Гц, и `aggression_dsp`
+При другой частоте сигнал отдельно приводится к 22 050 Гц, и `feature/aggression.rs`
 повторяет арифметику общего анализатора (STFT 2048/512, окно Ханна, 128
 мел-полос Слейни, диссонанс Пломпа–Левельта по не более чем 50 пикам в
 40–5000 Гц), пропуская всё, что компонентам не нужно. Остальные поля результата

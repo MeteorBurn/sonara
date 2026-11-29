@@ -72,9 +72,17 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [lib.rs](../../sonara/src/lib.rs) | Объявление модулей, feature gates и корневые экспорты типов/ошибок | [API](api.md) |
 | [types.rs](../../sonara/src/types.rs) | `Float = f32`, массивы аудио и спектра, параметры окон/нормализации | [DSP](dsp.md) |
 | [error.rs](../../sonara/src/error.rs) | `SonaraError`, тип `Result`, разделение входных, файловых и численных ошибок | [API](api.md) |
-| [analyze.rs](../../sonara/src/analyze.rs) | Реестр признаков, режимы, объединённый проход, provenance, batch, augment | [API](api.md) |
+| [analyze.rs](../../sonara/src/analyze.rs) | Описание модуля анализа и его публичные имена | [API](api.md) |
+| [analyze/registry.rs](../../sonara/src/analyze/registry.rs) | Реестр признаков, режимы, зависимости признаков | [API](api.md) |
+| [analyze/config.rs](../../sonara/src/analyze/config.rs) | Запрос анализа `AnalysisConfig` и готовые наборы | [API](api.md) |
+| [analyze/track_analysis.rs](../../sonara/src/analyze/track_analysis.rs) | Результат `TrackAnalysis`, provenance, версия схемы | [API](api.md) |
+| [analyze/input.rs](../../sonara/src/analyze/input.rs) | Вход: файл, каналы, сигнал, batch; замеры на каналах входа | [API](api.md) |
+| [analyze/tables.rs](../../sonara/src/analyze/tables.rs) | Кэш таблиц прохода: банки фильтров, окно, матрица DCT | [API](api.md) |
+| [analyze/frame_pass.rs](../../sonara/src/analyze/frame_pass.rs) | Проход по кадрам | [API](api.md) |
+| [analyze/pipeline.rs](../../sonara/src/analyze/pipeline.rs) | Итоги по треку и сборка результата | [API](api.md) |
+| [analyze/augment.rs](../../sonara/src/analyze/augment.rs) | Досчёт признаков по сохранённой записи | [API](api.md) |
 | [core/mod.rs](../../sonara/src/core/mod.rs) | Организация численного ядра | [DSP](dsp.md) |
-| [core/audio.rs](../../sonara/src/core/audio.rs) | Декодирование, метаданные, ресэмплинг, генераторы, автокорреляция, LPC, μ-law | [DSP](dsp.md) |
+| [core/audio.rs](../../sonara/src/core/audio.rs), [core/audio/](../../sonara/src/core/audio/) | Декодирование (`decode.rs`), метаданные (`tags.rs`), ресэмплинг (`resample.rs`), чтение блоками (`stream.rs`), генераторы, автокорреляция, LPC, μ-law (`signal.rs`) | [DSP](dsp.md) |
 | [core/fft.rs](../../sonara/src/core/fft.rs) | Прямые/обратные FFT, кеш планов | [DSP](dsp.md) |
 | [core/spectrum.rs](../../sonara/src/core/spectrum.rs) | STFT/ISTFT, dB, PCEN, фазовый вокодер, Griffin–Lim и дополнительные спектральные преобразования | [DSP](dsp.md) |
 | [core/constantq.rs](../../sonara/src/core/constantq.rs) | CQT/VQT и варианты обратного преобразования | [DSP](dsp.md) |
@@ -103,8 +111,9 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [structure.rs](../../sonara/src/structure.rs) | Кривая энергии, novelty-сегментация, intro/outro | [Структура](descriptors-models.md) |
 | [similarity.rs](../../sonara/src/similarity.rs) | 48-мерный вектор, профили весов, расстояние и similarity | [Сходство](descriptors-models.md) |
 | [fingerprint.rs](../../sonara/src/fingerprint.rs) | Акустический отпечаток, сериализация и сопоставление записей | [Сходство](descriptors-models.md) |
-| [vocal.rs](../../sonara/src/vocal.rs) | Историческая mel-эвристика вокальности, не текущий default конвейера | [Вокальность](descriptors-models.md) |
-| [aggression_dsp.rs](../../sonara/src/aggression_dsp.rs) | Четыре компонента aggression и их измерение на 22 050 Гц | [Признаки](descriptors-models.md) |
+| [vocal.rs](../../sonara/src/vocal.rs) | Вокальность: действующая контрастная формула `vocalness_heuristic_v2` и историческая mel-эвристика v1 | [Вокальность](descriptors-models.md) |
+| [feature/aggression.rs](../../sonara/src/feature/aggression.rs) | Четыре компонента aggression и их измерение на 22 050 Гц | [Признаки](descriptors-models.md) |
+| [feature/](../../sonara/src/feature/) | По файлу на признак анализа: `chroma`, `contrast`, `dynamic_range`, `frame_basics` (centroid, RMS, bandwidth, rolloff, flatness), `frame_stats`, `hpss`, `mel_bands`, `mfcc`, `rhythm_levels`, `silence`, `spectral_shape`, `spectral_texture`, `stereo_field`, `tuning`, `zero_crossing` | [Признаки](descriptors-models.md) |
 | [decompose.rs](../../sonara/src/decompose.rs) | HPSS, NMF, фильтрация по соседям | [DSP](dsp.md) |
 | [effects.rs](../../sonara/src/effects.rs) | Изменение времени/высоты, тишина, remix и разделение мелодии | [DSP](dsp.md) |
 | [segment.rs](../../sonara/src/segment.rs) | Матрицы повторяемости, cross-similarity и усиление путей | [DSP](dsp.md) |
@@ -122,7 +131,8 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | Исходник | Ответственность |
 |---|---|
 | [lib.rs](../../sonara-python/src/lib.rs) | Инициализация `_sonara`, версия, регистрация и верхнеуровневые экспорты |
-| [analyze.rs](../../sonara-python/src/analyze.rs) | Анализ, конфигурация, result → dict, batch/progress, fingerprint match, augment |
+| [analyze.rs](../../sonara-python/src/analyze.rs) | Анализ, конфигурация, batch/progress, fingerprint match, augment |
+| [record_dict.rs](../../sonara-python/src/record_dict.rs) | Результат → dict и dict → результат |
 | [beat.rs](../../sonara-python/src/beat.rs) | Beat tracker, tempo curve и variability |
 | [onset.rs](../../sonara-python/src/onset.rs) | Атаки и выбор метода onset strength |
 | [tonal.rs](../../sonara-python/src/tonal.rs) | HPCP, аккорды, дескрипторы и диссонанс |

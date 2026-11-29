@@ -29,6 +29,21 @@
 //! - **HPCP / chords**: spectral peak detection with harmonic weighting (Gomez 2006)
 //! - **Dissonance**: Sethares (1998) Plomp-Levelt model
 //! - All features are fused into a single FFT pass to minimize cache pressure.
+//!
+//! ## Where things live
+//!
+//! - `registry`: the feature names, the modes and what each feature depends on
+//!   (`FEATURE_REGISTRY`).
+//! - `config`: the request, `AnalysisConfig`, and the presets.
+//! - `track_analysis`: the result, `TrackAnalysis`, its provenance and the schema version.
+//! - `input`: the entry points and what is measured on the input's own channels.
+//! - `tables`: the filterbanks and other tables the pass reuses between calls.
+//! - `frame_pass`: the per-frame loop.
+//! - `pipeline`: `analyze_signal_inner`, the track-level values and the assembly of the result.
+//! - `augment`: recomputing features onto a stored record.
+//!
+//! The formulas are not here: they are in `crate::feature`, `crate::beat`, `crate::beatgrid`,
+//! `crate::tonal`, `crate::perceptual`, `crate::mood`, `crate::vocal` and `crate::structure`.
 
 pub(crate) mod augment;
 pub(crate) mod config;

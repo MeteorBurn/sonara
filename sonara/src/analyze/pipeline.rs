@@ -1,6 +1,7 @@
-//! The fused pass: one FFT pass over the mono signal computes the per-frame values of every
-//! requested feature, then the track-level values are aggregated and `TrackAnalysis` is
-//! assembled.
+//! The analysis of one mono signal, `analyze_signal_inner`: it takes the cached tables, runs
+//! the frame pass, computes the track-level values by calling the feature files and assembles
+//! `TrackAnalysis`. The constants shared with the frame pass and the feature files
+//! (`HOP_LENGTH`, `FRAME_CHUNK`, `PARALLEL_THRESHOLD`, `MEL_TOP_DB`) are defined here.
 
 #[cfg(feature = "bench-internals")]
 use std::cell::RefCell;

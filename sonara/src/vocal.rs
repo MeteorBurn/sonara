@@ -10,7 +10,7 @@
 //! it is derived from **mid-band spectral contrast** (voice/broadband energy fills
 //! the ~0.8-5.6 kHz spectral valleys → low contrast → high vocalness), which
 //! orders harsh > clean > instrumental correctly (AUC ≈ 0.92). See
-//! `crate::analyze` for the current implementation.
+//! `vocalness_heuristic_v2` at the end of this file for the current implementation.
 //!
 //! This function is retained only because its public signature
 //! (`vocalness(mel_spec, sr, hop)`) may have external callers; its unit tests
@@ -242,12 +242,12 @@ fn modulation_fraction(env: &[Float], mean: Float, sr: u32, hop_length: usize) -
 }
 
 /// Vocal-presence heuristic v2 (0.2.4) — the single implementation shared by
-/// the fused pipeline and [`augment_analysis`], so a decode-free recompute is
+/// the fused pipeline and [`augment_analysis`](crate::analyze::augment_analysis), so a decode-free recompute is
 /// bit-identical to a pipeline run by construction.
 ///
 /// Peak-to-valley contrast at `C_HI` reads as fully instrumental, at `C_LO` as
 /// fully vocal. Bands 2..=4 cover ~0.8-5.6 kHz (geometric edges over
-/// [200, sr/2], see the contrast-band setup in `analyze_signal_inner`).
+/// [200, sr/2], see the contrast-band setup in `analyze/tables.rs`).
 /// Returns `None` without usable contrast (defensive; the extended pass always
 /// computes it when vocalness is wanted) — no vocalness rather than a wrong one.
 pub(crate) fn vocalness_heuristic_v2(

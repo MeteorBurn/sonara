@@ -215,7 +215,7 @@ fn analyze_native_mono(
 
 /// [`analyze_file`] that also returns the rhythm envelopes of its fused pass by
 /// name (`onset`, `beat`, `low`, `mid`; frame grid of the pass, hop
-/// [`HOP_LENGTH`]). Bench tooling only: `None` when no fused pass ran.
+/// [`HOP_LENGTH`](super::pipeline::HOP_LENGTH)). Bench tooling only: `None` when no fused pass ran.
 #[doc(hidden)]
 #[cfg(feature = "bench-internals")]
 #[allow(clippy::type_complexity)]

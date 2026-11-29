@@ -86,7 +86,7 @@ impl Default for AnalysisConfig {
 impl AnalysisConfig {
     /// Check the settings that apply to every input, without reading audio:
     /// feature names and the tempo range. Every analysis entry point runs it
-    /// first; call it once before [`analyze_batch`] to get one error instead
+    /// first; call it once before [`analyze_batch`](crate::analyze::analyze_batch) to get one error instead
     /// of one per file.
     pub fn validate(&self) -> Result<()> {
         self.validate_features()?;

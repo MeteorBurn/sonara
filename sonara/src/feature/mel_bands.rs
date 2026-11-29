@@ -6,9 +6,9 @@ use crate::analyze::pipeline::MEL_TOP_DB;
 use crate::feature::frame_stats::series_std;
 use crate::types::Float;
 
-// Mel bands (group 4.1): per-band mean / std of the dB matrix over all
-// frames, plus the lowest value a cell can take: the `power_to_db` clamp
-// (loudest cell − top_db), or its −100 dB power floor when that is higher.
+/// Mel bands (group 4.1): per-band mean / std of the dB matrix over all
+/// frames, plus the lowest value a cell can take: the `power_to_db` clamp
+/// (loudest cell − top_db), or its −100 dB power floor when that is higher.
 pub(crate) fn mel_bands(
     s_db: &Array2<Float>,
     n_frames: usize,

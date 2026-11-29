@@ -58,17 +58,17 @@ impl AnalysisMode {
 pub enum DependencyClass {
     /// Requires the decoded audio signal itself (sample-domain computation:
     /// zero crossings, true-peak oversampling, fingerprinting, container
-    /// metadata). Never recomputable from a cached [`TrackAnalysis`].
+    /// metadata). Never recomputable from a cached [`TrackAnalysis`](crate::analyze::TrackAnalysis).
     Audio,
     /// Derived from per-frame intermediate curves (STFT frames, per-frame
     /// RMS/chroma/onset envelope, …) that analysis aggregates and then
     /// **drops** — the persisted record keeps only summaries. NOT decode-free:
     /// reproducing the value means re-decoding and re-running the frame pass.
     FrameCurves,
-    /// Decode-free: recomputable purely from the cached [`TrackAnalysis`]
+    /// Decode-free: recomputable purely from the cached [`TrackAnalysis`](crate::analyze::TrackAnalysis)
     /// fields listed in [`FeatureDependency::required_evidence`].
     Scalars,
-    /// The similarity embedding: assembled purely from other [`TrackAnalysis`]
+    /// The similarity embedding: assembled purely from other [`TrackAnalysis`](crate::analyze::TrackAnalysis)
     /// fields (see `required_evidence`), decode-free when those are present.
     Embedding,
 }
@@ -79,7 +79,7 @@ use DependencyClass::Embedding as E;
 use DependencyClass::FrameCurves as C;
 use DependencyClass::Scalars as S;
 
-/// [`TrackAnalysis`] fields read by [`crate::similarity::embed`] when
+/// [`TrackAnalysis`](crate::analyze::TrackAnalysis) fields read by [`crate::similarity::embed`] when
 /// assembling the similarity vector (absent optional fields fall back to
 /// documented neutral values, but meaningful similarity needs all of them).
 pub(crate) const EMBEDDING_EVIDENCE: &[&str] = &[
@@ -112,7 +112,7 @@ pub(crate) struct FeatureSpec {
     /// Evidence classification for decode-free recomputation — see
     /// [`DependencyClass`]. Orthogonal to the routing booleans above.
     pub(crate) class: DependencyClass,
-    /// [`TrackAnalysis`] field names a decode-free recompute reads. Non-empty
+    /// [`TrackAnalysis`](crate::analyze::TrackAnalysis) field names a decode-free recompute reads. Non-empty
     /// exactly for the `Scalars`/`Embedding` classes.
     pub(crate) required_evidence: &'static [&'static str],
 }
@@ -299,7 +299,7 @@ pub struct FeatureDependency {
     pub name: &'static str,
     /// Evidence classification — see [`DependencyClass`].
     pub class: DependencyClass,
-    /// [`TrackAnalysis`] field names a decode-free recomputation of this
+    /// [`TrackAnalysis`](crate::analyze::TrackAnalysis) field names a decode-free recomputation of this
     /// feature reads. Non-empty exactly when `class` is
     /// [`DependencyClass::Scalars`] or [`DependencyClass::Embedding`]; empty
     /// for `Audio`/`FrameCurves`, whose recomputation needs the audio itself.
@@ -319,7 +319,7 @@ pub struct FeatureDependency {
 }
 
 /// The declared feature-dependency map: for every public feature, its
-/// [`DependencyClass`] and the [`TrackAnalysis`] evidence fields a
+/// [`DependencyClass`] and the [`TrackAnalysis`](crate::analyze::TrackAnalysis) evidence fields a
 /// decode-free recompute would read. Iterates in canonical registry order
 /// (the same order as [`analysis_feature_names`]).
 ///
@@ -327,11 +327,11 @@ pub struct FeatureDependency {
 /// map: a `Scalars`/`Embedding` feature is recomputable from a stored record
 /// that carries every field in
 /// [`required_evidence`](FeatureDependency::required_evidence) (at a matching
-/// [`AnalysisProvenance::schema_version`]), while `Audio`/`FrameCurves`
+/// [`AnalysisProvenance::schema_version`](crate::analyze::AnalysisProvenance::schema_version)), while `Audio`/`FrameCurves`
 /// features always need the audio again.
 ///
 /// Caveats consumers should know:
-/// - [`AnalysisProvenance`] is implicitly required evidence for every class:
+/// - [`AnalysisProvenance`](crate::analyze::AnalysisProvenance) is implicitly required evidence for every class:
 ///   `sample_rate`/`hop_length` define the frame→seconds mapping for
 ///   frame-index evidence such as `beats`, and `schema_version` gates whether
 ///   stored fields still mean what the recompute expects.

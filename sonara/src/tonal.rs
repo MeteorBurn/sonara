@@ -727,9 +727,9 @@ pub(crate) fn chords_and_dissonance(
     }
 }
 
-// Spectral peak detection with parabolic interpolation.
-// Collect ALL peaks, then keep top MAX_PEAKS by magnitude
-// (matches standalone tonal::detect_spectral_peaks behavior).
+/// Spectral peak detection with parabolic interpolation, as the frame pass runs it.
+/// Collect ALL peaks, then keep top MAX_PEAKS by magnitude
+/// (matches standalone tonal::detect_spectral_peaks behavior).
 pub(crate) fn fused_spectral_peaks(
     mag_col: &[Float],
     freqs_raw: &[Float],
@@ -781,7 +781,7 @@ pub(crate) fn fused_spectral_peaks(
     (peaks_freq, peaks_mag, n_peaks)
 }
 
-// HPCP from peaks
+/// HPCP of one frame from its peaks, added to `hpcp_col`.
 pub(crate) fn fused_hpcp_add(
     hpcp_col: &mut [Float; 12],
     n_peaks: usize,
@@ -812,7 +812,7 @@ pub(crate) fn fused_hpcp_add(
     }
 }
 
-// Dissonance from same peaks (Sethares 1998)
+/// Dissonance of one frame from the same peaks (Sethares 1998).
 pub(crate) fn fused_frame_dissonance(
     n_peaks: usize,
     peaks_freq: &[Float],

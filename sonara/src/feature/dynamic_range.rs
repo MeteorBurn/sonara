@@ -4,6 +4,8 @@ use ndarray::Array1;
 
 use crate::types::Float;
 
+/// Dynamic range in dB: 20·log10 of the 95th over the 5th percentile of the frame RMS values
+/// above 1e-10; 0 with ten such frames or fewer.
 pub(crate) fn dynamic_range_db(rms_frames: &Array1<Float>) -> Float {
     let rms_nonzero: Vec<Float> = rms_frames.iter().copied().filter(|&v| v > 1e-10).collect();
     if rms_nonzero.len() > 10 {

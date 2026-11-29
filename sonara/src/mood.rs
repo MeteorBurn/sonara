@@ -1,7 +1,7 @@
 //! Mood heuristics isolated from the fused analysis orchestration.
 //!
 //! This module preserves heuristic v1 bit-for-bit. Future aggression research
-//! can evolve here without assigning all of `analyze.rs` to one accuracy
+//! can evolve here without assigning the whole analyzer to one accuracy
 //! domain or disturbing the other perceptual descriptors.
 
 use crate::perceptual::{danceability_heuristic, energy, KeyResult};

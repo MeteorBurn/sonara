@@ -6,7 +6,8 @@ use crate::types::Float;
 /// Number of spectral contrast bands.
 pub(crate) const N_CONTRAST_BANDS: usize = 6;
 
-// --- Fused spectral contrast (inline, using mag_col) ---
+/// Spectral contrast of one frame: per band the log ratio of the peak to the valley magnitude,
+/// then the log of the mean magnitude.
 pub(crate) fn frame_contrast(
     extended: bool,
     contrast_bands: &[(usize, usize)],

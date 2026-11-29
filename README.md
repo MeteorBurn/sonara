@@ -1064,9 +1064,18 @@ sonara is a two-crate Rust workspace:
 
 ```text
 sonara/src/
-  analyze.rs      — Fused analysis pipeline (compact/playlist/full modes)
-  aggression_dsp.rs — Aggression components and their 22.05 kHz measurement
+  analyze.rs      — Analysis module: description and public names (compact/playlist/full modes)
+  analyze/
+    registry.rs   — Feature names, modes, what each feature depends on
+    config.rs     — AnalysisConfig and the presets
+    track_analysis.rs — TrackAnalysis (every result field), provenance, schema version
+    input.rs      — analyze_file / analyze_channels / analyze_signal / analyze_batch
+    tables.rs     — Cached filterbanks and tables of the pass
+    frame_pass.rs — Per-frame loop of the fused pass
+    pipeline.rs   — Track-level values and assembly of the result
+    augment.rs    — Recomputing features onto a stored record
   perceptual.rs   — Energy, danceability, key detection, valence, acousticness
+  mood.rs         — Mood heuristics (happy / aggressive / relaxed / sad)
   native_dynamics.rs — EBU R128 loudness, sample peak, crest factor, peak envelope
   loudness_ext.rs — True peak (dBTP), ReplayGain
   tonal.rs        — HPCP, chord detection, dissonance (Sethares 1998)
@@ -1079,18 +1088,25 @@ sonara/src/
   structure.rs    — Energy curve + novelty segmentation (Foote), intro/outro
   similarity.rs   — 48-dim similarity embedding + calibrated distance
   fingerprint.rs  — Gain-invariant acoustic fingerprint for duplicate detection
-  vocal.rs        — Legacy v1 pitched-melodic heuristic (vocalness now contrast-based in analyze.rs)
+  vocal.rs        — Vocalness: the contrast-based formula in use, and the legacy v1 heuristic
   sequence.rs     — DTW, RQA, Viterbi, transition matrices
   core/
-    audio.rs      — Audio I/O, resampling, fast 2:1 decimation
+    audio.rs      — Audio module: description and public names
+    audio/        — decode.rs (file reading), tags.rs, resample.rs (fast 2:1 decimation),
+                    stream.rs, signal.rs (autocorrelation, LPC, test signals, mu-law)
     spectrum.rs   — STFT, CQT/VQT, phase vocoder, Griffin-Lim
     fft.rs        — FFT with thread-local plan caching
     pitch.rs      — YIN / pYIN pitch estimation
     harmonic.rs   — Harmonic salience, interpolation
     convert.rs    — Hz/mel/MIDI/note/SVara/FJS conversions, frequency weighting
   feature/
-    spectral.rs   — Mel, MFCC, chroma, centroid, bandwidth, rolloff, flatness, contrast
+    spectral.rs   — Standalone mel, MFCC, chroma, centroid, bandwidth, rolloff, flatness, contrast
     rhythm.rs     — Tempogram, metrogram, time signature detection
+    One file per feature of the analysis, named after the feature:
+    aggression.rs, chroma.rs, contrast.rs, dynamic_range.rs, frame_basics.rs (centroid, RMS,
+    bandwidth, rolloff, flatness), frame_stats.rs, hpss.rs, mel_bands.rs, mfcc.rs,
+    rhythm_levels.rs, silence.rs, spectral_shape.rs, spectral_texture.rs, stereo_field.rs,
+    tuning.rs, zero_crossing.rs
   dsp/
     windows.rs    — Window functions (Hann, Hamming, Blackman, Kaiser, Tukey, Gaussian)
     iir.rs        — IIR filters (lfilter, filtfilt, sosfiltfilt)

@@ -30,7 +30,8 @@
   `hpcp`, …) и имеющиеся Python-обёртки. Функции с аудио-входом могут считать
   свой STFT; HPCP получает готовый спектр, а ритмические функции могут
   принимать готовую огибающую. Типичные Python-defaults: `sr=22050`, `hop_length=512`.
-- **Fused.** Оркестратор `analyze_signal_inner` в [`analyze.rs`](../../sonara/src/analyze.rs)
+- **Fused.** Оркестратор `analyze_signal_inner` в [`analyze/pipeline.rs`](../../sonara/src/analyze/pipeline.rs)
+  через `frame_pass` ([`analyze/frame_pass.rs`](../../sonara/src/analyze/frame_pass.rs))
   делает один проход по кадрам (`n_fft = 2048`, `HOP_LENGTH = 512`) и из него же
   получает мел-спектр, хрому, HPCP, диссонанс и огибающую онсетов. Ритмические
   и тональные модули там вызываются уже на готовых кривых и не запускают второй
@@ -62,7 +63,7 @@
 
 `max_size > 1` включает опорный спектр как локальный максимум по частоте
 (окно `max_size` мел-полос вокруг `m`), иначе `R = S_dB`. В fused-конвейере
-огибающая считается тем же способом инлайн (`analyze.rs`, блок после
+огибающая считается тем же способом инлайн (`analyze/pipeline.rs`, блок после
 `power_to_db`), из той же лог-мел-матрицы, что идёт в MFCC.
 
 Единицы: усреднённая положительная разность в дБ между кадрами. Значение не
@@ -239,7 +240,7 @@
 
 ### `bpm_confidence` (конвейер)
 
-Это **сигнал доверия, не вероятность**. В `analyze.rs`:
+Это **сигнал доверия, не вероятность**. В `beat.rs`, функция `bpm_confidence`:
 
 - `strength = s1 / (s1 + 1.2)`, где `s1` — оценка первого кандидата ACF;
 - `agree = exp(−d / 0.10)`, где `d = |log2(bpm / bpm_beats)|`, свёрнутое на
@@ -421,8 +422,8 @@ of musical audio signals: Seeking recurrences in beat segment descriptors»
 `[min_freq, max_freq]` (по умолчанию 40–5000 Гц), параболическая интерполяция
 частоты и амплитуды по трём точкам, сортировка по убыванию амплитуды, обрезка
 до `max_peaks` (50). Один и тот же набор пиков питает и HPCP, и диссонанс —
-как в `hpcp_and_dissonance`, так и в fused-цикле `analyze.rs`, где та же логика
-продублирована инлайн с константами `MAX_PEAKS = 50`, `N_HPCP_HARMONICS = 4`.
+как в `hpcp_and_dissonance`, так и в fused-цикле (`fused_spectral_peaks`, `fused_hpcp_add`, `fused_frame_dissonance` в
+`tonal.rs`), где та же логика продублирована с константами `MAX_PEAKS = 50`, `N_HPCP_HARMONICS = 4`.
 
 ### HPCP
 

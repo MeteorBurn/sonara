@@ -1,4 +1,6 @@
-//! Zero crossings: `zero_crossing_rate` of the whole signal and the per-frame rates behind `zero_crossing_rate_std`.
+//! Zero crossings: `zero_crossing_rate` of the whole signal and the per-frame rates behind
+//! `zero_crossing_rate_std`. `validated_zero_crossing_rate` is also the input check of the
+//! analysis: an empty or non-finite signal is rejected here.
 
 use crate::error::{Result, SonaraError};
 use crate::types::Float;

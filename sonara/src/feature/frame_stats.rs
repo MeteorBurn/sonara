@@ -63,11 +63,11 @@ pub(crate) fn sorted_iqr(sorted: &[Float]) -> Float {
     sorted_quantile(sorted, 0.75) - sorted_quantile(sorted, 0.25)
 }
 
-// Frames that count for the flatness and contrast statistics: RMS above
-// zero and within 60 dB of the loudest frame (the non-silent rule of
-// `effects::split`, librosa's default `top_db`). Flatness and contrast are
-// undefined on silence (the floors make them 1.0 and 0.0 there) and read
-// the noise floor on near-silence.
+/// Frames that count for the flatness and contrast statistics: RMS above
+/// zero and within 60 dB of the loudest frame (the non-silent rule of
+/// `effects::split`, librosa's default `top_db`). Flatness and contrast are
+/// undefined on silence (the floors make them 1.0 and 0.0 there) and read
+/// the noise floor on near-silence.
 pub(crate) fn sounding_frames(rms_frames: &Array1<Float>, n_frames: usize) -> Vec<usize> {
     let floor = rms_frames.iter().copied().fold(0.0_f32, Float::max) * 1e-3;
     (0..n_frames)

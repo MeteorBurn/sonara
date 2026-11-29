@@ -67,8 +67,8 @@ pub(crate) fn tuning_frame(mag: &[Float], sr: u32, n_fft: usize) -> [f64; 3] {
     sums
 }
 
-// Tuning: circular mean of the frame votes. The confidence is reported
-// whenever the feature ran; the offset abstains below the threshold.
+/// Tuning: circular mean of the frame votes. The confidence is reported
+/// whenever the feature ran; the offset abstains below the threshold.
 pub(crate) fn tuning_summary(
     wants_tuning: bool,
     tuning_sum: [f64; 3],

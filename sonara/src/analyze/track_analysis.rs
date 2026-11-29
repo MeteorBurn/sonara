@@ -123,7 +123,7 @@ pub struct AnalysisProvenance {
 /// Core fields are always populated. Extended/perceptual fields are `Some`
 /// only when the selected mode or feature list includes them.
 ///
-/// `Clone` is part of the public API: [`augment_analysis`] returns a patched
+/// `Clone` is part of the public API: [`augment_analysis`](crate::analyze::augment_analysis) returns a patched
 /// clone of a cached record, and consumers caching analyses may clone freely.
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug, PartialEq))]

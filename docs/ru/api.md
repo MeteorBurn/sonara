@@ -7,8 +7,8 @@ SONARA предлагает два уровня работы. `analyze_*` пре
 спектрограммам, высоте тона и другим промежуточным представлениям. Второй путь
 удобен для экспериментов, но последовательные вызовы с `y=` могут повторять FFT.
 
-Источники: [Rust-конвейер](../../sonara/src/analyze.rs),
-[Python-привязки](../../sonara-python/src/analyze.rs),
+Источники: [Rust-конвейер](../../sonara/src/analyze.rs) с файлами в [analyze/](../../sonara/src/analyze/),
+[Python-привязки](../../sonara-python/src/analyze.rs) и [record_dict.rs](../../sonara-python/src/record_dict.rs),
 [Python-фасад](../../python/sonara/__init__.py),
 [контракт потребителя](../consumer-contract.md).
 
