@@ -1,0 +1,843 @@
+//! `TrackAnalysis` to a Python dict and back: every result field is written and read here.
+
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use sonara::analyze as rs;
+
+pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    // Core (always present)
+    // Provenance: schema version, effective sample rate, hop length,
+    // mode/features — lets a consumer convert frame indices to seconds and
+    // detect stale persisted records.
+    let prov = PyDict::new(py);
+    prov.set_item("schema_version", r.provenance.schema_version)?;
+    prov.set_item("sample_rate", r.provenance.sample_rate)?;
+    prov.set_item("hop_length", r.provenance.hop_length)?;
+    prov.set_item("mode", r.provenance.mode.as_str())?;
+    if let Some(ref v) = r.provenance.requested_features {
+        prov.set_item("requested_features", v.clone())?;
+    }
+    // The octave-folding tempo range in effect at analysis time (absent when
+    // unset) — without it, two results for the same audio can silently
+    // diverge in `bpm` with no visible cause.
+    if let Some(v) = r.provenance.bpm_min {
+        prov.set_item("bpm_min", v)?;
+    }
+    if let Some(v) = r.provenance.bpm_max {
+        prov.set_item("bpm_max", v)?;
+    }
+    d.set_item("provenance", prov)?;
+    d.set_item("duration_sec", r.duration_sec)?;
+    d.set_item("bpm", r.bpm)?;
+    d.set_item("bpm_raw", r.bpm_raw)?;
+    d.set_item("bpm_confidence", r.bpm_confidence)?;
+    // Top tempo candidates as [bpm, score] pairs, sorted by score descending.
+    let bpm_candidates: Vec<(f32, f32)> = r.bpm_candidates.clone();
+    d.set_item("bpm_candidates", bpm_candidates)?;
+    d.set_item("n_beats", r.beats.len())?;
+    d.set_item("beats", r.beats.clone())?;
+    d.set_item("onset_frames", r.onset_frames.clone())?;
+    d.set_item("rms_mean", r.rms_mean)?;
+    d.set_item("rms_max", r.rms_max)?;
+    d.set_item("loudness_lufs", r.loudness_lufs)?;
+    d.set_item("dynamic_range_db", r.dynamic_range_db)?;
+
+    // Measured on the channels: loudness, native_dynamics, amplitude_envelope,
+    // stereo_field. A key is present only when its value is defined.
+    if let Some(ref v) = r.loudness_curve {
+        d.set_item("loudness_curve", v.clone())?;
+    }
+    for (key, value) in [
+        ("true_peak_db", r.true_peak_db),
+        ("replaygain_db", r.replaygain_db),
+        ("loudness_momentary_max_db", r.loudness_momentary_max_db),
+        ("loudness_short_term_max_db", r.loudness_short_term_max_db),
+        ("loudness_range_lu", r.loudness_range_lu),
+        ("sample_peak_dbfs", r.sample_peak_dbfs),
+        ("crest_factor_db", r.crest_factor_db),
+        ("crest_factor_frame_mean_db", r.crest_factor_frame_mean_db),
+        ("amplitude_envelope_hop_sec", r.amplitude_envelope_hop_sec),
+        (
+            "amplitude_envelope_frame_sec",
+            r.amplitude_envelope_frame_sec,
+        ),
+        ("stereo_side_ratio", r.stereo_side_ratio),
+        ("stereo_side_ratio_low", r.stereo_side_ratio_low),
+        ("stereo_correlation_mean", r.stereo_correlation_mean),
+        ("stereo_correlation_p05", r.stereo_correlation_p05),
+    ] {
+        if let Some(v) = value {
+            d.set_item(key, v)?;
+        }
+    }
+    if let Some(v) = r.native_sample_rate {
+        d.set_item("native_sample_rate", v)?;
+    }
+    if let Some(v) = r.native_channels {
+        d.set_item("native_channels", v)?;
+    }
+    if let Some(ref v) = r.amplitude_envelope {
+        d.set_item("amplitude_envelope", v.clone())?;
+    }
+    d.set_item("spectral_centroid_mean", r.spectral_centroid_mean)?;
+    d.set_item("zero_crossing_rate", r.zero_crossing_rate)?;
+    d.set_item("onset_density", r.onset_density)?;
+
+    // Spectral (playlist/full modes)
+    if let Some(v) = r.spectral_bandwidth_mean {
+        d.set_item("spectral_bandwidth_mean", v)?;
+    }
+    if let Some(v) = r.spectral_rolloff_mean {
+        d.set_item("spectral_rolloff_mean", v)?;
+    }
+    if let Some(v) = r.spectral_flatness_mean {
+        d.set_item("spectral_flatness_mean", v)?;
+    }
+    if let Some(ref v) = r.spectral_contrast_mean {
+        d.set_item("spectral_contrast_mean", v.clone())?;
+    }
+    if let Some(ref v) = r.mfcc_mean {
+        d.set_item("mfcc_mean", v.clone())?;
+    }
+    if let Some(ref v) = r.chroma_mean {
+        d.set_item("chroma_mean", v.clone())?;
+    }
+
+    // Frame statistics (MIR_FEATURES group 1.2): emitted with their base feature.
+    for (key, value) in [
+        ("rms_std", r.rms_std),
+        ("rms_delta_mean", r.rms_delta_mean),
+        ("rms_iqr", r.rms_iqr),
+        ("rms_p10", r.rms_p10),
+        ("rms_p90", r.rms_p90),
+        ("zero_crossing_rate_std", r.zero_crossing_rate_std),
+        ("spectral_centroid_std", r.spectral_centroid_std),
+        (
+            "spectral_centroid_delta_mean",
+            r.spectral_centroid_delta_mean,
+        ),
+        ("spectral_centroid_iqr", r.spectral_centroid_iqr),
+        ("spectral_bandwidth_std", r.spectral_bandwidth_std),
+        (
+            "spectral_bandwidth_delta_mean",
+            r.spectral_bandwidth_delta_mean,
+        ),
+        ("spectral_rolloff_std", r.spectral_rolloff_std),
+        ("spectral_rolloff_p10", r.spectral_rolloff_p10),
+        ("spectral_rolloff_p90", r.spectral_rolloff_p90),
+        ("spectral_flatness_std", r.spectral_flatness_std),
+        ("spectral_flatness_iqr", r.spectral_flatness_iqr),
+        ("spectral_flatness_p10", r.spectral_flatness_p10),
+        ("spectral_flatness_p90", r.spectral_flatness_p90),
+        // Spectral shape (MIR_FEATURES group 3.1): travel with `spectral_shape`.
+        ("spectral_skewness_mean", r.spectral_skewness_mean),
+        (
+            "spectral_kurtosis_excess_mean",
+            r.spectral_kurtosis_excess_mean,
+        ),
+        (
+            "spectral_slope_db_per_octave_mean",
+            r.spectral_slope_db_per_octave_mean,
+        ),
+        ("spectral_decrease_mean", r.spectral_decrease_mean),
+        // Spectral texture (MIR_FEATURES group 3.2): travel with `spectral_texture`.
+        ("spectral_flux_mean", r.spectral_flux_mean),
+        ("spectral_flux_std", r.spectral_flux_std),
+        ("spectral_crest_mean", r.spectral_crest_mean),
+        ("spectral_entropy_mean", r.spectral_entropy_mean),
+        ("spectral_irregularity_mean", r.spectral_irregularity_mean),
+        // Mel bands (MIR_FEATURES group 4.1): travel with `mel_bands`.
+        ("mel_bands_floor_db", r.mel_bands_floor_db),
+        // HPSS (MIR_FEATURES group 6.2): opt-in, travels with `hpss`. No
+        // abstention: silence reads 0.0, so the key is present exactly when
+        // the feature ran.
+        ("hpss_percussive_ratio", r.hpss_percussive_ratio),
+    ] {
+        if let Some(v) = value {
+            d.set_item(key, v)?;
+        }
+    }
+    for (key, value) in [
+        ("spectral_contrast_std", &r.spectral_contrast_std),
+        ("mfcc_std", &r.mfcc_std),
+        ("mfcc_delta_mean", &r.mfcc_delta_mean),
+        ("chroma_std", &r.chroma_std),
+        ("chroma_delta_mean", &r.chroma_delta_mean),
+        ("mel_bands_mean", &r.mel_bands_mean),
+        ("mel_bands_std", &r.mel_bands_std),
+    ] {
+        if let Some(v) = value {
+            d.set_item(key, v.clone())?;
+        }
+    }
+    // Tuning (MIR_FEATURES group 5.2): travels with `tuning`. Keyed on the
+    // confidence, which is present whenever the measure ran: on abstention the
+    // offset is emitted as None rather than dropped, so a caller can tell "not
+    // measured" from "could not tell".
+    if let Some(confidence) = r.tuning_confidence {
+        d.set_item("tuning_offset_cents", r.tuning_offset_cents)?;
+        d.set_item("tuning_confidence", confidence)?;
+    }
+
+    // Rhythm (playlist/full modes)
+    if let Some(ref v) = r.tempo_curve {
+        d.set_item("tempo_curve", v.clone())?;
+    }
+    if let Some(v) = r.tempo_variability {
+        d.set_item("tempo_variability", v)?;
+    }
+    if let Some(ref v) = r.time_signature {
+        d.set_item("time_signature", v.as_str())?;
+    }
+    if let Some(v) = r.time_signature_confidence {
+        d.set_item("time_signature_confidence", v)?;
+    }
+
+    // Tonal (playlist/full modes)
+    if let Some(ref v) = r.chord_sequence {
+        d.set_item("chord_sequence", v.clone())?;
+    }
+    // Time-spanned chord events (merged runs of chord_sequence), list of dicts
+    // mirroring the segments shape: {"label", "start_sec", "end_sec"}.
+    if let Some(ref events) = r.chord_events {
+        let list = pyo3::types::PyList::empty(py);
+        for e in events {
+            let ed = PyDict::new(py);
+            ed.set_item("label", e.label.as_str())?;
+            ed.set_item("start_sec", e.start_sec)?;
+            ed.set_item("end_sec", e.end_sec)?;
+            list.append(ed)?;
+        }
+        d.set_item("chord_events", list)?;
+    }
+    if let Some(v) = r.chord_change_rate {
+        d.set_item("chord_change_rate", v)?;
+    }
+    if let Some(ref v) = r.predominant_chord {
+        d.set_item("predominant_chord", v.as_str())?;
+    }
+    if let Some(v) = r.dissonance {
+        d.set_item("dissonance", v)?;
+    }
+
+    // Perceptual (playlist/full modes)
+    if let Some(v) = r.energy {
+        d.set_item("energy", v)?;
+    }
+    if let Some(v) = r.danceability {
+        d.set_item("danceability", v)?;
+    }
+    if let Some(ref v) = r.key {
+        d.set_item("key", v.as_str())?;
+    }
+    if let Some(v) = r.key_confidence {
+        d.set_item("key_confidence", v)?;
+    }
+    if let Some(ref v) = r.key_camelot {
+        d.set_item("key_camelot", v.as_str())?;
+    }
+    if let Some(v) = r.valence {
+        d.set_item("valence", v)?;
+    }
+    if let Some(v) = r.acousticness {
+        d.set_item("acousticness", v)?;
+    }
+
+    // Similarity embedding
+    if let Some(ref v) = r.embedding {
+        d.set_item("embedding", v.clone())?;
+    }
+    // --- similarity ---
+    if let Some(v) = r.embedding_version {
+        d.set_item("embedding_version", v)?;
+    }
+    if let Some(v) = r.aggression_forcefulness {
+        d.set_item("aggression_forcefulness", v)?;
+        d.set_item("aggression_harshness", r.aggression_harshness)?;
+        d.set_item("aggression_tension", r.aggression_tension)?;
+        d.set_item("aggression_rhythm", r.aggression_rhythm)?;
+    }
+
+    // Mood and instrumentalness (only included when not None)
+    if let Some(v) = r.mood_happy {
+        d.set_item("mood_happy", v)?;
+    }
+    if let Some(v) = r.mood_aggressive {
+        d.set_item("mood_aggressive", v)?;
+    }
+    if let Some(v) = r.mood_relaxed {
+        d.set_item("mood_relaxed", v)?;
+    }
+    if let Some(v) = r.mood_sad {
+        d.set_item("mood_sad", v)?;
+    }
+    if let Some(v) = r.instrumentalness {
+        d.set_item("instrumentalness", v)?;
+    }
+
+    // --- beat grid ---
+    // Opt-in (features=["beatgrid"]); keys absent by default.
+    if let Some(v) = r.grid_offset_sec {
+        d.set_item("grid_offset_sec", v)?;
+    }
+    if let Some(ref v) = r.downbeats {
+        d.set_item("downbeats", v.clone())?;
+    }
+    if let Some(v) = r.grid_stability {
+        d.set_item("grid_stability", v)?;
+    }
+
+    // --- rhythm levels --- (opt-in: features=["rhythm_levels"])
+    // Keyed on the confidence, which is present whenever the measure ran: on
+    // abstention the two ratios are emitted as None rather than dropped, so a
+    // caller can tell "not measured" from "could not tell".
+    if let Some(confidence) = r.rhythm_level_confidence {
+        d.set_item("rhythm_level_double_ratio", r.rhythm_level_double_ratio)?;
+        d.set_item(
+            "rhythm_level_one_and_half_ratio",
+            r.rhythm_level_one_and_half_ratio,
+        )?;
+        d.set_item("rhythm_level_confidence", confidence)?;
+    }
+    // --- structure --- (opt-in: features=["structure"])
+    if let Some(ref v) = r.energy_curve {
+        d.set_item("energy_curve", v.clone())?;
+    }
+    if let Some(v) = r.energy_curve_hop_sec {
+        d.set_item("energy_curve_hop_sec", v)?;
+    }
+    if let Some(ref segs) = r.segments {
+        let list = pyo3::types::PyList::empty(py);
+        for s in segs {
+            let sd = PyDict::new(py);
+            sd.set_item("start_sec", s.start_sec)?;
+            sd.set_item("end_sec", s.end_sec)?;
+            sd.set_item("energy", s.energy)?;
+            list.append(sd)?;
+        }
+        d.set_item("segments", list)?;
+    }
+    if let Some(v) = r.intro_end_sec {
+        d.set_item("intro_end_sec", v)?;
+    }
+    if let Some(v) = r.outro_start_sec {
+        d.set_item("outro_start_sec", v)?;
+    }
+    if let Some(v) = r.energy_level {
+        d.set_item("energy_level", v)?;
+    }
+    // --- silence --- (opt-in via features=["silence"])
+    if let Some(v) = r.leading_silence_sec {
+        d.set_item("leading_silence_sec", v)?;
+    }
+    if let Some(v) = r.trailing_silence_sec {
+        d.set_item("trailing_silence_sec", v)?;
+    }
+
+    // --- key candidates --- (opt-in via features=["key_candidates"])
+    // List of (key string, camelot code, score) tuples, ranked best-first.
+    if let Some(ref v) = r.key_candidates {
+        let items: Vec<(String, String, f32)> = v.clone();
+        d.set_item("key_candidates", items)?;
+    }
+
+    // --- vocalness --- (opt-in via features=["vocalness"])
+    if let Some(v) = r.vocalness {
+        d.set_item("vocalness", v)?;
+    }
+
+    // --- fingerprint ---
+    // Opt-in acoustic fingerprint for duplicate detection. Serialized as a
+    // compact base64 string plus an integer format version. Present only when
+    // the "fingerprint" feature was requested.
+    if let Some(ref fp) = r.fingerprint {
+        d.set_item("fingerprint", sonara::fingerprint::encode_base64(fp))?;
+        d.set_item(
+            "fingerprint_version",
+            sonara::fingerprint::FINGERPRINT_VERSION,
+        )?;
+    }
+
+    // --- tags ---
+    // Opt-in file metadata (features=["tags"], analyze_file/analyze_batch only).
+    // Nested "tags" dict mirroring the provenance pattern; each key present only
+    // when that tag was found in the file.
+    if let Some(ref t) = r.tags {
+        let td = PyDict::new(py);
+        if let Some(ref v) = t.title {
+            td.set_item("title", v.as_str())?;
+        }
+        if let Some(ref v) = t.artist {
+            td.set_item("artist", v.as_str())?;
+        }
+        if let Some(ref v) = t.album {
+            td.set_item("album", v.as_str())?;
+        }
+        if let Some(ref v) = t.genre {
+            td.set_item("genre", v.as_str())?;
+        }
+        if let Some(v) = t.year {
+            td.set_item("year", v)?;
+        }
+        if let Some(v) = t.original_year {
+            td.set_item("original_year", v)?;
+        }
+        if let Some(v) = t.track_no {
+            td.set_item("track_no", v)?;
+        }
+        d.set_item("tags", td)?;
+    }
+
+    Ok(d)
+}
+
+/// Error for a cached-analysis field that is present but of the wrong type.
+fn bad_field(field: &str, expected: &str) -> PyErr {
+    pyo3::exceptions::PyValueError::new_err(format!(
+        "cached analysis field '{field}' is invalid: expected {expected}"
+    ))
+}
+
+/// Error for a strictly required cached-analysis field that is absent.
+fn missing_field(field: &str) -> PyErr {
+    pyo3::exceptions::PyValueError::new_err(format!(
+        "cached analysis is missing required field '{field}'"
+    ))
+}
+
+/// Extract an optional field: absent key or Python `None` → `None`; a present
+/// value that fails to extract is a hard error naming the field (`$label`).
+macro_rules! opt_named {
+    ($d:expr, $key:expr, $label:expr, $ty:ty, $expected:expr) => {
+        match $d.get_item($key)? {
+            None => None,
+            Some(v) if v.is_none() => None,
+            Some(v) => Some(
+                v.extract::<$ty>()
+                    .map_err(|_| bad_field($label, $expected))?,
+            ),
+        }
+    };
+}
+
+/// `opt_named!` where the dict key doubles as the error label.
+macro_rules! opt_field {
+    ($d:expr, $key:expr, $ty:ty, $expected:expr) => {
+        opt_named!($d, $key, $key, $ty, $expected)
+    };
+}
+
+/// A core (always-emitted) field: absent → the given default (ingestion is
+/// deliberately liberal — only `provenance.schema_version` is strictly
+/// required); present-but-mistyped → hard error naming the field.
+macro_rules! core_field {
+    ($d:expr, $key:expr, $ty:ty, $expected:expr, $default:expr) => {
+        opt_field!($d, $key, $ty, $expected).unwrap_or($default)
+    };
+}
+
+/// A `(f32, f32)` pair from a Python tuple **or** list (JSON round-trips turn
+/// tuples into lists; the inverse must accept both).
+fn pair_f32(v: &Bound<'_, PyAny>) -> Option<(f32, f32)> {
+    if let Ok(pair) = v.extract::<(f32, f32)>() {
+        return Some(pair);
+    }
+    let items = v.extract::<Vec<f32>>().ok()?;
+    (items.len() == 2).then(|| (items[0], items[1]))
+}
+
+/// A `(key, camelot, score)` triple from a Python tuple or list.
+fn key_candidate(v: &Bound<'_, PyAny>) -> Option<(String, String, f32)> {
+    if let Ok(triple) = v.extract::<(String, String, f32)>() {
+        return Some(triple);
+    }
+    let items = v.extract::<Vec<Bound<'_, PyAny>>>().ok()?;
+    if items.len() != 3 {
+        return None;
+    }
+    Some((
+        items[0].extract().ok()?,
+        items[1].extract().ok()?,
+        items[2].extract().ok()?,
+    ))
+}
+
+/// Rebuild a [`rs::TrackAnalysis`] from the dict produced by
+/// [`result_to_dict`] — the exact inverse, accepting the omissions
+/// `result_to_dict` makes (absent optional fields → `None`).
+///
+/// Ingestion is liberal by contract: only `provenance` /
+/// `provenance.schema_version` are strictly required (augmentation gates on
+/// the schema version). Other always-emitted core fields default to zero /
+/// empty when absent; every *present* field that fails to extract is a hard
+/// `ValueError` naming the field. Unknown keys are ignored. Tuples serialized
+/// through JSON as lists are accepted. A `fingerprint` in a different
+/// `fingerprint_version` than this build's is rejected (re-emission would
+/// silently restamp the current version onto foreign bytes).
+pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis> {
+    // --- provenance (schema_version strictly required) ---
+    let prov_any = cached
+        .get_item("provenance")?
+        .ok_or_else(|| missing_field("provenance"))?;
+    let prov = prov_any
+        .cast_into::<PyDict>()
+        .map_err(|_| bad_field("provenance", "a dict"))?;
+    let schema_version = opt_named!(
+        prov,
+        "schema_version",
+        "provenance.schema_version",
+        u32,
+        "an int"
+    )
+    .ok_or_else(|| missing_field("provenance.schema_version"))?;
+    let mode = match opt_named!(prov, "mode", "provenance.mode", String, "a string") {
+        None => rs::AnalysisMode::Compact,
+        Some(s) => rs::AnalysisMode::from_str(&s)
+            .ok_or_else(|| bad_field("provenance.mode", "one of 'compact', 'playlist', 'full'"))?,
+    };
+    let provenance = rs::AnalysisProvenance {
+        schema_version,
+        sample_rate: opt_named!(prov, "sample_rate", "provenance.sample_rate", u32, "an int")
+            .unwrap_or(22050),
+        hop_length: opt_named!(prov, "hop_length", "provenance.hop_length", usize, "an int")
+            .unwrap_or(512),
+        mode,
+        requested_features: opt_named!(
+            prov,
+            "requested_features",
+            "provenance.requested_features",
+            Vec<String>,
+            "a list of strings"
+        ),
+        bpm_min: opt_named!(prov, "bpm_min", "provenance.bpm_min", f32, "a float"),
+        bpm_max: opt_named!(prov, "bpm_max", "provenance.bpm_max", f32, "a float"),
+    };
+
+    // --- structured sub-objects ---
+    let chord_events = match cached.get_item("chord_events")? {
+        None => None,
+        Some(v) if v.is_none() => None,
+        Some(v) => {
+            let expected = "a list of {label, start_sec, end_sec} dicts";
+            let items = v
+                .extract::<Vec<Bound<'_, PyAny>>>()
+                .map_err(|_| bad_field("chord_events", expected))?;
+            let mut events = Vec::with_capacity(items.len());
+            for item in &items {
+                let label = item.get_item("label").ok().and_then(|x| x.extract().ok());
+                let start = item
+                    .get_item("start_sec")
+                    .ok()
+                    .and_then(|x| x.extract().ok());
+                let end = item.get_item("end_sec").ok().and_then(|x| x.extract().ok());
+                match (label, start, end) {
+                    (Some(label), Some(start_sec), Some(end_sec)) => events.push(rs::ChordEvent {
+                        label,
+                        start_sec,
+                        end_sec,
+                    }),
+                    _ => return Err(bad_field("chord_events", expected)),
+                }
+            }
+            Some(events)
+        }
+    };
+    let segments = match cached.get_item("segments")? {
+        None => None,
+        Some(v) if v.is_none() => None,
+        Some(v) => {
+            let expected = "a list of {start_sec, end_sec, energy} dicts";
+            let items = v
+                .extract::<Vec<Bound<'_, PyAny>>>()
+                .map_err(|_| bad_field("segments", expected))?;
+            let mut segs = Vec::with_capacity(items.len());
+            for item in &items {
+                let start = item
+                    .get_item("start_sec")
+                    .ok()
+                    .and_then(|x| x.extract().ok());
+                let end = item.get_item("end_sec").ok().and_then(|x| x.extract().ok());
+                let energy = item.get_item("energy").ok().and_then(|x| x.extract().ok());
+                match (start, end, energy) {
+                    (Some(start_sec), Some(end_sec), Some(energy)) => segs.push(rs::SegmentEvent {
+                        start_sec,
+                        end_sec,
+                        energy,
+                    }),
+                    _ => return Err(bad_field("segments", expected)),
+                }
+            }
+            Some(segs)
+        }
+    };
+    let tags = match cached.get_item("tags")? {
+        None => None,
+        Some(v) if v.is_none() => None,
+        Some(v) => {
+            let td = v
+                .cast_into::<PyDict>()
+                .map_err(|_| bad_field("tags", "a dict"))?;
+            Some(sonara::analyze::TrackTags {
+                title: opt_named!(td, "title", "tags.title", String, "a string"),
+                artist: opt_named!(td, "artist", "tags.artist", String, "a string"),
+                album: opt_named!(td, "album", "tags.album", String, "a string"),
+                genre: opt_named!(td, "genre", "tags.genre", String, "a string"),
+                year: opt_named!(td, "year", "tags.year", u32, "an int"),
+                original_year: opt_named!(td, "original_year", "tags.original_year", u32, "an int"),
+                track_no: opt_named!(td, "track_no", "tags.track_no", u32, "an int"),
+            })
+        }
+    };
+    let bpm_candidates = match cached.get_item("bpm_candidates")? {
+        None => Vec::new(),
+        Some(v) if v.is_none() => Vec::new(),
+        Some(v) => {
+            let expected = "a list of (bpm, score) pairs";
+            let items = v
+                .extract::<Vec<Bound<'_, PyAny>>>()
+                .map_err(|_| bad_field("bpm_candidates", expected))?;
+            items
+                .iter()
+                .map(|item| pair_f32(item).ok_or_else(|| bad_field("bpm_candidates", expected)))
+                .collect::<PyResult<Vec<_>>>()?
+        }
+    };
+    let key_candidates = match cached.get_item("key_candidates")? {
+        None => None,
+        Some(v) if v.is_none() => None,
+        Some(v) => {
+            let expected = "a list of (key, camelot, score) triples";
+            let items = v
+                .extract::<Vec<Bound<'_, PyAny>>>()
+                .map_err(|_| bad_field("key_candidates", expected))?;
+            Some(
+                items
+                    .iter()
+                    .map(|item| {
+                        key_candidate(item).ok_or_else(|| bad_field("key_candidates", expected))
+                    })
+                    .collect::<PyResult<Vec<_>>>()?,
+            )
+        }
+    };
+    // The dict stores the fingerprint as base64 + a format version; the struct
+    // stores decoded sub-fingerprints in this build's format.
+    let fingerprint = match opt_field!(cached, "fingerprint", String, "a base64 string") {
+        None => None,
+        Some(s) => Some(sonara::fingerprint::decode_base64(&s).ok_or_else(|| {
+            bad_field("fingerprint", "a valid base64-encoded fingerprint string")
+        })?),
+    };
+    if fingerprint.is_some() {
+        if let Some(v) = opt_field!(cached, "fingerprint_version", u32, "an int") {
+            if v != sonara::fingerprint::FINGERPRINT_VERSION {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "cached analysis carries fingerprint_version {v}, but this build reads \
+                     fingerprint format {}; drop the fingerprint field or re-analyze",
+                    sonara::fingerprint::FINGERPRINT_VERSION
+                )));
+            }
+        }
+    }
+
+    Ok(rs::TrackAnalysis {
+        provenance,
+        duration_sec: core_field!(cached, "duration_sec", f32, "a float", 0.0),
+        bpm: core_field!(cached, "bpm", f32, "a float", 0.0),
+        bpm_raw: core_field!(cached, "bpm_raw", f32, "a float", 0.0),
+        bpm_confidence: core_field!(cached, "bpm_confidence", f32, "a float", 0.0),
+        bpm_candidates,
+        beats: core_field!(cached, "beats", Vec<usize>, "a list of ints", Vec::new()),
+        onset_frames: core_field!(
+            cached,
+            "onset_frames",
+            Vec<usize>,
+            "a list of ints",
+            Vec::new()
+        ),
+        rms_mean: core_field!(cached, "rms_mean", f32, "a float", 0.0),
+        rms_max: core_field!(cached, "rms_max", f32, "a float", 0.0),
+        loudness_lufs: core_field!(cached, "loudness_lufs", f32, "a float", 0.0),
+        dynamic_range_db: core_field!(cached, "dynamic_range_db", f32, "a float", 0.0),
+        true_peak_db: opt_field!(cached, "true_peak_db", f32, "a float"),
+        replaygain_db: opt_field!(cached, "replaygain_db", f32, "a float"),
+        loudness_curve: opt_field!(cached, "loudness_curve", Vec<f32>, "a list of floats"),
+        loudness_momentary_max_db: opt_field!(cached, "loudness_momentary_max_db", f32, "a float"),
+        loudness_short_term_max_db: opt_field!(
+            cached,
+            "loudness_short_term_max_db",
+            f32,
+            "a float"
+        ),
+        loudness_range_lu: opt_field!(cached, "loudness_range_lu", f32, "a float"),
+        native_sample_rate: opt_field!(cached, "native_sample_rate", u32, "an int"),
+        native_channels: opt_field!(cached, "native_channels", usize, "an int"),
+        sample_peak_dbfs: opt_field!(cached, "sample_peak_dbfs", f32, "a float"),
+        crest_factor_db: opt_field!(cached, "crest_factor_db", f32, "a float"),
+        crest_factor_frame_mean_db: opt_field!(
+            cached,
+            "crest_factor_frame_mean_db",
+            f32,
+            "a float"
+        ),
+        amplitude_envelope: opt_field!(cached, "amplitude_envelope", Vec<f32>, "a list of floats"),
+        amplitude_envelope_hop_sec: opt_field!(
+            cached,
+            "amplitude_envelope_hop_sec",
+            f32,
+            "a float"
+        ),
+        amplitude_envelope_frame_sec: opt_field!(
+            cached,
+            "amplitude_envelope_frame_sec",
+            f32,
+            "a float"
+        ),
+        stereo_side_ratio: opt_field!(cached, "stereo_side_ratio", f32, "a float"),
+        stereo_side_ratio_low: opt_field!(cached, "stereo_side_ratio_low", f32, "a float"),
+        stereo_correlation_mean: opt_field!(cached, "stereo_correlation_mean", f32, "a float"),
+        stereo_correlation_p05: opt_field!(cached, "stereo_correlation_p05", f32, "a float"),
+        spectral_centroid_mean: core_field!(cached, "spectral_centroid_mean", f32, "a float", 0.0),
+        zero_crossing_rate: core_field!(cached, "zero_crossing_rate", f32, "a float", 0.0),
+        onset_density: core_field!(cached, "onset_density", f32, "a float", 0.0),
+        spectral_bandwidth_mean: opt_field!(cached, "spectral_bandwidth_mean", f32, "a float"),
+        spectral_rolloff_mean: opt_field!(cached, "spectral_rolloff_mean", f32, "a float"),
+        spectral_flatness_mean: opt_field!(cached, "spectral_flatness_mean", f32, "a float"),
+        spectral_contrast_mean: opt_field!(
+            cached,
+            "spectral_contrast_mean",
+            Vec<f32>,
+            "a list of floats"
+        ),
+        mfcc_mean: opt_field!(cached, "mfcc_mean", Vec<f32>, "a list of floats"),
+        chroma_mean: opt_field!(cached, "chroma_mean", Vec<f32>, "a list of floats"),
+        rms_std: opt_field!(cached, "rms_std", f32, "a float"),
+        rms_delta_mean: opt_field!(cached, "rms_delta_mean", f32, "a float"),
+        rms_iqr: opt_field!(cached, "rms_iqr", f32, "a float"),
+        rms_p10: opt_field!(cached, "rms_p10", f32, "a float"),
+        rms_p90: opt_field!(cached, "rms_p90", f32, "a float"),
+        zero_crossing_rate_std: opt_field!(cached, "zero_crossing_rate_std", f32, "a float"),
+        spectral_centroid_std: opt_field!(cached, "spectral_centroid_std", f32, "a float"),
+        spectral_centroid_delta_mean: opt_field!(
+            cached,
+            "spectral_centroid_delta_mean",
+            f32,
+            "a float"
+        ),
+        spectral_centroid_iqr: opt_field!(cached, "spectral_centroid_iqr", f32, "a float"),
+        spectral_bandwidth_std: opt_field!(cached, "spectral_bandwidth_std", f32, "a float"),
+        spectral_bandwidth_delta_mean: opt_field!(
+            cached,
+            "spectral_bandwidth_delta_mean",
+            f32,
+            "a float"
+        ),
+        spectral_rolloff_std: opt_field!(cached, "spectral_rolloff_std", f32, "a float"),
+        spectral_rolloff_p10: opt_field!(cached, "spectral_rolloff_p10", f32, "a float"),
+        spectral_rolloff_p90: opt_field!(cached, "spectral_rolloff_p90", f32, "a float"),
+        spectral_flatness_std: opt_field!(cached, "spectral_flatness_std", f32, "a float"),
+        spectral_flatness_iqr: opt_field!(cached, "spectral_flatness_iqr", f32, "a float"),
+        spectral_flatness_p10: opt_field!(cached, "spectral_flatness_p10", f32, "a float"),
+        spectral_flatness_p90: opt_field!(cached, "spectral_flatness_p90", f32, "a float"),
+        spectral_contrast_std: opt_field!(
+            cached,
+            "spectral_contrast_std",
+            Vec<f32>,
+            "a list of floats"
+        ),
+        mfcc_std: opt_field!(cached, "mfcc_std", Vec<f32>, "a list of floats"),
+        mfcc_delta_mean: opt_field!(cached, "mfcc_delta_mean", Vec<f32>, "a list of floats"),
+        chroma_std: opt_field!(cached, "chroma_std", Vec<f32>, "a list of floats"),
+        chroma_delta_mean: opt_field!(cached, "chroma_delta_mean", Vec<f32>, "a list of floats"),
+        spectral_skewness_mean: opt_field!(cached, "spectral_skewness_mean", f32, "a float"),
+        spectral_kurtosis_excess_mean: opt_field!(
+            cached,
+            "spectral_kurtosis_excess_mean",
+            f32,
+            "a float"
+        ),
+        spectral_slope_db_per_octave_mean: opt_field!(
+            cached,
+            "spectral_slope_db_per_octave_mean",
+            f32,
+            "a float"
+        ),
+        spectral_decrease_mean: opt_field!(cached, "spectral_decrease_mean", f32, "a float"),
+        spectral_flux_mean: opt_field!(cached, "spectral_flux_mean", f32, "a float"),
+        spectral_flux_std: opt_field!(cached, "spectral_flux_std", f32, "a float"),
+        spectral_crest_mean: opt_field!(cached, "spectral_crest_mean", f32, "a float"),
+        spectral_entropy_mean: opt_field!(cached, "spectral_entropy_mean", f32, "a float"),
+        spectral_irregularity_mean: opt_field!(
+            cached,
+            "spectral_irregularity_mean",
+            f32,
+            "a float"
+        ),
+        mel_bands_mean: opt_field!(cached, "mel_bands_mean", Vec<f32>, "a list of floats"),
+        mel_bands_std: opt_field!(cached, "mel_bands_std", Vec<f32>, "a list of floats"),
+        mel_bands_floor_db: opt_field!(cached, "mel_bands_floor_db", f32, "a float"),
+        // Emitted together, keyed on a present confidence; `tuning_offset_cents`
+        // itself may be a stored None (abstain), which reads back as None.
+        tuning_offset_cents: opt_field!(cached, "tuning_offset_cents", f32, "a float or None"),
+        tuning_confidence: opt_field!(cached, "tuning_confidence", f32, "a float"),
+        hpss_percussive_ratio: opt_field!(cached, "hpss_percussive_ratio", f32, "a float"),
+        tempo_curve: opt_field!(cached, "tempo_curve", Vec<f32>, "a list of floats"),
+        tempo_variability: opt_field!(cached, "tempo_variability", f32, "a float"),
+        time_signature: opt_field!(cached, "time_signature", String, "a string"),
+        time_signature_confidence: opt_field!(cached, "time_signature_confidence", f32, "a float"),
+        chord_sequence: opt_field!(cached, "chord_sequence", Vec<String>, "a list of strings"),
+        chord_events,
+        chord_change_rate: opt_field!(cached, "chord_change_rate", f32, "a float"),
+        predominant_chord: opt_field!(cached, "predominant_chord", String, "a string"),
+        dissonance: opt_field!(cached, "dissonance", f32, "a float"),
+        energy: opt_field!(cached, "energy", f32, "a float"),
+        danceability: opt_field!(cached, "danceability", f32, "a float"),
+        key: opt_field!(cached, "key", String, "a string"),
+        key_confidence: opt_field!(cached, "key_confidence", f32, "a float"),
+        key_camelot: opt_field!(cached, "key_camelot", String, "a string"),
+        valence: opt_field!(cached, "valence", f32, "a float"),
+        acousticness: opt_field!(cached, "acousticness", f32, "a float"),
+        embedding: opt_field!(cached, "embedding", Vec<f32>, "a list of floats"),
+        aggression_forcefulness: opt_field!(cached, "aggression_forcefulness", f32, "a float"),
+        aggression_harshness: opt_field!(cached, "aggression_harshness", f32, "a float"),
+        aggression_tension: opt_field!(cached, "aggression_tension", f32, "a float"),
+        aggression_rhythm: opt_field!(cached, "aggression_rhythm", f32, "a float"),
+        mood_happy: opt_field!(cached, "mood_happy", f32, "a float"),
+        mood_aggressive: opt_field!(cached, "mood_aggressive", f32, "a float"),
+        mood_relaxed: opt_field!(cached, "mood_relaxed", f32, "a float"),
+        mood_sad: opt_field!(cached, "mood_sad", f32, "a float"),
+        instrumentalness: opt_field!(cached, "instrumentalness", f32, "a float"),
+        grid_offset_sec: opt_field!(cached, "grid_offset_sec", f32, "a float"),
+        downbeats: opt_field!(cached, "downbeats", Vec<usize>, "a list of ints"),
+        grid_stability: opt_field!(cached, "grid_stability", f32, "a float"),
+        // Emitted together, keyed on a present confidence; the two ratios may
+        // be a stored None (abstain), which reads back as None.
+        rhythm_level_double_ratio: opt_field!(
+            cached,
+            "rhythm_level_double_ratio",
+            f32,
+            "a float or None"
+        ),
+        rhythm_level_one_and_half_ratio: opt_field!(
+            cached,
+            "rhythm_level_one_and_half_ratio",
+            f32,
+            "a float or None"
+        ),
+        rhythm_level_confidence: opt_field!(cached, "rhythm_level_confidence", f32, "a float"),
+        energy_curve: opt_field!(cached, "energy_curve", Vec<f32>, "a list of floats"),
+        energy_curve_hop_sec: opt_field!(cached, "energy_curve_hop_sec", f32, "a float"),
+        segments,
+        intro_end_sec: opt_field!(cached, "intro_end_sec", f32, "a float"),
+        outro_start_sec: opt_field!(cached, "outro_start_sec", f32, "a float"),
+        energy_level: opt_field!(cached, "energy_level", u8, "an int"),
+        leading_silence_sec: opt_field!(cached, "leading_silence_sec", f32, "a float"),
+        trailing_silence_sec: opt_field!(cached, "trailing_silence_sec", f32, "a float"),
+        key_candidates,
+        vocalness: opt_field!(cached, "vocalness", f32, "a float"),
+        fingerprint,
+        embedding_version: opt_field!(cached, "embedding_version", u32, "an int"),
+        tags,
+    })
+}

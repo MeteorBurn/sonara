@@ -477,6 +477,7 @@
         "python/sonara/__init__.pyi",
         "python/sonara/_result.py",
         "sonara-python/src/analyze.rs",
+        "sonara-python/src/record_dict.rs",
         "sonara-python/src/lib.rs",
         "sonara/src/analyze.rs",
         "sonara/src/analyze/pipeline_tests.rs",

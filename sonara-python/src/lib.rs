@@ -9,6 +9,7 @@ mod error;
 mod feature;
 mod filters;
 mod onset;
+mod record_dict;
 mod similarity;
 mod tonal;
 mod util;
