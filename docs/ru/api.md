@@ -31,7 +31,7 @@ SONARA предлагает два уровня работы. `analyze_*` пре
 сохранённые `loudness_lufs`, `replaygain_db` и координата 39 вектора
 `embedding` отличаются; `spectral_flatness_*` и `spectral_contrast_*`
 считаются только по кадрам со звуком, поэтому у трека с тишиной, затуханием
-или тихим хвостом они, а с ними `acousticness`, встроенные `vocalness` /
+или тихим хвостом они, а с ними `acousticness`, `vocalness` /
 `instrumentalness` и координаты 25–30 и 34 вектора `embedding` отличаются;
 `tempo_curve`, `tempo_variability` и `grid_stability` меряют интервалы между
 уточнёнными положениями долей, а не между целыми кадрами, поэтому отличаются
@@ -122,10 +122,8 @@ assert result["native_channels"] == 2
 | Проверка дозаполнения | `can_augment(cached, name)`; `augment_blocker(cached, name)` | Одноимённые функции; типизированный `AugmentBlocker` |
 | Зависимости признаков | `feature_dependencies()` | `feature_dependencies()`; `feature_dependency(name)` |
 
-Параметры общего анализатора также включают `bpm_min`, `bpm_max`, `genre_model`,
-`vocalness_model`. Python принимает пути к моделям; Rust — `Option<Arc<...>>`.
-`vocalness_model="bundled"` в Python выбирает модель из пакета. По умолчанию
-этот аргумент равен `None`: сам факт наличия модели в поставке её не включает.
+Параметры общего анализатора также включают `bpm_min`, `bpm_max`, `genre_model`.
+Python принимает путь к модели; Rust — `Option<Arc<...>>`.
 Готовой жанровой модели нет.
 
 Файл и массив идут одним путём, `analyze_channels`: файл сначала декодируется,
@@ -249,15 +247,14 @@ result = sonara.analyze_file("track.mp3", features=features)
 | `stereo_field` | `stereo_side_ratio`, `stereo_side_ratio_low`, `stereo_correlation_mean`, `stereo_correlation_p05` | Opt-in | A |
 | `silence` | `leading_silence_sec`, `trailing_silence_sec` | Opt-in | C |
 | `key_candidates` | `key_candidates` | Opt-in | S |
-| `vocalness` | `vocalness` | Opt-in или модель | S* |
+| `vocalness` | `vocalness` | Opt-in | S |
 | `mood` | `mood_happy`, `mood_aggressive`, `mood_relaxed`, `mood_sad` | Opt-in | S |
-| `instrumentalness` | `instrumentalness` | Opt-in или модель | S* |
+| `instrumentalness` | `instrumentalness` | Opt-in | S |
 | `tags` | Словарь `tags` | Opt-in, файловый вход | A |
 
 `duration_sec`, `provenance`, `loudness_lufs`, `native_sample_rate` и
 `native_channels` присутствуют в базовом результате
-без отдельного имени группы. `S*` описывает встроенную эвристику: модель
-вокальности вместо этих входов требует признаки для embedding. Статическая
+без отдельного имени группы. Статическая
 карта зависимостей сама по себе не доказывает возможность конкретного augment.
 
 ## Как устроен объединённый проход
@@ -434,13 +431,11 @@ assert "mood_happy" not in cached  # исходный словарь не мен
 Отсутствие исходных скаляров, класс `Audio`/`FrameCurves` или несовместимые версии
 объясняются через `augment_blocker`. `can_augment=False` означает «не получится
 без аудио», если причиной является `NeedsAudio`, а не запрет на дозаполнение.
-Проверка `can_augment` для вокальности относится к встроенной эвристике:
-требования явно переданной модели проверяются внутри самого augment.
 
 Повторный анализ использует частоту из
 provenance и записанный BPM-диапазон; аргументы диапазона в augment служат
 резервом для старых записей без этих метаданных. Обновление вокальности или
-инструментальности обновляет **обе** величины и `vocalness_model_id`.
+инструментальности обновляет **обе** величины.
 
 Для возобновляемого расчёта различайте состояния «нет поля» и «измерено, но
 нет надёжной оценки». Присутствие `tuning_confidence` или
@@ -449,7 +444,7 @@ provenance и записанный BPM-диапазон; аргументы ди
 
 Добавление нового поля не меняет версию всей схемы. Изменение смысла или единиц
 существующего поля меняет её. Для кеша дополнительно важны версия embedding,
-версия fingerprint, идентификаторы моделей и параметры анализа. У именованных
+версия fingerprint, идентификатор жанровой модели и параметры анализа. У именованных
 профилей similarity собственные версии весов; смена профиля не изменяет
 сохранённый невзвешенный embedding.
 

@@ -54,7 +54,6 @@ PRESET = {
     # Mixed In Key BPM range, as DJTS SONARA_BPM_PRESETS["mixed-in-key"].
     "bpm_min": 79.0,
     "bpm_max": 192.0,
-    "vocalness_model": "bundled",
     # Every feature the Python bindings expose, except `genre` (SONARA ships
     # no genre model) and `time_signature` (see METER_PASS).
     "features": [
@@ -114,8 +113,7 @@ def analyze_one(path: str, preset: dict):
         common = dict(sr=preset["sr"], bpm_min=preset["bpm_min"],
                       bpm_max=preset["bpm_max"])
         result = dict(sonara.analyze_file(
-            path, features=preset["features"],
-            vocalness_model=preset["vocalness_model"], **common))
+            path, features=preset["features"], **common))
         meter = (sonara.analyze_file(path, features=preset["meter_pass"], **common)
                  if preset["meter_pass"] else {})
         for key, value in meter.items():

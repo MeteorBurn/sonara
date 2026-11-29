@@ -56,7 +56,7 @@ The original asks and what shipped. Kept for lineage; do not re-raise them.
 |---|---|
 | **Self-describing time.** `beats` / `onset_frames` / downbeats were frame indices; effective sample rate and `hop_length` were internal to `analyze.rs`. | `TrackAnalysis.provenance: AnalysisProvenance` (always present) carries effective post-resample `sample_rate` and `hop_length`, plus `frame_to_sec` / `beats_sec` / `onsets_sec` / `downbeats_sec` helpers. |
 | **Typed event records with spans.** `chord_sequence: Option<Vec<String>>` had no temporal alignment; segments were tuples. | `chord_events: Option<Vec<ChordEvent>>` (`{ label, start_sec, end_sec }`, merged runs, contiguous, covering the track); `segments` is a named `SegmentEvent { start_sec, end_sec, energy }`. |
-| **Persistable provenance** to detect stale analysis. | `AnalysisProvenance { schema_version, sample_rate, hop_length, mode, requested_features (sorted), vocalness_model_id, … }`, pinned to `ANALYSIS_SCHEMA_VERSION` (now 8), bumped whenever field meaning or units change. |
+| **Persistable provenance** to detect stale analysis. | `AnalysisProvenance { schema_version, sample_rate, hop_length, mode, requested_features (sorted), … }`, pinned to `ANALYSIS_SCHEMA_VERSION` (now 8), bumped whenever field meaning or units change. |
 
 ## Standing boundaries — what sonara undertakes to hold
 
@@ -71,14 +71,6 @@ Verified against sonara 0.3.5 on 2026-07-29 and re-verified against 0.3.7 on
   `blas-src/accelerate`) is opt-in. *(Verified.)*
 - **No ML/ONNX runtime in the default feature set.** No Cargo feature of the
   core crate pulls a learning runtime. *(Verified.)*
-  - Clarification added 2026-07-29: the **bundled/bring-your-own vocalness
-    classifier** (`sonara::vocal_model`) is *in* the default build and does not
-    breach this. It is a pure-Rust feed-forward evaluator over the existing
-    hand-crafted embedding, using the same JSON MLP format as `genre`, with no
-    runtime dependency. It extends the versioning discipline rather than
-    weakening it: the model `id` is required and is carried into
-    `AnalysisProvenance::vocalness_model_id` so downstream caches can
-    invalidate scores produced by a different model or none.
 - **Versioned vector layouts.** Fingerprint and similarity vectors carry
   explicit version constants and must remain distinguishable on persisted
   records. Never reinterpret an existing layout without a version bump; a
@@ -121,11 +113,11 @@ schema-7 values differ from a fresh run:
   loudest frame (the non-silent rule of `effects.split`, librosa's default
   `top_db`); each is 0.0 when no frame counts. A stored schema-7 value counts
   every frame, where a silent frame enters as flatness 1.0 and contrast 0.
-  `acousticness` and the built-in `vocalness` / `instrumentalness` are
+  `acousticness`, `vocalness` and `instrumentalness` are
   computed from the two means and differ with them.
 - `embedding`, dimensions 25-30 (contrast), 34 (flatness), 39 (loudness) and
   42 (the chord change rate) only,
-  and what a supplied genre or vocalness model derives from the embedding.
+  and what a supplied genre model derives from the embedding.
   `SIMILARITY_VERSION` stays 2: the layout and the meaning of every dimension
   are unchanged.
 - `downbeats`, in a record whose request also computed `time_signature`.
@@ -229,8 +221,8 @@ Additive fields and APIs ship **without** an `ANALYSIS_SCHEMA_VERSION` bump —
 the whole-record version moves only when existing field meaning or units
 change. A consumer deciding whether a stored record needs refreshing should
 therefore key **per feature**, not on the whole-record version: field presence
-on the record, the per-feature model ids in provenance (`vocalness_model_id`,
-`genre_model_id`), and the declared dependency map
+on the record, the genre model id in provenance (`genre_model_id`), and the
+declared dependency map
 `feature_dependencies()` —
 which names each feature's dependency class and the record fields a decode-free
 recompute reads (`augment_analysis` / `can_augment` consume the same map, so a

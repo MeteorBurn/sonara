@@ -613,10 +613,6 @@ singing mid, solo sax/flute/violin low). Known ambiguous cases: sparse
 voice+piano ballads read mid-low, and a voice-mimicking solo violin reads
 borderline. Treat it as a soft hint.
 
-For higher precision, train a small model over the similarity embedding on your
-own labeled library — the same **socket** used for [genre](#bring-your-own-genre-model)
-works for a vocal/instrumental classifier.
-
 #### Mood — `features=["mood"]`
 
 Four rough mood affinities in `[0, 1]` — `mood_happy`, `mood_aggressive`,
@@ -749,7 +745,7 @@ written with schema 7 or earlier (`schema version mismatch`). A schema-7
 record's stored chords, `loudness_lufs`, `replaygain_db` and the two
 `embedding` dimensions built from them differ from a fresh run, and on a track
 with silence or a fade so do `spectral_flatness_*`, `spectral_contrast_*`,
-`acousticness`, the built-in `vocalness` and the `embedding` dimensions built
+`acousticness`, `vocalness` and the `embedding` dimensions built
 from the two spectral fields; `tempo_curve`, `tempo_variability`,
 `grid_stability`, `time_signature`, `bpm_confidence` and the scores in
 `bpm_candidates` differ too; a schema-6 record (0.3.6 or the

@@ -3,7 +3,7 @@
 SONARA — библиотека анализа музыки на Rust с Python-интерфейсом. Она извлекает
 численные характеристики аудио: темп, атаки, спектральный состав, тембр,
 гармонию, громкость и структуру. Поверх этих измерений работают перцептивные
-эвристики и отдельные обученные модели. Это разные уровни достоверности:
+эвристики и подключаемая пользовательская модель жанра. Это разные уровни достоверности:
 например, спектральный центроид измеряет распределение частот, а `valence`
 лишь приближённо описывает эмоциональную окраску.
 
@@ -104,7 +104,6 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [similarity.rs](../../sonara/src/similarity.rs) | 48-мерный вектор, профили весов, расстояние и similarity | [Сходство](descriptors-models.md) |
 | [fingerprint.rs](../../sonara/src/fingerprint.rs) | Акустический отпечаток, сериализация и сопоставление записей | [Сходство](descriptors-models.md) |
 | [vocal.rs](../../sonara/src/vocal.rs) | Историческая mel-эвристика вокальности, не текущий default конвейера | [Вокальность](descriptors-models.md) |
-| [vocal_model.rs](../../sonara/src/vocal_model.rs) | Версионированная модель вокальности и встроенный артефакт | [Модели](descriptors-models.md) |
 | [genre.rs](../../sonara/src/genre.rs) | JSON MLP, валидация/инференс пользовательских моделей, JSON-парсер | [Модели](descriptors-models.md) |
 | [aggression_dsp.rs](../../sonara/src/aggression_dsp.rs) | Четыре компонента aggression и их измерение на 22 050 Гц | [Признаки](descriptors-models.md) |
 | [decompose.rs](../../sonara/src/decompose.rs) | HPSS, NMF, фильтрация по соседям | [DSP](dsp.md) |
@@ -141,18 +140,15 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [feature/spectral.rs](../../sonara-python/src/feature/spectral.rs) | Mel, MFCC, chroma, centroid и RMS |
 | [feature/rhythm.rs](../../sonara-python/src/feature/rhythm.rs) | `tempo`, `metrogram`, `detect_time_signature` внутри `feature` |
 
-## Чистый Python и артефакты
+## Чистый Python
 
-| Файл / каталог | Назначение |
+| Файл | Назначение |
 |---|---|
-| [__init__.py](../../python/sonara/__init__.py) | Фасад: результаты `TrackAnalysis`, bundled-path, обёртка similarity |
+| [__init__.py](../../python/sonara/__init__.py) | Фасад: результаты `TrackAnalysis`, обёртка similarity |
 | [__init__.pyi](../../python/sonara/__init__.pyi) | Поддерживаемые вручную аннотации; runtime уточняется по привязкам |
 | [_result.py](../../python/sonara/_result.py) | Наследник `dict`, `.failed`, `repr` и `.print()` |
 | [display.py](../../python/sonara/display.py) | Matplotlib-отображение матриц/волны и форматирование осей |
 | [genre.py](../../python/sonara/genre.py) | Обучение/сохранение/загрузка небольшого классификатора на NumPy |
-| [vocal_model.py](../../python/sonara/vocal_model.py) | Обучение, калибровка и загрузка вокальной модели |
-| [models](../../python/sonara/models/) | JSON-артефакты, включаемые в Python-пакет |
-| [Rust models](../../sonara/models/) | Модель вокальности для встраивания в Rust |
 
 ## Зависимости и служебные части
 

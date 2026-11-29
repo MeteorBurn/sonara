@@ -3,11 +3,9 @@
   "protected_globs": [
     "python/sonara/*.py",
     "python/sonara/*.pyi",
-    "python/sonara/models/*.json",
     "scripts/run_fidelity_gate.py",
     "sonara-python/src/*.rs",
     "sonara-python/src/**/*.rs",
-    "sonara/models/*.json",
     "sonara/src/*.rs",
     "sonara/src/**/*.rs",
     "sonara/tests/*.rs",
@@ -49,9 +47,9 @@
     },
     {
       "path": "tests/python/test_vocalness_real.py",
-      "base_sha256": "d9656eca313b316cb44d9224194f4cb335f04a027816f2dce24cdd9490b1ac0f",
-      "head_sha256": "ca50ca2779429dc1c22f5776fad763c697215eb31461bd652c6064f21f636117",
-      "reason": "neutralize a provenance comment without changing test behavior"
+      "base_sha256": "ca50ca2779429dc1c22f5776fad763c697215eb31461bd652c6064f21f636117",
+      "head_sha256": "0707a7156c4b8d8c8dccfd2da0db59e74d6f1458bcc416452d4621e007e29090",
+      "reason": "the --model option is removed with the vocal-presence model (2026-11-29); the heuristic baseline run is unchanged"
     },
     {
       "path": "tests/python/test_similarity_real.py",
@@ -265,9 +263,9 @@
     },
     {
       "path": "sonara/src/vocal_model.rs",
-      "base_sha256": "d5e4950b5bf54b52a6b7c2b7f4e44a0c20bce263343656a06242d0da07d9aeae",
-      "head_sha256": "87eccaa0db0875d04ddae6cecc292a2248f0c321f747a010135042efc9a27387",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
+      "base_sha256": "87eccaa0db0875d04ddae6cecc292a2248f0c321f747a010135042efc9a27387",
+      "head_sha256": null,
+      "reason": "removed with the vocal-presence model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
     },
     {
       "path": "sonara/tests/accuracy.rs",
@@ -316,14 +314,41 @@
       "base_sha256": "7e4690878b0bf494a20ddd4a0351d765e81ca9428e0da098d2358a64cf06fb38",
       "head_sha256": null,
       "reason": "removed with the aggression model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "python/sonara/vocal_model.py",
+      "base_sha256": "420476cdaad7622aa62b4271924f5ef27ca281b2d4864aa9b55494710432f1d9",
+      "head_sha256": null,
+      "reason": "removed with the vocal-presence model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "tests/python/test_vocalness_model.py",
+      "base_sha256": "433fb4733c598436e6c4c4869b83504ef83a7f2fe891389f60a0264622b1aa76",
+      "head_sha256": null,
+      "reason": "removed with the vocal-presence model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "tests/python/test_vocalness_frozen.py",
+      "base_sha256": "82bb1799093573b7f988ea699f82a69726a77f7d804d0e68d54fd2b2cf751073",
+      "head_sha256": null,
+      "reason": "removed with the vocal-presence model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "tests/reference_data/vocalness_similarity_v2.json",
+      "base_sha256": "a989f60e644bae26975035152b5fcd615a0ccd757909ad8a48d3e6dd04115197",
+      "head_sha256": null,
+      "reason": "removed with the vocal-presence model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
+    },
+    {
+      "path": "tests/reference_data/vocalness_v2_validation.json",
+      "base_sha256": "ea2a2a7d6c4b79aeeb3c9b43588785ebdab2851942e857f5c987f6518b2e1118",
+      "head_sha256": null,
+      "reason": "removed with the vocal-presence model by the owner's decision (2026-11-29, REWORK_DECISIONS stage 1)"
     }
   ],
   "domains": {
     "aggression_api": {
       "command": ["{python}", "tests/python/test_aggression.py"]
-    },
-    "vocalness": {
-      "command": ["{python}", "tests/python/test_vocalness_frozen.py"]
     },
     "local_vocalness": {
       "blocked": "the broader real-music vocalness corpus is local-only and must be run explicitly"
@@ -374,20 +399,9 @@
     },
     {
       "paths": [
-        "sonara/src/vocal_model.rs",
-        "sonara/models/vocalness_v2.json",
-        "python/sonara/vocal_model.py",
-        "python/sonara/models/vocalness_v2.json",
-        "tests/python/test_vocalness_frozen.py",
-        "tests/python/test_vocalness_model.py",
-        "tests/reference_data/vocal_labels.csv",
-        "tests/reference_data/vocalness_similarity_v2.json",
-        "tests/reference_data/vocalness_v2_validation.json"
+        "tests/python/test_vocalness_real.py",
+        "tests/reference_data/vocal_labels.csv"
       ],
-      "domains": ["vocalness"]
-    },
-    {
-      "paths": ["tests/python/test_vocalness_real.py"],
       "domains": ["local_vocalness"]
     },
     {

@@ -26,7 +26,6 @@ FUSED_ANALYZER_CONTRACT = {
             "bpm_min",
             "bpm_max",
             "genre_model",
-            "vocalness_model",
         },
         "TrackAnalysis",
     ),
@@ -40,7 +39,6 @@ FUSED_ANALYZER_CONTRACT = {
             "bpm_min",
             "bpm_max",
             "genre_model",
-            "vocalness_model",
         },
         "TrackAnalysis",
     ),
@@ -54,7 +52,6 @@ FUSED_ANALYZER_CONTRACT = {
             "bpm_max",
             "progress",
             "genre_model",
-            "vocalness_model",
         },
         "List[TrackAnalysis]",
     ),
@@ -66,7 +63,6 @@ FUSED_ANALYZER_CONTRACT = {
             "bpm_min",
             "bpm_max",
             "genre_model",
-            "vocalness_model",
         },
         "TrackAnalysis",
     ),
@@ -249,10 +245,10 @@ def self_test() -> None:
             (root / "python" / "sonara" / "__init__.pyi").write_text(
                 stub_text
                 or """
-def analyze_file(path: str, *, sr: int = 22050, mode: str = \"compact\", features=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None) -> TrackAnalysis: ...
-def analyze_signal(y: AudioArray, *, sr: int = 22050, target_sr=None, mode: str = \"compact\", features=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None) -> TrackAnalysis: ...
-def analyze_batch(paths: list[str], *, sr: int = 22050, mode: str = \"compact\", features=None, bpm_min=None, bpm_max=None, progress=None, genre_model=None, vocalness_model=None) -> List[TrackAnalysis]: ...
-def augment_analysis(cached: Dict, features=None, *, audio_path=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None) -> TrackAnalysis: ...
+def analyze_file(path: str, *, sr: int = 22050, mode: str = \"compact\", features=None, bpm_min=None, bpm_max=None, genre_model=None) -> TrackAnalysis: ...
+def analyze_signal(y: AudioArray, *, sr: int = 22050, target_sr=None, mode: str = \"compact\", features=None, bpm_min=None, bpm_max=None, genre_model=None) -> TrackAnalysis: ...
+def analyze_batch(paths: list[str], *, sr: int = 22050, mode: str = \"compact\", features=None, bpm_min=None, bpm_max=None, progress=None, genre_model=None) -> List[TrackAnalysis]: ...
+def augment_analysis(cached: Dict, features=None, *, audio_path=None, bpm_min=None, bpm_max=None, genre_model=None) -> TrackAnalysis: ...
 def can_augment(cached: Dict, feature: str) -> bool: ...
 def augment_blocker(cached: Dict, feature: str) -> Optional[str]: ...
 def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...

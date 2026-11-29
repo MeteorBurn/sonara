@@ -19,7 +19,6 @@ from sonara._sonara import (  # noqa: F401 — augment lane introspection
 from sonara._sonara import fingerprint_match  # noqa: F401 — duplicate detection
 from sonara._result import TrackAnalysis
 from sonara import genre  # noqa: F401 — bring-your-own genre model trainer/loader
-from sonara import vocal_model  # noqa: F401 — bring-your-own vocalness model trainer/loader
 
 
 def _register_extension_submodules():
@@ -57,7 +56,7 @@ def __dir__():
     return [*globals(), "display"]
 
 
-def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None):
+def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None):
     """Analyze an audio file and return a `TrackAnalysis` (dict subclass with `.print()`).
 
     ``features`` selects features explicitly (overriding ``mode``). The opt-in
@@ -73,22 +72,14 @@ def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None,
     the result carries ``genre`` and ``genre_confidence``. See ``sonara.genre``
     for the trainer and the JSON format; the model's ``embedding_version`` must
     match ``sonara.SIMILARITY_VERSION`` (else a ``ValueError`` is raised).
-
-    ``vocalness_model`` is a path to a user-trained vocal-presence model (JSON;
-    see ``sonara.vocal_model``). When given, ``vocalness`` and
-    ``instrumentalness`` are the model's calibrated P(vocal) / its inverse
-    (overriding the built-in heuristic), and the result's
-    ``provenance.vocalness_model_id`` carries the model's required ``id``.
     """
-    if vocalness_model == "bundled":
-        vocalness_model = vocal_model.bundled_path()
     return TrackAnalysis(_analyze_file(
         path, sr=sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
-        genre_model=genre_model, vocalness_model=vocalness_model,
+        genre_model=genre_model,
     ))
 
 
-def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None):
+def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None):
     """Analyze a signal array and return a `TrackAnalysis` (dict subclass with `.print()`).
 
     ``y`` is audio as floating-point samples in ``[-1, 1]``: a 1-D array
@@ -107,15 +98,13 @@ def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None
     ``genre_model`` (path to a user-trained model JSON) adds ``genre`` and
     ``genre_confidence`` to the result. See ``sonara.genre``.
     """
-    if vocalness_model == "bundled":
-        vocalness_model = vocal_model.bundled_path()
     return TrackAnalysis(_analyze_signal(
         y, sr=sr, target_sr=target_sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
-        genre_model=genre_model, vocalness_model=vocalness_model,
+        genre_model=genre_model,
     ))
 
 
-def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None, genre_model=None, vocalness_model=None):
+def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None, genre_model=None):
     """Analyze a list of audio files in parallel; returns a `list[TrackAnalysis]`.
 
     Errors are isolated per file: the returned list has exactly one entry per
@@ -142,19 +131,17 @@ def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=Non
     ``genre_model`` (path to a user-trained model JSON) adds ``genre`` and
     ``genre_confidence`` to each successful entry. See ``sonara.genre``.
     """
-    if vocalness_model == "bundled":
-        vocalness_model = vocal_model.bundled_path()
     return [
         TrackAnalysis(r)
         for r in _analyze_batch(
             paths, sr=sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
-            progress=progress, genre_model=genre_model, vocalness_model=vocalness_model,
+            progress=progress, genre_model=genre_model,
         )
     ]
 
 
 # --- augment lane ---
-def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None):
+def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None, genre_model=None):
     """Recompute named features onto a copy of a cached analysis dict.
 
     ``cached`` is a ``TrackAnalysis`` (or plain dict of the same shape, e.g.
@@ -174,13 +161,10 @@ def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bp
     each blocked feature and why.
 
     ``vocalness``/``instrumentalness`` are one shared value and always update
-    together (either name requests both), along with
-    ``provenance.vocalness_model_id`` — the model when ``vocalness_model`` is
-    given (``"bundled"`` selects the packaged model), the built-in heuristic
-    otherwise. Genre has no feature name: passing ``genre_model`` IS the
-    request (``features=[]`` plus a model is valid) and populates
-    ``genre``/``genre_confidence`` + ``provenance.genre_model_id``. There is no
-    bundled genre model.
+    together (either name requests both). Genre has no feature name: passing
+    ``genre_model`` IS the request (``features=[]`` plus a model is valid) and
+    populates ``genre``/``genre_confidence`` + ``provenance.genre_model_id``.
+    Sonara ships no genre model.
 
     A record whose ``provenance.schema_version`` differs from this build's
     schema raises ``ValueError`` (augmenting would mix field eras —
@@ -191,11 +175,9 @@ def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bp
     to records predating range recording. ``provenance.requested_features``
     becomes the union of the record's request and the augmented names.
     """
-    if vocalness_model == "bundled":
-        vocalness_model = vocal_model.bundled_path()
     return TrackAnalysis(_augment_analysis(
         cached, features, audio_path=audio_path, bpm_min=bpm_min, bpm_max=bpm_max,
-        genre_model=genre_model, vocalness_model=vocalness_model,
+        genre_model=genre_model,
     ))
 
 

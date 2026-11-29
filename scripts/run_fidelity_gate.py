@@ -296,7 +296,6 @@ def reviewed_transition_applies(data: dict, path: str, root: Path, merge_base: s
 
 def check_contract(data: dict) -> None:
     expected = {
-        "sonara/models/vocalness_v2.json": {"vocalness"},
         "sonara/src/beat.rs": {"bpm"},
         "sonara/src/fingerprint.rs": {"fingerprint"},
         "sonara/src/genre.rs": {"genre"},

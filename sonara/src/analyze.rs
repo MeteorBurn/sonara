@@ -1172,10 +1172,6 @@ pub struct FeatureDependency {
 ///   frame-index evidence such as `beats`, and `schema_version` gates whether
 ///   stored fields still mean what the recompute expects.
 /// - `vocalness`/`instrumentalness` list the built-in heuristic's inputs.
-///   When an `AnalysisConfig::vocalness_model` is set, the value instead
-///   comes from the model over the similarity embedding — freshness then
-///   additionally keys on [`AnalysisProvenance::vocalness_model_id`] and the
-///   `embedding` feature's evidence.
 /// - The routing flags (`needs_extended`, `opt_in_only`, `full_only`) are
 ///   pass-routing concerns for planning a *fresh* run; they say nothing about
 ///   evidence requirements, which are `class`/`required_evidence`'s domain.
@@ -1271,15 +1267,6 @@ pub struct AnalysisConfig {
     /// [`SonaraError::ModelError`]. `Arc` so `Clone` (used per-file in batch)
     /// stays cheap. See [`crate::genre`].
     pub genre_model: Option<std::sync::Arc<crate::genre::GenreModel>>,
-    /// Optional user-supplied vocal-presence classifier over the similarity
-    /// embedding. When `Some`, analysis computes the embedding, runs the model,
-    /// and **overrides** `vocalness` + `instrumentalness` with the calibrated
-    /// P(vocal) (the built-in heuristic is not consulted). The model's required
-    /// `id` is surfaced as [`AnalysisProvenance::vocalness_model_id`] and its
-    /// `embedding_version` must match [`crate::similarity::SIMILARITY_VERSION`],
-    /// else analysis fails fast with a [`SonaraError::ModelError`]. See
-    /// [`crate::vocal_model`].
-    pub vocalness_model: Option<std::sync::Arc<crate::vocal_model::VocalnessModel>>,
 }
 
 impl Default for AnalysisConfig {
@@ -1290,7 +1277,6 @@ impl Default for AnalysisConfig {
             bpm_min: None,
             bpm_max: None,
             genre_model: None,
-            vocalness_model: None,
         }
     }
 }
@@ -1312,16 +1298,6 @@ impl AnalysisConfig {
                     "genre model embedding_version {} does not match this build's embedding version {}; \
                      re-export the model against the current embedding",
                     model.embedding_version,
-                    crate::similarity::SIMILARITY_VERSION
-                )));
-            }
-        }
-        if let Some(ref model) = self.vocalness_model {
-            if model.embedding_version() != crate::similarity::SIMILARITY_VERSION {
-                return Err(SonaraError::ModelError(format!(
-                    "vocalness model embedding_version {} does not match this build's embedding version {}; \
-                     re-export the model against the current embedding",
-                    model.embedding_version(),
                     crate::similarity::SIMILARITY_VERSION
                 )));
             }
@@ -1426,9 +1402,9 @@ impl AnalysisConfig {
         }
     }
 
-    /// True if any embedding-consuming model (genre or vocalness) is set.
+    /// True if an embedding-consuming model (genre) is set.
     fn has_embedding_model(&self) -> bool {
-        self.genre_model.is_some() || self.vocalness_model.is_some()
+        self.genre_model.is_some()
     }
 
     fn has_internal_embedding_consumer(&self) -> bool {
@@ -1441,7 +1417,7 @@ impl AnalysisConfig {
 
     /// True if the similarity embedding must be computed: either the feature
     /// is wanted (`features=["embedding"]` or Full mode) or an embedding model
-    /// is set (genre/vocalness classify over the embedding). The
+    /// is set (genre classifies over the embedding). The
     /// `embedding`/`embedding_version` fields are emitted only in the first
     /// case — a model computes the vector without leaking it (mirrors how mood
     /// computes key silently).
@@ -1680,11 +1656,6 @@ pub struct AnalysisProvenance {
     /// ran (or the model has no `id`). Cache consumers should treat a change
     /// in this field as invalidating stored `genre` fields.
     pub genre_model_id: Option<String>,
-    /// Identity of the vocalness model that produced
-    /// `vocalness`/`instrumentalness`. `None` means the built-in heuristic
-    /// (schema-versioned) produced them. Cache consumers should treat a change
-    /// in this field as invalidating stored vocalness/instrumentalness scores.
-    pub vocalness_model_id: Option<String>,
 }
 
 pub use crate::core::audio::TrackTags;
@@ -2092,9 +2063,7 @@ pub struct TrackAnalysis {
     /// Inverse of the vocalness heuristic (`1 - vocalness`, clamped `[0, 1]`),
     /// **heuristic v2 (not ML)**. Opt-in via `features=["instrumentalness"]` or
     /// Full mode; requires the extended pass (shares `vocalness`'s
-    /// contrast/flatness inputs). With `AnalysisConfig::vocalness_model` set it
-    /// is `1 - P(vocal)` from that model instead, filled in every mode whether
-    /// requested or not.
+    /// contrast/flatness inputs).
     /// Semantics changed in 0.2.4 — see [`vocalness`](Self::vocalness).
     pub instrumentalness: Option<Float>,
     /// Predicted genre label — populated only when a user-supplied genre model
@@ -2176,9 +2145,6 @@ pub struct TrackAnalysis {
     /// cases: sparse voice+piano ballads read mid-low; a voice-mimicking solo violin
     /// reads borderline. Opt-in via `features=["vocalness"]` or Full mode; requires
     /// the extended pass (mid-band spectral contrast). `None` unless computed.
-    /// With `AnalysisConfig::vocalness_model` set, the value is that model's
-    /// calibrated P(vocal), filled in every mode whether requested or not; the
-    /// heuristic is not consulted.
     pub vocalness: Option<Float>,
     // --- fingerprint ---
     /// Acoustic fingerprint (raw sub-fingerprint sequence, ~8 `u32`/sec) for
@@ -4128,7 +4094,6 @@ fn analyze_signal_inner(
             bpm_min: config.bpm_min,
             bpm_max: config.bpm_max,
             genre_model_id: config.genre_model.as_ref().and_then(|m| m.id.clone()),
-            vocalness_model_id: config.vocalness_model.as_ref().map(|m| m.id().to_string()),
         },
         duration_sec,
         bpm,
@@ -4295,13 +4260,6 @@ fn analyze_signal_inner(
             let (label, conf) = model.try_predict(&emb)?;
             result.genre = Some(label);
             result.genre_confidence = Some(conf);
-        }
-        // Run the user-supplied vocalness model, if any: its calibrated
-        // P(vocal) overrides the built-in heuristic (and its inverse).
-        if let Some(ref model) = config.vocalness_model {
-            let v = model.try_predict_vocalness(&emb)?;
-            result.vocalness = Some(v);
-            result.instrumentalness = Some((1.0 - v).clamp(0.0, 1.0));
         }
         // Surface the embedding fields only when the feature is wanted — a
         // model uses the vector internally without leaking it.
@@ -4735,7 +4693,7 @@ fn evidence_present(record: &TrackAnalysis, field: &str) -> bool {
 
 /// Blocker for assembling the similarity embedding from this record — the
 /// evidence + version check shared by the `embedding` feature and the
-/// embedding-consuming model paths (genre / vocalness models).
+/// embedding-consuming genre model path.
 fn embedding_evidence_blocker(record: &TrackAnalysis) -> Option<AugmentBlocker> {
     if let Some(version) = record.embedding_version {
         if version != crate::similarity::SIMILARITY_VERSION {
@@ -4765,11 +4723,6 @@ fn embedding_evidence_blocker(record: &TrackAnalysis) -> Option<AugmentBlocker> 
 /// build (`schema_version` vs [`ANALYSIS_SCHEMA_VERSION`]; a recorded
 /// `embedding_version` vs [`crate::similarity::SIMILARITY_VERSION`] for the
 /// embedding class).
-///
-/// This answers for the *built-in* computation of the feature. A configured
-/// `vocalness_model` changes `vocalness`/`instrumentalness` evidence to the
-/// `embedding` feature's (the model classifies the embedding) — that
-/// config-dependent variant is evaluated inside [`augment_analysis`].
 pub fn augment_blocker(cached: &TrackAnalysis, feature: &str) -> Option<AugmentBlocker> {
     let Some(spec) = feature_spec(feature) else {
         return Some(AugmentBlocker::UnknownFeature);
@@ -4823,11 +4776,7 @@ fn write_key_fields(out: &mut TrackAnalysis, kr: &perceptual::KeyResult) {
 /// the caller). Calls the same pure functions the fused pipeline calls, on
 /// the cached fields, at the record's own rate — so results are bit-identical
 /// to a direct pipeline run over the same audio.
-fn recompute_decode_free(
-    out: &mut TrackAnalysis,
-    name: &str,
-    config: &AnalysisConfig,
-) -> Result<()> {
+fn recompute_decode_free(out: &mut TrackAnalysis, name: &str) {
     match name {
         "onset_density" => {
             out.onset_density = out.onset_frames.len() as Float / out.duration_sec;
@@ -4883,25 +4832,14 @@ fn recompute_decode_free(
             );
         }
         "vocalness" | "instrumentalness" => {
-            // One shared value + one provenance field → both fields update
-            // together, and the config decides model vs heuristic exactly
-            // like `analyze_*` does.
-            if let Some(ref model) = config.vocalness_model {
-                let emb = crate::similarity::embed(out);
-                let v = model.try_predict_vocalness(&emb)?;
-                out.vocalness = Some(v);
-                out.instrumentalness = Some((1.0 - v).clamp(0.0, 1.0));
-                out.provenance.vocalness_model_id = Some(model.id().to_string());
-            } else {
-                let v = vocalness_heuristic_v2(
-                    out.spectral_contrast_mean.as_deref(),
-                    out.spectral_flatness_mean,
-                    out.rms_mean,
-                );
-                out.vocalness = v;
-                out.instrumentalness = v.map(|value| (1.0 - value).clamp(0.0, 1.0));
-                out.provenance.vocalness_model_id = None;
-            }
+            // One shared value → both fields update together.
+            let v = vocalness_heuristic_v2(
+                out.spectral_contrast_mean.as_deref(),
+                out.spectral_flatness_mean,
+                out.rms_mean,
+            );
+            out.vocalness = v;
+            out.instrumentalness = v.map(|value| (1.0 - value).clamp(0.0, 1.0));
         }
         "mood" => {
             let chroma = out.chroma_mean.as_ref().expect("evidence checked");
@@ -4934,7 +4872,6 @@ fn recompute_decode_free(
         }
         other => unreachable!("decode-free recompute for non-Scalars/Embedding feature {other}"),
     }
-    Ok(())
 }
 
 /// Copy the fields a feature emits from a fresh fallback analysis into the
@@ -5166,17 +5103,13 @@ fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysis, name: &s
 ///   mood's evidence list); the result equals a pipeline run co-requesting
 ///   `dissonance`. Its energy/danceability inputs are recomputed internally
 ///   from raw scalars, never read from the cached `energy`/`danceability`.
-/// - **`vocalness`/`instrumentalness`** are one shared value with one
-///   provenance field, so requesting either writes *both* fields plus
-///   [`AnalysisProvenance::vocalness_model_id`] (the config's model id, or
-///   `None` for the built-in heuristic — the config decides, exactly like
-///   `analyze_*`). With a `vocalness_model` set, the evidence requirement
-///   becomes the `embedding` feature's (the model classifies the embedding).
+/// - **`vocalness`/`instrumentalness`** are one shared value, so requesting
+///   either writes *both* fields.
 /// - **Genre** has no registry feature name: carrying
 ///   [`AnalysisConfig::genre_model`] *is* the request, as in the pipeline.
 ///   The model predicts over the (freshly assembled) embedding and populates
-///   `genre`/`genre_confidence` + `provenance.genre_model_id`. Both models'
-///   `embedding_version`s are checked fail-fast up front.
+///   `genre`/`genre_confidence` + `provenance.genre_model_id`. The model's
+///   `embedding_version` is checked fail-fast up front.
 /// - **Audio fallback**: requested features of `Audio`/`FrameCurves` class,
 ///   or whose evidence is missing on this record, need the audio again. With
 ///   `audio: Some(path)`, one `analyze_file` run at the **record's**
@@ -5250,17 +5183,8 @@ pub fn augment_analysis(
     let mut fallback: Vec<(&'static str, AugmentBlocker)> = Vec::new();
 
     for name in &requested {
-        // A configured vocalness model swaps the vocalness/instrumentalness
-        // evidence to the embedding's (the model classifies the embedding).
-        let blocker = if config.vocalness_model.is_some()
-            && matches!(*name, "vocalness" | "instrumentalness")
-        {
-            embedding_evidence_blocker(&out)
-        } else {
-            augment_blocker(&out, name)
-        };
-        match blocker {
-            None => recompute_decode_free(&mut out, name, config)?,
+        match augment_blocker(&out, name) {
+            None => recompute_decode_free(&mut out, name),
             Some(AugmentBlocker::EmbeddingVersionMismatch { record, current }) => {
                 return Err(SonaraError::InvalidParameter {
                     param: "cached",
@@ -5320,8 +5244,8 @@ pub fn augment_analysis(
             .iter()
             .map(|(name, _)| (*name).to_string())
             .collect();
-        // The vocalness/instrumentalness pair is one shared value with one
-        // provenance field: compute + merge both together.
+        // The vocalness/instrumentalness pair is one shared value: compute +
+        // merge both together.
         let wants_vocalness_fallback =
             fallback_names.contains("vocalness") || fallback_names.contains("instrumentalness");
         if wants_vocalness_fallback {
@@ -5341,16 +5265,11 @@ pub fn augment_analysis(
             // record predates range recording (provenance None).
             bpm_min: cached.provenance.bpm_min.or(config.bpm_min),
             bpm_max: cached.provenance.bpm_max.or(config.bpm_max),
-            // Models ride along only when their output is still needed from
-            // this run — otherwise they would force an extended pass for
+            // The model rides along only when its output is still needed from
+            // this run — otherwise it would force an extended pass for
             // nothing (and re-do work already done decode-free above).
             genre_model: if genre_via_fallback {
                 config.genre_model.clone()
-            } else {
-                None
-            },
-            vocalness_model: if wants_vocalness_fallback {
-                config.vocalness_model.clone()
             } else {
                 None
             },
@@ -5365,9 +5284,6 @@ pub fn augment_analysis(
             out.genre = fresh.genre.clone();
             out.genre_confidence = fresh.genre_confidence;
             out.provenance.genre_model_id = fresh.provenance.genre_model_id.clone();
-        }
-        if wants_vocalness_fallback {
-            out.provenance.vocalness_model_id = fresh.provenance.vocalness_model_id.clone();
         }
     }
 
@@ -5847,67 +5763,10 @@ mod tests {
         assert_eq!(result.tags.unwrap().title.as_deref(), Some("Test Title"));
     }
 
-    fn tiny_vocalness_model(id: &str, ev: u32) -> crate::vocal_model::VocalnessModel {
-        // 48 → 2 softmax with all-zero weights: P(vocal) is exactly 0.5 for
-        // any input, which no heuristic ever emits for a pure sine — an
-        // unambiguous marker that the model produced the score.
-        let row: Vec<String> = (0..48).map(|_| "0.0".to_string()).collect();
-        let json = format!(
-            r#"{{"format_version":1,"embedding_version":{ev},"id":"{id}",
-                 "labels":["instrumental","vocal"],
-                 "layers":[{{"weights":[[{r}],[{r}]],"bias":[0.0,0.0],"activation":"softmax"}}]}}"#,
-            r = row.join(","),
-        );
-        crate::vocal_model::from_json_str(&json).unwrap()
-    }
-
-    #[test]
-    fn test_vocalness_model_overrides_and_stamps_provenance() {
-        let y = sine(440.0, 22050, 2.0);
-        let config = AnalysisConfig {
-            vocalness_model: Some(std::sync::Arc::new(tiny_vocalness_model(
-                "vocal-test-v1",
-                crate::similarity::SIMILARITY_VERSION,
-            ))),
-            ..Default::default()
-        };
-        // Setting the model must force the extended pass on its own.
-        assert!(config.needs_extended());
-        let result = analyze_signal(y.view(), 22050, &config).unwrap();
-        assert_eq!(result.vocalness, Some(0.5));
-        assert_eq!(result.instrumentalness, Some(0.5));
-        assert_eq!(
-            result.provenance.vocalness_model_id.as_deref(),
-            Some("vocal-test-v1")
-        );
-        // The embedding itself must not leak without an explicit request.
-        assert!(result.embedding.is_none());
-    }
-
-    #[test]
-    fn test_vocalness_model_version_mismatch_fails_fast() {
-        let y = sine(440.0, 22050, 2.0);
-        let config = AnalysisConfig {
-            vocalness_model: Some(std::sync::Arc::new(tiny_vocalness_model(
-                "stale",
-                crate::similarity::SIMILARITY_VERSION + 1,
-            ))),
-            ..Default::default()
-        };
-        match analyze_signal(y.view(), 22050, &config) {
-            Err(SonaraError::ModelError(msg)) => {
-                assert!(msg.contains("embedding_version"), "got: {msg}")
-            }
-            Err(e) => panic!("expected ModelError, got {e}"),
-            Ok(_) => panic!("expected fail-fast ModelError, got Ok"),
-        }
-    }
-
     #[test]
     fn test_no_model_leaves_provenance_ids_none() {
         let y = sine(440.0, 22050, 2.0);
         let result = analyze_signal(y.view(), 22050, &compact()).unwrap();
-        assert!(result.provenance.vocalness_model_id.is_none());
         assert!(result.provenance.genre_model_id.is_none());
     }
 
@@ -6385,7 +6244,6 @@ mod tests {
             bpm_min: Some(79.0),
             bpm_max: Some(192.0),
             genre_model: None,
-            vocalness_model: None,
         };
         assert_eq!(config.bpm_min, Some(79.0));
         assert_eq!(config.bpm_max, Some(192.0));
@@ -7487,26 +7345,9 @@ mod tests {
     }
 
     #[test]
-    fn test_augment_vocalness_model_and_genre_model_decode_free() {
+    fn test_augment_genre_model_decode_free() {
         let y = augment_rich_signal();
         let rich = analyze_signal(y.view(), SR, &evidence_complete_config()).unwrap();
-
-        // Vocalness model over the recomputed embedding: id stamped, pair
-        // coupled (both fields update together).
-        let model_cfg = AnalysisConfig {
-            vocalness_model: Some(std::sync::Arc::new(tiny_vocalness_model(
-                "vocal-aug-v1",
-                crate::similarity::SIMILARITY_VERSION,
-            ))),
-            ..Default::default()
-        };
-        let aug = augment_analysis(&rich, &["vocalness"], None, &model_cfg).unwrap();
-        assert_eq!(aug.vocalness, Some(0.5));
-        assert_eq!(aug.instrumentalness, Some(0.5));
-        assert_eq!(
-            aug.provenance.vocalness_model_id.as_deref(),
-            Some("vocal-aug-v1")
-        );
 
         // Genre: carrying the model IS the request; predicts decode-free.
         let genre_cfg = AnalysisConfig {
@@ -7538,9 +7379,6 @@ mod tests {
             augment_analysis(&rich, &[], None, &stale_cfg),
             Err(SonaraError::ModelError(_))
         ));
-        // Model-driven vocalness on an embedding-evidence-poor record needs audio.
-        let compact_record = analyze_signal(y.view(), SR, &compact()).unwrap();
-        assert!(augment_analysis(&compact_record, &["vocalness"], None, &model_cfg).is_err());
     }
 
     #[test]

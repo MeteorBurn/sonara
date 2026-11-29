@@ -24,14 +24,12 @@ STANDARD_TESTS = (
     "test_native_dynamics",
     "test_misc_features",
     "test_genre",
-    "test_vocalness_model",
     "test_augment",
 )
 FIDELITY_TESTS = {
     "test_similarity_frozen",
     "test_similarity_real",
     "test_tonal_batch",
-    "test_vocalness_frozen",
     "test_vocalness_real",
 }
 CONTRACT_FILES = (

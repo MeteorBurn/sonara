@@ -7,15 +7,13 @@ library. Reports AUC, per-class stats, and the downstream curation gate
 (vocal tracks wrongly below 0.35 / instrumentals wrongly above it).
 
 Usage:
-    python tests/python/test_vocalness_real.py [--model path.json] [--gate]
+    python tests/python/test_vocalness_real.py [--gate]
 
-Without --model the built-in heuristic is scored (baseline). With --model
-the vocalness model is applied. --gate additionally enforces the release
+The built-in heuristic is scored. --gate additionally enforces the release
 criteria (used by the phased-plan fidelity gate):
   * every labeled pattern and analysis result is present
   * instrumental mean stays < vocal mean with AUC >= 0.94
   * <= 10% of labeled vocal tracks below the 0.35 curation threshold
-The content-addressed exact regressions live in test_vocalness_frozen.py.
 Under --gate, absent local data or incomplete results fail closed.
 """
 
@@ -82,10 +80,7 @@ def auc(scores_pos, scores_neg):
 
 
 def main():
-    model = None
     gate = "--gate" in sys.argv
-    if "--model" in sys.argv:
-        model = sys.argv[sys.argv.index("--model") + 1]
 
     if not all(os.path.isdir(r) for r in ROOTS):
         print("FAIL: local dataset roots not present" if gate
@@ -107,10 +102,7 @@ def main():
         return 1
 
     paths = [p for p, _, _ in resolved]
-    kwargs = {"features": ["vocalness"]}
-    if model:
-        kwargs["vocalness_model"] = model
-    results = sonara.analyze_batch(paths, **kwargs)
+    results = sonara.analyze_batch(paths, features=["vocalness"])
 
     rows = []
     incomplete = False

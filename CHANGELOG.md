@@ -113,6 +113,15 @@ All notable changes to sonara are documented in this file.
   and returns the four components measured from the signal,
   `aggression_forcefulness`, `aggression_harshness`, `aggression_tension` and
   `aggression_rhythm`, computed as before and now part of every build.
+- The vocal-presence model: the `vocalness_model=` keyword of `analyze_file`,
+  `analyze_signal`, `analyze_batch` and `augment_analysis` with its `"bundled"`
+  shorthand, `provenance["vocalness_model_id"]`, the Python module
+  `sonara.vocal_model`, the Rust module `sonara::vocal_model` with
+  `AnalysisConfig::vocalness_model` and
+  `AnalysisProvenance::vocalness_model_id`, and the packaged model file
+  `vocalness_v2.json`. The feature names `vocalness` and `instrumentalness`
+  remain (`full` mode or by name) and return the built-in heuristic, computed
+  as before.
 
 ### Fixed
 

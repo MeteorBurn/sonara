@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Augment lane: dict ingestion round-trip, decode-free recompute equality,
 blockers, the feature-dependency map, provenance bpm range, and the
-model-driven augment paths (bundled vocalness; trained genre; empty request).
+model-driven augment path (trained genre; empty request).
 
-Follows the test(name, fn) harness style of test_vocalness_model.py. All
+Uses the test(name, fn) harness. All
 records come from synthetic signals; the audio-fallback test writes a
 temporary WAV with the stdlib wave module.
 """
@@ -516,21 +516,8 @@ test("provenance carries the configured bpm range (absent when unset)", _bpm_ran
 
 
 # ------------------------------------------------------------
-# Model-driven augment paths
+# Model-driven augment path
 # ------------------------------------------------------------
-def _vocalness_model_augment():
-    aug = sonara.augment_analysis(REC_PLAYLIST, ["vocalness"], vocalness_model="bundled")
-    direct = sonara.analyze_signal(
-        _y, sr=SR, features=["vocalness", "embedding"], vocalness_model="bundled"
-    )
-    assert aug["vocalness"] == direct["vocalness"], (aug["vocalness"], direct["vocalness"])
-    assert math.isclose(aug["instrumentalness"], 1.0 - aug["vocalness"], abs_tol=1e-6)
-    assert aug["provenance"]["vocalness_model_id"] == direct["provenance"]["vocalness_model_id"]
-
-
-test("bundled vocalness model augment equals the direct model run", _vocalness_model_augment)
-
-
 def _genre_model_empty_request():
     # Genre has no feature name: passing the model IS the request.
     rng = np.random.default_rng(0)

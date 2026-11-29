@@ -35,9 +35,6 @@ fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyResult<Bound
     if let Some(ref id) = r.provenance.genre_model_id {
         prov.set_item("genre_model_id", id.clone())?;
     }
-    if let Some(ref id) = r.provenance.vocalness_model_id {
-        prov.set_item("vocalness_model_id", id.clone())?;
-    }
     d.set_item("provenance", prov)?;
     d.set_item("duration_sec", r.duration_sec)?;
     d.set_item("bpm", r.bpm)?;
@@ -416,7 +413,6 @@ fn parse_config(
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
     genre_model: Option<PathBuf>,
-    vocalness_model: Option<PathBuf>,
 ) -> PyResult<rs::AnalysisConfig> {
     let mode = rs::AnalysisMode::from_str(mode).ok_or_else(|| {
         pyo3::exceptions::PyValueError::new_err(format!(
@@ -435,20 +431,12 @@ fn parse_config(
         )),
         None => None,
     };
-    // Same one-load-per-call handling for the vocalness model.
-    let vocalness_model = match vocalness_model {
-        Some(path) => Some(std::sync::Arc::new(
-            sonara::vocal_model::load(&path).into_pyresult()?,
-        )),
-        None => None,
-    };
     let config = rs::AnalysisConfig {
         mode,
         features,
         bpm_min,
         bpm_max,
         genre_model,
-        vocalness_model,
     };
     // A bad setting applies to every input: raise once here, before a batch
     // starts, instead of returning it as an error entry per file.
@@ -457,7 +445,7 @@ fn parse_config(
 }
 
 #[pyfunction]
-#[pyo3(name = "analyze_file", signature = (path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None))]
+#[pyo3(name = "analyze_file", signature = (path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_file<'py>(
     py: Python<'py>,
@@ -468,16 +456,8 @@ pub fn py_analyze_file<'py>(
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
     genre_model: Option<PathBuf>,
-    vocalness_model: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let config = parse_config(
-        mode,
-        features,
-        bpm_min,
-        bpm_max,
-        genre_model,
-        vocalness_model,
-    )?;
+    let config = parse_config(mode, features, bpm_min, bpm_max, genre_model)?;
     // The analysis never touches Python: release the GIL while it runs.
     let result = py
         .detach(|| rs::analyze_file(&path, sr, &config))
@@ -486,7 +466,7 @@ pub fn py_analyze_file<'py>(
 }
 
 #[pyfunction]
-#[pyo3(name = "analyze_signal", signature = (y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None))]
+#[pyo3(name = "analyze_signal", signature = (y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None, genre_model=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_signal<'py>(
     py: Python<'py>,
@@ -498,16 +478,8 @@ pub fn py_analyze_signal<'py>(
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
     genre_model: Option<PathBuf>,
-    vocalness_model: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let config = parse_config(
-        mode,
-        features,
-        bpm_min,
-        bpm_max,
-        genre_model,
-        vocalness_model,
-    )?;
+    let config = parse_config(mode, features, bpm_min, bpm_max, genre_model)?;
     let channels = match &y {
         AudioIn::Mono(y) => y.as_array().insert_axis(Axis(0)),
         AudioIn::Channels(y) => {
@@ -592,7 +564,7 @@ fn batch_results_to_dicts<'py>(
 /// swallowed (per-file isolation). `progress=None` (the default) takes exactly
 /// the original code path with zero overhead.
 #[pyfunction]
-#[pyo3(name = "analyze_batch", signature = (paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None, genre_model=None, vocalness_model=None))]
+#[pyo3(name = "analyze_batch", signature = (paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None, genre_model=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_batch<'py>(
     py: Python<'py>,
@@ -604,18 +576,10 @@ pub fn py_analyze_batch<'py>(
     bpm_max: Option<f32>,
     progress: Option<Bound<'py, PyAny>>,
     genre_model: Option<PathBuf>,
-    vocalness_model: Option<PathBuf>,
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-    // Load the models once for the whole batch (parse_config validates them);
-    // the Arcs are cheaply cloned per file inside the core.
-    let config = parse_config(
-        mode,
-        features,
-        bpm_min,
-        bpm_max,
-        genre_model,
-        vocalness_model,
-    )?;
+    // Load the model once for the whole batch (parse_config validates it);
+    // the Arc is cheaply cloned per file inside the core.
+    let config = parse_config(mode, features, bpm_min, bpm_max, genre_model)?;
     let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
 
     let results = match progress {
@@ -830,13 +794,6 @@ fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis>
             prov,
             "genre_model_id",
             "provenance.genre_model_id",
-            String,
-            "a string"
-        ),
-        vocalness_model_id: opt_named!(
-            prov,
-            "vocalness_model_id",
-            "provenance.vocalness_model_id",
             String,
             "a string"
         ),
@@ -1209,7 +1166,7 @@ fn blocker_to_string(blocker: &rs::AugmentBlocker) -> String {
 /// `sonara::analyze::augment_analysis` docs for the full contract; the Python
 /// wrapper in `python/sonara/__init__.py` documents the surface.
 #[pyfunction]
-#[pyo3(name = "augment_analysis", signature = (cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None, genre_model=None, vocalness_model=None))]
+#[pyo3(name = "augment_analysis", signature = (cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None, genre_model=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_augment_analysis<'py>(
     py: Python<'py>,
@@ -1219,20 +1176,12 @@ pub fn py_augment_analysis<'py>(
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
     genre_model: Option<PathBuf>,
-    vocalness_model: Option<PathBuf>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let record = analysis_from_dict(cached)?;
     // Reuse the analyzers' model-loading path; the mode is irrelevant here
     // (augment's audio fallback requests an explicit feature list, which
     // overrides any mode).
-    let config = parse_config(
-        "compact",
-        None,
-        bpm_min,
-        bpm_max,
-        genre_model,
-        vocalness_model,
-    )?;
+    let config = parse_config("compact", None, bpm_min, bpm_max, genre_model)?;
     let names = features.unwrap_or_default();
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let result = py

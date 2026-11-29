@@ -253,7 +253,6 @@ class TrackAnalysis(Dict[str, Any]):
 #                                      # (out-of-range raw tempos fold into it);
 #                                      # "bpm_raw" stays comparable.
 #     "genre_model_id":     str        # id of the genre_model used; absent otherwise
-#     "vocalness_model_id": str        # id of the vocalness_model used; absent otherwise
 #   }
 #
 # When chords are computed (playlist/full modes or features=["chords"]), the
@@ -262,11 +261,11 @@ class TrackAnalysis(Dict[str, Any]):
 #                             #  "end_sec": float} — merged runs of
 #                             # chord_sequence; contiguous, covering the track;
 #                             # label "N" = no chord detected in that span
-def analyze_file(path: PathArg, *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None, vocalness_model: Optional[PathArg] = None) -> TrackAnalysis: ...
+def analyze_file(path: PathArg, *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None) -> TrackAnalysis: ...
 # analyze_signal: `sr` is the rate of `y`, `target_sr` the rate the analysis
 # runs at (None = `sr`). The channel features are measured on `y` at `sr`.
-def analyze_signal(y: AudioInput, *, sr: int = 22050, target_sr: Optional[int] = None, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None, vocalness_model: Optional[PathArg] = None) -> TrackAnalysis: ...
-def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, progress: Optional[Callable[[int, int], None]] = None, genre_model: Optional[PathArg] = None, vocalness_model: Optional[PathArg] = None) -> List[TrackAnalysis]: ...
+def analyze_signal(y: AudioInput, *, sr: int = 22050, target_sr: Optional[int] = None, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None) -> TrackAnalysis: ...
+def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, progress: Optional[Callable[[int, int], None]] = None, genre_model: Optional[PathArg] = None) -> List[TrackAnalysis]: ...
 # analyze_batch never raises on a per-file decode/IO error. Each input path yields
 # exactly one entry in input order, and every entry carries its input `path`.
 # A failed file's entry has `path`, `error`, and `error_kind` (e.g. "decode",
@@ -291,7 +290,7 @@ def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "com
 # vocalness/instrumentalness always update together. A schema_version mismatch
 # raises ValueError (re-analyze instead). Fields not asked about are never
 # cleared; provenance["requested_features"] becomes the union.
-def augment_analysis(cached: Dict, features: Optional[List[str]] = None, *, audio_path: Optional[PathArg] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None, vocalness_model: Optional[PathArg] = None) -> TrackAnalysis: ...
+def augment_analysis(cached: Dict, features: Optional[List[str]] = None, *, audio_path: Optional[PathArg] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, genre_model: Optional[PathArg] = None) -> TrackAnalysis: ...
 # can_augment: True iff `feature` is decode-free recomputable from THIS record
 # (evidence is per-record; two same-version records can differ). False for
 # unknown names.
