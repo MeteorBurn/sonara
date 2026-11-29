@@ -130,6 +130,10 @@ All notable changes to sonara are documented in this file.
   `TrackAnalysis` fields `genre` and `genre_confidence`, the error variant
   `SonaraError::ModelError` and the `"model"` value of `error_kind`. The file's
   metadata tag `tags["genre"]` stays. No other output changes.
+- Rust items that nothing in the library or its bindings used: the type
+  aliases `AudioBufferView`, `MultiChannelAudio`, `StftView`,
+  `SpectrogramView`, `ArrayDynFloatView` and `ArrayDynComplex`. No output
+  changes.
 
 ### Fixed
 

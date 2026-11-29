@@ -55,7 +55,6 @@ K-взвешивания и префиксные суммы громкости, 
 | Псевдоним | Форма | Смысл |
 | --- | --- | --- |
 | `AudioBuffer` | `(n_samples,)` | моно-сигнал; обычно нормирован к `[-1, 1]`, но тип не ограничивает амплитуду |
-| `MultiChannelAudio` | `(n_channels, n_samples)` | многоканальный сигнал |
 | `Stft` | `(1 + n_fft/2, n_frames)` | комплексный STFT |
 | `Spectrogram` | `(n_bins, n_frames)` | любой вещественный спектр (magnitude, power, mel) |
 | `FilterBank` | `(n_filters, 1 + n_fft/2)` | матрица банка фильтров |

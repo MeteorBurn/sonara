@@ -1,4 +1,4 @@
-use ndarray::{Array1, Array2, ArrayD, ArrayView1, ArrayView2, ArrayViewD};
+use ndarray::{Array1, Array2, ArrayD};
 use num_complex::Complex;
 
 // ---- Scalar precision ----
@@ -15,24 +15,12 @@ pub type ComplexFloat = Complex<f32>;
 /// Mono audio signal: 1-D array of f32 samples in [-1.0, 1.0].
 pub type AudioBuffer = Array1<Float>;
 
-/// Borrowed view of a mono audio signal.
-pub type AudioBufferView<'a> = ArrayView1<'a, Float>;
-
-/// Multi-channel audio: shape (n_channels, n_samples).
-pub type MultiChannelAudio = Array2<Float>;
-
 // ---- Spectral domain ----
 /// Complex STFT matrix: shape (1 + n_fft/2, n_frames).
 pub type Stft = Array2<ComplexFloat>;
 
-/// Borrowed view of an STFT matrix.
-pub type StftView<'a> = ArrayView2<'a, ComplexFloat>;
-
 /// Real-valued spectrogram (magnitude, power, mel, etc.): shape (n_bins, n_frames).
 pub type Spectrogram = Array2<Float>;
-
-/// Borrowed view of a real spectrogram.
-pub type SpectrogramView<'a> = ArrayView2<'a, Float>;
 
 // ---- Filter domain ----
 /// Filter bank matrix: shape (n_filters, n_fft_bins).
@@ -41,13 +29,6 @@ pub type FilterBank = Array2<Float>;
 // ---- Dynamic shapes ----
 /// Dynamic-dimensional real array.
 pub type ArrayDynFloat = ArrayD<Float>;
-
-/// Borrowed view of a dynamic-dimensional real array.
-#[allow(dead_code)]
-pub type ArrayDynFloatView<'a> = ArrayViewD<'a, Float>;
-
-/// Dynamic-dimensional complex array.
-pub type ArrayDynComplex = ArrayD<ComplexFloat>;
 
 // ---- Window specification ----
 /// How a window function is specified.
