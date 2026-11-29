@@ -12,7 +12,8 @@
 //! `hpcp_and_dissonance` are standalone (the Python bindings call some of them). The analysis
 //! computes HPCP, chords and dissonance in its fused pass with `fused_spectral_peaks`,
 //! `fused_hpcp_add`, `fused_frame_dissonance` and `chords_and_dissonance`; the two sets are
-//! separate code.
+//! separate code. The aggression lane (`feature/aggression.rs`) calls `fused_spectral_peaks`
+//! and `fused_frame_dissonance` too.
 
 use ndarray::{Array2, ArrayView1, ArrayView2};
 
@@ -24,6 +25,13 @@ use crate::types::Float;
 
 /// Reference frequency for pitch class 0 (C) at A4 = 440 Hz.
 const C_REF: Float = 261.6256; // C4
+
+// Sethares (1998) parameters of the Plomp-Levelt dissonance curve.
+const SETHARES_B1: Float = 3.5144;
+const SETHARES_B2: Float = 5.7564;
+const SETHARES_D_MAX: Float = 0.24;
+const SETHARES_S1: Float = 0.0207;
+const SETHARES_S2: Float = 18.96;
 
 /// Note names for chord labels.
 const NOTE_NAMES: [&str; 12] = [
@@ -456,13 +464,6 @@ pub fn dissonance_from_peaks(peaks_freq: &[Float], peaks_mag: &[Float]) -> Float
         return 0.0;
     }
 
-    // Sethares (1998) parameters
-    let b1: Float = 3.5144;
-    let b2: Float = 5.7564;
-    let d_max: Float = 0.24;
-    let s1: Float = 0.0207;
-    let s2: Float = 18.96;
-
     let mut diss_sum = 0.0_f32;
     let mut weight_sum = 0.0_f32;
 
@@ -472,10 +473,10 @@ pub fn dissonance_from_peaks(peaks_freq: &[Float], peaks_mag: &[Float]) -> Float
             let f_diff = (peaks_freq[i] - peaks_freq[j]).abs();
 
             // Frequency-dependent scaling
-            let s = d_max / (s1 * f_min + s2);
+            let s = SETHARES_D_MAX / (SETHARES_S1 * f_min + SETHARES_S2);
 
             // Plomp-Levelt curve
-            let d = (-b1 * s * f_diff).exp() - (-b2 * s * f_diff).exp();
+            let d = (-SETHARES_B1 * s * f_diff).exp() - (-SETHARES_B2 * s * f_diff).exp();
             let d = d.max(0.0);
 
             let w = peaks_mag[i] * peaks_mag[j];
@@ -733,7 +734,8 @@ pub(crate) fn chords_and_dissonance(
     }
 }
 
-/// Spectral peak detection with parabolic interpolation, as the frame pass runs it.
+/// Spectral peak detection with parabolic interpolation, as the frame pass and the
+/// aggression lane run it.
 /// Collect ALL peaks, then keep top MAX_PEAKS by magnitude
 /// (matches standalone tonal::detect_spectral_peaks behavior).
 pub(crate) fn fused_spectral_peaks(
@@ -795,7 +797,6 @@ pub(crate) fn fused_hpcp_add(
     peaks_mag: &[Float],
     harmonic_weights: [Float; N_HPCP_HARMONICS],
 ) {
-    let c_ref: Float = 261.6256; // C4 reference for HPCP
     for p in 0..n_peaks {
         let pmag_sq = peaks_mag[p] * peaks_mag[p];
         for h in 0..N_HPCP_HARMONICS {
@@ -803,7 +804,7 @@ pub(crate) fn fused_hpcp_add(
             if freq < 20.0 {
                 continue;
             }
-            let semitones = 12.0 * (freq / c_ref).log2();
+            let semitones = 12.0 * (freq / C_REF).log2();
             let pitch_class = ((semitones % 12.0) + 12.0) % 12.0;
             // Distance to the rounded value, not to the wrapped bin:
             // 11.9 is 0.1 from C, not 11.9.
@@ -824,12 +825,6 @@ pub(crate) fn fused_frame_dissonance(
     peaks_freq: &[Float],
     peaks_mag: &[Float],
 ) -> Float {
-    // Sethares (1998) dissonance model constants
-    let diss_b1: Float = 3.5144;
-    let diss_b2: Float = 5.7564;
-    let diss_d_max: Float = 0.24;
-    let diss_s1: Float = 0.0207;
-    let diss_s2: Float = 18.96;
     let mut frame_diss = 0.0_f32;
     if n_peaks >= 2 {
         let mut diss_sum = 0.0_f32;
@@ -838,8 +833,8 @@ pub(crate) fn fused_frame_dissonance(
             for j in (i + 1)..n_peaks {
                 let f_min = peaks_freq[i].min(peaks_freq[j]);
                 let f_diff = (peaks_freq[i] - peaks_freq[j]).abs();
-                let s = diss_d_max / (diss_s1 * f_min + diss_s2);
-                let d = (-diss_b1 * s * f_diff).exp() - (-diss_b2 * s * f_diff).exp();
+                let s = SETHARES_D_MAX / (SETHARES_S1 * f_min + SETHARES_S2);
+                let d = (-SETHARES_B1 * s * f_diff).exp() - (-SETHARES_B2 * s * f_diff).exp();
                 let d = d.max(0.0);
                 let w = peaks_mag[i] * peaks_mag[j];
                 diss_sum += w * d;

@@ -16,7 +16,7 @@ use super::tables::analysis_tables;
 use super::track_analysis::{AnalysisProvenance, TrackAnalysis, ANALYSIS_SCHEMA_VERSION};
 use crate::core::spectrum;
 use crate::error::{Result, SonaraError};
-use crate::feature::aggression::aggression_from_frames;
+use crate::feature::aggression::{aggression_from_frames, AggressionRhythm};
 use crate::feature::chroma::chroma_series_mean;
 use crate::feature::contrast::{contrast_mean, contrast_std};
 use crate::feature::frame_stats::{
@@ -134,11 +134,7 @@ pub(crate) fn analyze_signal_inner(
         chroma_raw,
         contrast_frames,
         mut hpcp_raw,
-        aggression_crest_db,
-        aggression_dissonance,
-        aggression_high_energy_ratio,
-        aggression_high_flatness,
-        aggression_peak_ratio,
+        aggression_frames,
         wants_spectral_shape,
         wants_spectral_texture,
         wants_tuning,
@@ -588,21 +584,21 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    let aggression_analysis = aggression_from_frames(
-        wants_aggression,
-        &aggression_crest_db,
-        &aggression_dissonance,
-        &aggression_high_energy_ratio,
-        &aggression_high_flatness,
-        &aggression_peak_ratio,
-        &oenv_padded,
-        duration_sec,
-        &range_free_beats,
-        bpm_raw,
-        onset_density,
-        &beats,
-        danceability,
-    )?;
+    let aggression_analysis = match &aggression_frames {
+        Some(frames) => Some(aggression_from_frames(
+            frames,
+            &oenv_padded,
+            duration_sec,
+            &AggressionRhythm {
+                beats: &beats,
+                range_free_beats: range_free_beats.as_deref(),
+                bpm_raw,
+                onset_density,
+                danceability,
+            },
+        )?),
+        None => None,
+    };
 
     // --- fingerprint ---
     // Opt-in (see FEATURE_REGISTRY): runs only in Full mode or when the caller

@@ -9,7 +9,7 @@ use super::config::AnalysisConfig;
 use super::pipeline::{HOP_LENGTH, N_BINS, N_FFT, N_MELS, PARALLEL_THRESHOLD};
 use super::tables::AnalysisTables;
 use crate::core::fft;
-use crate::feature::aggression::aggression_frame_crest_db;
+use crate::feature::aggression::{aggression_frame_crest_db, AggressionFrames};
 use crate::feature::chroma::frame_chroma;
 use crate::feature::contrast::{frame_contrast, N_CONTRAST_BANDS};
 use crate::feature::frame_basics::{
@@ -68,11 +68,8 @@ pub(crate) struct FramePass {
     pub(crate) chroma_raw: Array2<Float>,
     pub(crate) contrast_frames: Array2<Float>,
     pub(crate) hpcp_raw: Array2<Float>,
-    pub(crate) aggression_crest_db: Option<Vec<Float>>,
-    pub(crate) aggression_dissonance: Option<Vec<Float>>,
-    pub(crate) aggression_high_energy_ratio: Option<Vec<Float>>,
-    pub(crate) aggression_high_flatness: Option<Vec<Float>>,
-    pub(crate) aggression_peak_ratio: Option<Vec<Float>>,
+    /// Present exactly when the aggression components are requested.
+    pub(crate) aggression_frames: Option<AggressionFrames>,
     pub(crate) wants_spectral_shape: bool,
     pub(crate) wants_spectral_texture: bool,
     pub(crate) wants_tuning: bool,
@@ -143,11 +140,7 @@ pub(crate) fn frame_pass(
         Array2::zeros((0, 0))
     };
     // Fused contrast + dissonance accumulators
-    let mut aggression_crest_db = wants_aggression.then(|| vec![0.0; n_frames]);
-    let mut aggression_dissonance = wants_aggression.then(|| vec![0.0; n_frames]);
-    let mut aggression_high_energy_ratio = wants_aggression.then(|| vec![0.0; n_frames]);
-    let mut aggression_high_flatness = wants_aggression.then(|| vec![0.0; n_frames]);
-    let mut aggression_peak_ratio = wants_aggression.then(|| vec![0.0; n_frames]);
+    let mut aggression_frames = wants_aggression.then(|| AggressionFrames::zeros(n_frames));
 
     let wants_spectral_shape = extended && config.wants("spectral_shape");
     let shape_bands = if wants_spectral_shape {
@@ -193,8 +186,11 @@ pub(crate) fn frame_pass(
 
         let rms = frame_rms(y_padded, start, n_fft);
 
-        let aggression_crest_db =
-            aggression_frame_crest_db(wants_aggression, y_padded, start, n_fft, rms);
+        let aggression_crest_db = if wants_aggression {
+            aggression_frame_crest_db(y_padded, start, n_fft, rms)
+        } else {
+            0.0
+        };
         let (
             bandwidth,
             rolloff,
@@ -368,12 +364,12 @@ pub(crate) fn frame_pass(
             for (sum, v) in tuning_sum.iter_mut().zip(fr.tuning) {
                 *sum += v;
             }
-            if wants_aggression {
-                aggression_crest_db.as_mut().unwrap()[t] = fr.aggression_crest_db;
-                aggression_dissonance.as_mut().unwrap()[t] = fr.dissonance;
-                aggression_high_energy_ratio.as_mut().unwrap()[t] = fr.aggression_high_energy_ratio;
-                aggression_high_flatness.as_mut().unwrap()[t] = fr.aggression_high_flatness;
-                aggression_peak_ratio.as_mut().unwrap()[t] = fr.aggression_peak_ratio;
+            if let Some(frames) = aggression_frames.as_mut() {
+                frames.crest_db[t] = fr.aggression_crest_db;
+                frames.dissonance[t] = fr.dissonance;
+                frames.high_energy_ratio[t] = fr.aggression_high_energy_ratio;
+                frames.high_flatness[t] = fr.aggression_high_flatness;
+                frames.peak_ratio[t] = fr.aggression_peak_ratio;
             }
             for (m, val) in fr.mel_col.into_iter().enumerate() {
                 mel_spec[(m, t)] = val;
@@ -443,11 +439,7 @@ pub(crate) fn frame_pass(
         chroma_raw,
         contrast_frames,
         hpcp_raw,
-        aggression_crest_db,
-        aggression_dissonance,
-        aggression_high_energy_ratio,
-        aggression_high_flatness,
-        aggression_peak_ratio,
+        aggression_frames,
         wants_spectral_shape,
         wants_spectral_texture,
         wants_tuning,

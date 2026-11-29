@@ -304,7 +304,7 @@ pub(crate) fn analyze_canonical_aggression(
         ));
     }
     validated_zero_crossing_rate(canonical)?;
-    aggression_dsp::analyze_signal(canonical)
+    aggression_dsp::aggression_canonical_lane(canonical)
 }
 
 /// Analyze multiple files in parallel.

@@ -1,15 +1,19 @@
 //! The aggression components and the canonical-rate DSP that measures them.
 //!
-//! This deliberately mirrors the arithmetic of the generic fused analyzer for
-//! the component inputs while omitting public products the caller will discard.
+//! Two routes fill the same five per-frame series ([`AggressionFrames`]) and hand them to
+//! the same track-level function. At an analysis rate of 22 050 Hz the fused frame pass
+//! (`analyze/frame_pass.rs`) fills them; at any other rate `aggression_canonical_lane`
+//! below runs its own frame loop on the signal resampled to 22 050 Hz (the routing is in
+//! `analyze/input.rs`), computing only what the components read.
 //!
-//! Where the pieces are. Per frame: `aggression_frame_crest_db` here; the high-band energy
-//! ratio, the high-band flatness and the peak ratio inside
+//! Where the pieces are. Per frame, shared by both routes: `aggression_frame_crest_db`
+//! here; the peaks in `tonal::fused_spectral_peaks` and the dissonance over them in
+//! `tonal::fused_frame_dissonance`. Per frame, written twice: the high-band energy ratio,
+//! the high-band flatness and the peak ratio — the fused pass measures them inside
 //! `frame_bandwidth_rolloff_flatness` (`feature/frame_basics.rs`: they share its loop over
-//! the bins); the dissonance in `tonal::fused_frame_dissonance`. Per track:
-//! `aggression_from_frames` here, then `AggressionEvidence::components`. When the analysis
-//! rate is not 22 050 Hz, the components are measured by the separate lane `analyze_signal`
-//! below on the signal resampled to 22 050 Hz (the routing is in `analyze/input.rs`).
+//! the bins with the flatness), the lane in its own loop over the bins; the two must stay
+//! the same arithmetic. Per track, shared: `aggression_from_frames` here, then
+//! `AggressionEvidence::components`.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -29,8 +33,6 @@ use crate::util::utils;
 
 /// Sample rate at which the aggression components are measured.
 pub(crate) const AGGRESSION_SAMPLE_RATE: u32 = 22_050;
-
-const MAX_PEAKS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct AggressionAnalysis {
@@ -128,9 +130,6 @@ struct AggressionScratch {
     fft_output: Vec<num_complex::Complex<Float>>,
     power: Vec<Float>,
     magnitude: Vec<Float>,
-    peak_frequencies: Vec<Float>,
-    peak_magnitudes: Vec<Float>,
-    peak_indices: Vec<usize>,
 }
 
 impl AggressionScratch {
@@ -140,9 +139,6 @@ impl AggressionScratch {
             fft_output: vec![num_complex::Complex::new(0.0, 0.0); N_BINS],
             power: vec![0.0; N_BINS],
             magnitude: vec![0.0; N_BINS],
-            peak_frequencies: Vec::with_capacity(MAX_PEAKS * 2),
-            peak_magnitudes: Vec::with_capacity(MAX_PEAKS * 2),
-            peak_indices: Vec::with_capacity(MAX_PEAKS * 2),
         }
     }
 }
@@ -158,6 +154,41 @@ struct AggressionFrame {
     high_energy_ratio: Float,
     high_flatness: Float,
     peak_ratio: Float,
+}
+
+/// The five per-frame series the aggression components are assembled from, one value per
+/// frame each.
+pub(crate) struct AggressionFrames {
+    pub(crate) crest_db: Vec<Float>,
+    pub(crate) dissonance: Vec<Float>,
+    pub(crate) high_energy_ratio: Vec<Float>,
+    pub(crate) high_flatness: Vec<Float>,
+    pub(crate) peak_ratio: Vec<Float>,
+}
+
+impl AggressionFrames {
+    pub(crate) fn zeros(n_frames: usize) -> Self {
+        Self {
+            crest_db: vec![0.0; n_frames],
+            dissonance: vec![0.0; n_frames],
+            high_energy_ratio: vec![0.0; n_frames],
+            high_flatness: vec![0.0; n_frames],
+            peak_ratio: vec![0.0; n_frames],
+        }
+    }
+}
+
+/// The beats, tempo, onset density and danceability the rhythm component reads.
+pub(crate) struct AggressionRhythm<'a> {
+    /// The caller's beats, read when `range_free_beats` is `None`.
+    pub(crate) beats: &'a [usize],
+    /// Beats tracked without a BPM range, when the caller's were tracked with one.
+    pub(crate) range_free_beats: Option<&'a [usize]>,
+    /// Tempo before the BPM-range fold; read only with `range_free_beats`.
+    pub(crate) bpm_raw: Float,
+    pub(crate) onset_density: Float,
+    /// The caller's danceability, read when `range_free_beats` is `None`.
+    pub(crate) danceability: Option<Float>,
 }
 
 fn cache() -> &'static AggressionCache {
@@ -186,7 +217,10 @@ fn cache() -> &'static AggressionCache {
     })
 }
 
-pub(crate) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnalysis> {
+/// The aggression components of a mono signal at [`AGGRESSION_SAMPLE_RATE`]: the route for
+/// analyses at any other rate. Its frame loop computes only the mel spectrum and the five
+/// series of [`AggressionFrames`]; the beats and onsets are tracked without a BPM range.
+pub(crate) fn aggression_canonical_lane(y: ArrayView1<'_, Float>) -> Result<AggressionAnalysis> {
     let (_active, may_parallelize) = ActiveAnalysis::enter();
     let cache = cache();
     let sample_rate = AGGRESSION_SAMPLE_RATE;
@@ -226,14 +260,9 @@ pub(crate) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnaly
             sum_squared += samples[start + index] * samples[start + index];
         }
         let rms = (sum_squared / N_FFT as Float).sqrt();
-        const EPSILON: Float = 1.0e-12;
-        let peak = samples[start..start + N_FFT]
-            .iter()
-            .copied()
-            .map(Float::abs)
-            .fold(0.0, Float::max);
-        let crest_db = 20.0 * ((peak + EPSILON) / (rms + EPSILON)).log10();
+        let crest_db = aggression_frame_crest_db(samples, start, N_FFT, rms);
 
+        const EPSILON: Float = 1.0e-12;
         let minimum_power: Float = 1.0e-10;
         let mut total = 0.0;
         let mut high_total = 0.0;
@@ -275,72 +304,9 @@ pub(crate) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnaly
             sum
         });
 
-        scratch.peak_frequencies.clear();
-        scratch.peak_magnitudes.clear();
-        for index in 1..N_BINS - 1 {
-            if scratch.magnitude[index] <= scratch.magnitude[index - 1]
-                || scratch.magnitude[index] <= scratch.magnitude[index + 1]
-            {
-                continue;
-            }
-            if frequencies[index] < 40.0 || frequencies[index] > 5_000.0 {
-                continue;
-            }
-            let alpha = scratch.magnitude[index - 1];
-            let beta = scratch.magnitude[index];
-            let gamma = scratch.magnitude[index + 1];
-            let denominator = alpha - 2.0 * beta + gamma;
-            let (frequency, peak_magnitude) = if denominator.abs() > 1.0e-10 {
-                let interpolation = 0.5 * (alpha - gamma) / denominator;
-                let fractional_bin = index as Float + interpolation;
-                let frequency = if fractional_bin >= 0.0 && (fractional_bin as usize) < N_BINS - 1 {
-                    let lower = fractional_bin as usize;
-                    let fraction = fractional_bin - lower as Float;
-                    frequencies[lower] * (1.0 - fraction) + frequencies[lower + 1] * fraction
-                } else {
-                    frequencies[index]
-                };
-                (frequency, beta - 0.25 * (alpha - gamma) * interpolation)
-            } else {
-                (frequencies[index], beta)
-            };
-            scratch.peak_frequencies.push(frequency);
-            scratch.peak_magnitudes.push(peak_magnitude);
-        }
-        scratch.peak_indices.clear();
-        scratch
-            .peak_indices
-            .extend(0..scratch.peak_frequencies.len());
-        scratch.peak_indices.sort_unstable_by(|&left, &right| {
-            scratch.peak_magnitudes[right].total_cmp(&scratch.peak_magnitudes[left])
-        });
-        scratch.peak_indices.truncate(MAX_PEAKS);
-
-        let mut dissonance = 0.0;
-        if scratch.peak_indices.len() >= 2 {
-            let mut dissonance_sum = 0.0;
-            let mut weight_sum = 0.0;
-            for left in 0..scratch.peak_indices.len() {
-                for right in left + 1..scratch.peak_indices.len() {
-                    let left_index = scratch.peak_indices[left];
-                    let right_index = scratch.peak_indices[right];
-                    let left_frequency = scratch.peak_frequencies[left_index];
-                    let right_frequency = scratch.peak_frequencies[right_index];
-                    let minimum_frequency = left_frequency.min(right_frequency);
-                    let frequency_difference = (left_frequency - right_frequency).abs();
-                    let scale = 0.24 / (0.0207 * minimum_frequency + 18.96);
-                    let roughness = (-3.5144 * scale * frequency_difference).exp()
-                        - (-5.7564 * scale * frequency_difference).exp();
-                    let weight =
-                        scratch.peak_magnitudes[left_index] * scratch.peak_magnitudes[right_index];
-                    dissonance_sum += weight * roughness.max(0.0);
-                    weight_sum += weight;
-                }
-            }
-            if weight_sum > 0.0 {
-                dissonance = (dissonance_sum / weight_sum).clamp(0.0, 1.0);
-            }
-        }
+        let (peaks_freq, peaks_mag, n_peaks) =
+            crate::tonal::fused_spectral_peaks(&scratch.magnitude, frequencies, N_BINS);
+        let dissonance = crate::tonal::fused_frame_dissonance(n_peaks, &peaks_freq, &peaks_mag);
 
         AggressionFrame {
             mel,
@@ -370,17 +336,13 @@ pub(crate) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnaly
     };
 
     let mut mel_spectrogram = Array2::<Float>::zeros((N_MELS, frame_count));
-    let mut dissonance = vec![0.0; frame_count];
-    let mut crest = vec![0.0; frame_count];
-    let mut high_energy = vec![0.0; frame_count];
-    let mut high_flatness = vec![0.0; frame_count];
-    let mut peak_ratio = vec![0.0; frame_count];
+    let mut series = AggressionFrames::zeros(frame_count);
     for (frame_index, frame) in frames.into_iter().enumerate() {
-        dissonance[frame_index] = frame.dissonance;
-        crest[frame_index] = frame.crest_db;
-        high_energy[frame_index] = frame.high_energy_ratio;
-        high_flatness[frame_index] = frame.high_flatness;
-        peak_ratio[frame_index] = frame.peak_ratio;
+        series.dissonance[frame_index] = frame.dissonance;
+        series.crest_db[frame_index] = frame.crest_db;
+        series.high_energy_ratio[frame_index] = frame.high_energy_ratio;
+        series.high_flatness[frame_index] = frame.high_flatness;
+        series.peak_ratio[frame_index] = frame.peak_ratio;
         for (mel_index, value) in frame.mel.into_iter().enumerate() {
             mel_spectrogram[(mel_index, frame_index)] = value;
         }
@@ -420,43 +382,21 @@ pub(crate) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnaly
         0,
     )?;
 
-    let onset_density_embedding = onset_frames.len() as Float / duration_sec;
-    let danceability = perceptual::danceability_heuristic(bpm, &beats, onset_density_embedding);
+    let onset_density = onset_frames.len() as Float / duration_sec;
+    let danceability = perceptual::danceability_heuristic(bpm, &beats, onset_density);
 
-    let onset_p90 = aggression_quantile(padded_onset.as_slice().unwrap(), 0.90);
-    let onset_normalized = padded_onset
-        .iter()
-        .map(|value| (value / onset_p90.max(1.0e-12)).clamp(0.0, 4.0))
-        .collect::<Vec<_>>();
-    let onset_sorted = aggression_sorted(&onset_normalized);
-    let onset_p50 = aggression_quantile_sorted(&onset_sorted, 0.50);
-    let onset_threshold = (onset_p50 + 0.25).max(0.30);
-    let aggression_onsets = onset_normalized
-        .iter()
-        .enumerate()
-        .filter_map(|(index, value)| (*value >= onset_threshold).then_some(index))
-        .collect::<Vec<_>>();
-    let aggression_onset_density = aggression_onsets.len() as Float / duration_sec;
-    let peak_sorted = aggression_sorted(&peak_ratio);
-    let peak_p50 = aggression_quantile_sorted(&peak_sorted, 0.50);
-    let high_flatness_sorted = aggression_sorted(&high_flatness);
-    let high_flatness_p50 = aggression_quantile_sorted(&high_flatness_sorted, 0.50);
-    let crest_sorted = aggression_sorted(&crest);
-    let dissonance_sorted = aggression_sorted(&aggression_evenly_sample(&dissonance, 48));
-    let high_energy_sorted = aggression_sorted(&high_energy);
-
-    components_from_evidence(&AggressionEvidence {
-        crest_p50: aggression_quantile_sorted(&crest_sorted, 0.50),
-        dissonance_p90: aggression_quantile_sorted(&dissonance_sorted, 0.90),
-        onset_density_embedding,
-        danceability,
-        grid_regularity: aggression_grid_regularity(&beats),
-        high_energy_p50: aggression_quantile_sorted(&high_energy_sorted, 0.50),
-        high_flatness_p50,
-        onset_density: aggression_onset_density,
-        onset_strength_p50: onset_p50,
-        spectral_peak_ratio: peak_p50,
-    })
+    aggression_from_frames(
+        &series,
+        &padded_onset,
+        duration_sec,
+        &AggressionRhythm {
+            beats: &beats,
+            range_free_beats: None,
+            bpm_raw: tempo.tempo_raw,
+            onset_density,
+            danceability: Some(danceability),
+        },
+    )
 }
 
 fn aggression_quantile(values: &[Float], fraction: Float) -> Float {
@@ -522,100 +462,74 @@ fn aggression_grid_regularity(beats: &[usize]) -> Float {
     (1.0 - variance.sqrt() / mean).clamp(0.0, 1.0)
 }
 
-/// The aggression components from what the fused pass measured per frame and per track.
-#[allow(clippy::too_many_arguments, clippy::ptr_arg)]
+/// The aggression components from the per-frame series, the onset envelope `oenv_padded`
+/// and the rhythm inputs of one track. Both routes end here.
 pub(crate) fn aggression_from_frames(
-    wants_aggression: bool,
-    aggression_crest_db: &Option<Vec<Float>>,
-    aggression_dissonance: &Option<Vec<Float>>,
-    aggression_high_energy_ratio: &Option<Vec<Float>>,
-    aggression_high_flatness: &Option<Vec<Float>>,
-    aggression_peak_ratio: &Option<Vec<Float>>,
+    frames: &AggressionFrames,
     oenv_padded: &Array1<Float>,
     duration_sec: Float,
-    range_free_beats: &Option<Vec<usize>>,
-    bpm_raw: Float,
-    onset_density: Float,
-    beats: &Vec<usize>,
-    danceability: Option<Float>,
-) -> Result<Option<AggressionAnalysis>> {
-    let aggression_analysis = if wants_aggression {
-        let crest = aggression_crest_db.as_deref().unwrap();
-        let diss = aggression_dissonance.as_deref().unwrap();
-        let high_energy = aggression_high_energy_ratio.as_deref().unwrap();
-        let high_flatness = aggression_high_flatness.as_deref().unwrap();
-        let peak_ratio = aggression_peak_ratio.as_deref().unwrap();
-
-        let onset_p90 = aggression_quantile(oenv_padded.as_slice().unwrap(), 0.90);
-        let onset_norm = oenv_padded
-            .iter()
-            .map(|value| (value / onset_p90.max(1.0e-12)).clamp(0.0, 4.0))
-            .collect::<Vec<_>>();
-        let onset_sorted = aggression_sorted(&onset_norm);
-        let onset_p50 = aggression_quantile_sorted(&onset_sorted, 0.50);
-        let onset_threshold = (onset_p50 + 0.25).max(0.30);
-        let aggression_onsets = onset_norm
-            .iter()
-            .enumerate()
-            .filter_map(|(index, value)| (*value >= onset_threshold).then_some(index))
-            .collect::<Vec<_>>();
-        let aggression_onset_density = aggression_onsets.len() as Float / duration_sec;
-        let peak_sorted = aggression_sorted(peak_ratio);
-        let peak_p50 = aggression_quantile_sorted(&peak_sorted, 0.50);
-        let high_flatness_sorted = aggression_sorted(high_flatness);
-        let high_flatness_p50 = aggression_quantile_sorted(&high_flatness_sorted, 0.50);
-        // With a range, read the tempo and beats a range-free call reports, as the
-        // canonical lane does; without one they are the pipeline's own.
-        let (aggression_beats, aggression_danceability) = match range_free_beats.as_deref() {
-            Some(free) => {
-                let free_bpm = bpm_raw.clamp(30.0, 320.0);
-                let dance = perceptual::danceability_heuristic(free_bpm, free, onset_density);
-                (free, dance)
-            }
-            None => (beats.as_slice(), danceability.unwrap_or(0.5)),
-        };
-        let crest_sorted = aggression_sorted(crest);
-        let diss_sorted = aggression_sorted(&aggression_evenly_sample(diss, 48));
-        let high_energy_sorted = aggression_sorted(high_energy);
-        Some(components_from_evidence(
-            &AggressionEvidence {
-                crest_p50: aggression_quantile_sorted(&crest_sorted, 0.50),
-                dissonance_p90: aggression_quantile_sorted(&diss_sorted, 0.90),
-                onset_density_embedding: onset_density,
-                danceability: aggression_danceability,
-                grid_regularity: aggression_grid_regularity(aggression_beats),
-                high_energy_p50: aggression_quantile_sorted(&high_energy_sorted, 0.50),
-                high_flatness_p50,
-                onset_density: aggression_onset_density,
-                onset_strength_p50: onset_p50,
-                spectral_peak_ratio: peak_p50,
-            },
-        )?)
-    } else {
-        None
+    rhythm: &AggressionRhythm<'_>,
+) -> Result<AggressionAnalysis> {
+    let onset_p90 = aggression_quantile(oenv_padded.as_slice().unwrap(), 0.90);
+    let onset_norm = oenv_padded
+        .iter()
+        .map(|value| (value / onset_p90.max(1.0e-12)).clamp(0.0, 4.0))
+        .collect::<Vec<_>>();
+    let onset_sorted = aggression_sorted(&onset_norm);
+    let onset_p50 = aggression_quantile_sorted(&onset_sorted, 0.50);
+    let onset_threshold = (onset_p50 + 0.25).max(0.30);
+    let aggression_onsets = onset_norm
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| (*value >= onset_threshold).then_some(index))
+        .collect::<Vec<_>>();
+    let aggression_onset_density = aggression_onsets.len() as Float / duration_sec;
+    let peak_sorted = aggression_sorted(&frames.peak_ratio);
+    let peak_p50 = aggression_quantile_sorted(&peak_sorted, 0.50);
+    let high_flatness_sorted = aggression_sorted(&frames.high_flatness);
+    let high_flatness_p50 = aggression_quantile_sorted(&high_flatness_sorted, 0.50);
+    // With range-free beats, read them and the tempo that call reports; without them the
+    // beats and the danceability are the caller's own (the canonical lane tracks without
+    // a range, so its own are range-free already).
+    let (aggression_beats, aggression_danceability) = match rhythm.range_free_beats {
+        Some(free) => {
+            let free_bpm = rhythm.bpm_raw.clamp(30.0, 320.0);
+            let dance = perceptual::danceability_heuristic(free_bpm, free, rhythm.onset_density);
+            (free, dance)
+        }
+        None => (rhythm.beats, rhythm.danceability.unwrap_or(0.5)),
     };
-    Ok(aggression_analysis)
+    let crest_sorted = aggression_sorted(&frames.crest_db);
+    let diss_sorted = aggression_sorted(&aggression_evenly_sample(&frames.dissonance, 48));
+    let high_energy_sorted = aggression_sorted(&frames.high_energy_ratio);
+    components_from_evidence(&AggressionEvidence {
+        crest_p50: aggression_quantile_sorted(&crest_sorted, 0.50),
+        dissonance_p90: aggression_quantile_sorted(&diss_sorted, 0.90),
+        onset_density_embedding: rhythm.onset_density,
+        danceability: aggression_danceability,
+        grid_regularity: aggression_grid_regularity(aggression_beats),
+        high_energy_p50: aggression_quantile_sorted(&high_energy_sorted, 0.50),
+        high_flatness_p50,
+        onset_density: aggression_onset_density,
+        onset_strength_p50: onset_p50,
+        spectral_peak_ratio: peak_p50,
+    })
 }
 
 /// Crest factor of one frame in dB, measured only for the aggression components.
 pub(crate) fn aggression_frame_crest_db(
-    wants_aggression: bool,
     y_raw: &[Float],
     start: usize,
     n_fft: usize,
     rms: Float,
 ) -> Float {
-    if wants_aggression {
-        const EPS: Float = 1.0e-12;
-        let peak = y_raw[start..start + n_fft]
-            .iter()
-            .copied()
-            .map(Float::abs)
-            .fold(0.0, Float::max);
-        20.0 * ((peak + EPS) / (rms + EPS)).log10()
-    } else {
-        0.0
-    }
+    const EPS: Float = 1.0e-12;
+    let peak = y_raw[start..start + n_fft]
+        .iter()
+        .copied()
+        .map(Float::abs)
+        .fold(0.0, Float::max);
+    20.0 * ((peak + EPS) / (rms + EPS)).log10()
 }
 
 #[cfg(test)]
