@@ -1,6 +1,6 @@
 [package]
 name = "sonara-python"
-version = "0.3.7"
+version = "0.3.8-dev1"
 edition = "2021"
 
 [lib]

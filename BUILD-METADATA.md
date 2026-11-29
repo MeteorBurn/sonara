@@ -1,3 +1,38 @@
+# MeteorBurn SONARA 0.3.8.dev1 development build
+
+- Build date: 2026-11-29. A local build of branch `dev-mir`. It has no GitHub tag or release and is not on PyPI or crates.io.
+- Package version: `0.3.8.dev1` in `pyproject.toml`; `sonara/Cargo.toml`, `sonara-python/Cargo.toml` and `Cargo.lock` spell the same version `0.3.8-dev1`, as Cargo requires. `sonara.__version__` reads `0.3.8-dev1`.
+- `ANALYSIS_SCHEMA_VERSION` is `8`, `SIMILARITY_VERSION` `2`, `FINGERPRINT_VERSION` `1`.
+- Wheel source: the commit that adds this section, whose parent is `9e714ba`. Of the wheel's inputs it changes only the version lines in the two `Cargo.toml` files and `Cargo.lock`, and `README.md` (the package description). No library code differs from `9e714ba`.
+- Last published fork release: `v0.3.7-bpm-precision-20261005`, recorded below.
+
+## What this build contains
+
+Everything under "Unreleased" in [CHANGELOG.md](CHANGELOG.md), on top of the 0.3.7 release: analysis schema 8, EBU R128 loudness measured on the input's channels, 54 new result fields (frame statistics, `spectral_shape`, `spectral_texture`, `mel_bands`, `tuning`, `rhythm_levels`, `hpss`, `stereo_field`, `native_dynamics`, `amplitude_envelope`, `loudness_short_term_max_db`, `native_sample_rate`, `native_channels`) and the removal of `rhythmic_regularity` and `onset_bands` (6 fields). [docs/consumer-contract.md](docs/consumer-contract.md) defines the fields.
+
+## Build artifact
+
+| Asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `sonara-0.3.8.dev1-cp310-abi3-win_amd64.whl` | 2,504,045 | `9b6a64ed6c87c8732790fd66dfe6f2c0e16105beb0610829c526a3eec9e99174` |
+
+- The wheel supports Windows x64 and CPython 3.10+ (abi3). Its metadata reads `Version: 0.3.8.dev1`, `Requires-Python: >=3.10`, `numpy>=1.23,<3`.
+- The native module inside the wheel is 6,252,032 bytes, SHA-256 `4167520806d1cb142258df1dd2f7705884131064b23887764aae7a42bb86ed08`.
+- Built with `maturin build --release --locked`. Toolchain: Rust/Cargo 1.97.1, Maturin 1.16.0, Python 3.13.5, target `x86_64-pc-windows-msvc`. Release profile: `opt-level = 3`, fat LTO, one codegen unit.
+- Decoder overlay as in the 0.3.7 release: Symphonia exactly `0.6.1`, vendored Hound `3.5.1` (`cargo tree --locked -p sonara`).
+- No `.rlib` and no sdist were built.
+
+## Verification on 2026-11-29
+
+| Check | Result |
+| --- | --- |
+| `python scripts/run_gate.py` on this source | Passed: core tests in both build configurations, bindings build with the same command line and profile as the wheel, Python suites, fidelity gates |
+| 60-track value snapshot in `playlist`, `full` and an explicit feature list | Identical on 60 of 60 tracks in all three; run on `9e714ba`, before the version lines changed |
+| `cargo tree --locked -p sonara` | No `pyo3` or `numpy` in the core crate; `ferricml` and `sha2` only with `--features aggression` |
+| The wheel itself | Read as an archive (metadata, tag, native module); not installed and not run |
+
+---
+
 # MeteorBurn SONARA 0.3.7 release: precise BPM and beat grid
 
 - Release date: 2026-10-05.

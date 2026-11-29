@@ -18,42 +18,106 @@ All notable changes to sonara are documented in this file.
   with more channels than samples raises `ValueError`. `native_dynamics`,
   `amplitude_envelope` and `stereo_field` are computed for signals as for
   files; only `tags` stays file-only.
-- **Loudness is one standard measurement.** `loudness_lufs` is the gated
+- **Loudness is the EBU R128 measurement.** `loudness_lufs` is the gated
   integrated loudness of ITU-R BS.1770-5 / EBU Tech 3341, measured on the
   channels at their own rate; it was an ungated measurement of the mono mix at
   the analysis rate. It reads `-70.0` for digital silence and for a signal
   under 400 ms. The `loudness` group (`true_peak_db`, `replaygain_db`,
-  `loudness_curve`, `loudness_momentary_max_db`, `loudness_range_lu`) comes
-  from the same measurement, and a key of the group is absent when its value
-  is undefined. With more than six channels the loudness is measured on the
-  mono mix as one channel. `augment_analysis` with `loudness` rewrites
-  `loudness_lufs` together with the group. Stored values of these fields and of dimension 39
-  of `embedding` differ from a fresh run; `ANALYSIS_SCHEMA_VERSION` and
-  `SIMILARITY_VERSION` are unchanged.
+  `loudness_curve`, `loudness_momentary_max_db`, `loudness_short_term_max_db`,
+  `loudness_range_lu`) comes from the same measurement, and a key of the group
+  is absent when its value is undefined. With more than six channels the
+  loudness is measured on the mono mix as one channel. `augment_analysis` with
+  `loudness` rewrites `loudness_lufs` together with the group.
+- **Analysis schema 8** (`ANALYSIS_SCHEMA_VERSION` moves from `7` to `8`;
+  `SIMILARITY_VERSION` stays `2`). Field meanings and units are unchanged
+  except for `time_signature`, but these stored schema-7 values differ from a
+  fresh run: the chord fields (`chord_sequence`, `chord_events`,
+  `chord_change_rate`, `predominant_chord`); `loudness_lufs` and
+  `replaygain_db`; `spectral_flatness_*` and `spectral_contrast_*`, which cover
+  the sounding frames only, and with them `acousticness` and the built-in
+  `vocalness` / `instrumentalness`; `embedding` dimensions 25-30, 34, 39 and
+  42; `downbeats`, which always use a 4-beat bar; `time_signature`, which
+  answers only `"4/4"`, `"3/4"` or `"N/A"`, with `time_signature_confidence`;
+  `tempo_curve`, `tempo_variability` and `grid_stability`, measured between
+  sub-frame beat positions; the scores in `bpm_candidates` and
+  `bpm_confidence`. `augment_analysis` rejects a schema-7 record.
+  [docs/consumer-contract.md](docs/consumer-contract.md) has the details.
+- **`full` mode computes every registered feature**, the opt-in ones included;
+  `compact` and `playlist` leave the opt-in ones out. `rhythm_levels` is part
+  of `playlist` and `full`. A `features=[...]` list still replaces the mode.
+- **Python input is checked.** `analyze_signal` and
+  `analyze_aggression_signal` take floating-point samples only and raise
+  `TypeError` otherwise (integer PCM used to come out about 90 dB too loud).
+  `similarity` and `embedding_distance` raise `ValueError` for vectors of
+  different lengths or with a non-finite component. `load` with `mono=False`
+  is an error for a multi-channel file.
 
 ### Added
 
-- `loudness_short_term_max_db` in the `loudness` group: the maximum short-term
-  (3 s) loudness.
-- `native_channels`, the number of channels the channel features were measured
-  on. It and `native_sample_rate` are part of every result.
+- **EBU R128 loudness on the channels**, in the `loudness` group (`full` mode
+  or `features=["loudness"]`): integrated loudness (`loudness_lufs`), true peak
+  (`true_peak_db`), momentary and short-term maxima
+  (`loudness_momentary_max_db`, `loudness_short_term_max_db`), loudness range
+  (`loudness_range_lu`) and the short-term curve (`loudness_curve`).
+  `loudness_short_term_max_db` is a new key.
+- `native_sample_rate` and `native_channels`, the rate and the number of
+  channels the channel features were measured on. Both are part of every
+  result.
+- `native_dynamics` (`full` mode or by name): `sample_peak_dbfs`,
+  `crest_factor_db`, `crest_factor_frame_mean_db`.
+- `amplitude_envelope` (`full` mode or by name): `amplitude_envelope`,
+  `amplitude_envelope_hop_sec`, `amplitude_envelope_frame_sec`.
+- `stereo_field` (`full` mode or by name): `stereo_side_ratio`,
+  `stereo_side_ratio_low`, `stereo_correlation_mean`, `stereo_correlation_p05`.
+- Frame statistics, returned with their base feature:
+  `rms_{std,delta_mean,iqr,p10,p90}`, `zero_crossing_rate_std`,
+  `spectral_centroid_{std,delta_mean,iqr}`,
+  `spectral_bandwidth_{std,delta_mean}`, `spectral_rolloff_{std,p10,p90}`,
+  `spectral_flatness_{std,iqr,p10,p90}`, `spectral_contrast_std`,
+  `mfcc_{std,delta_mean}`, `chroma_{std,delta_mean}`.
+- `spectral_shape` (`playlist` and `full`): `spectral_skewness_mean`,
+  `spectral_kurtosis_excess_mean`, `spectral_slope_db_per_octave_mean`,
+  `spectral_decrease_mean`.
+- `spectral_texture` (`playlist` and `full`): `spectral_flux_mean`,
+  `spectral_flux_std`, `spectral_crest_mean`, `spectral_entropy_mean`,
+  `spectral_irregularity_mean`.
+- `mel_bands` (`playlist` and `full`): `mel_bands_mean`, `mel_bands_std`,
+  `mel_bands_floor_db`.
+- `tuning` (`playlist` and `full`): `tuning_offset_cents`,
+  `tuning_confidence`.
+- `rhythm_levels` (`playlist` and `full`): `rhythm_level_double_ratio`,
+  `rhythm_level_one_and_half_ratio`, `rhythm_level_confidence`.
+- `hpss` (`full` mode or by name): `hpss_percussive_ratio`.
 
 ### Removed
 
-- The `ebur128` feature and its keys: `ebur128_integrated_lufs` (read
-  `loudness_lufs`), `ebur128_momentary_max_lufs` (`loudness_momentary_max_db`),
-  `ebur128_short_term_max_lufs` (`loudness_short_term_max_db`),
-  `ebur128_range_lu` (`loudness_range_lu`) and `ebur128_true_peak_dbtp`
-  (`true_peak_db`).
 - Rust: `perceptual::loudness_lufs` and, in `loudness_ext`, `loudness_metrics`,
   `LoudnessMetrics`, `loudness_curve`, `loudness_momentary_max_db` and
-  `loudness_range_lu`. `native_dynamics::ebur128` is the loudness measurement.
+  `loudness_range_lu`. `native_dynamics::ebur128` is the loudness measurement
+  that replaces them; the result keys keep their names.
 - The `rhythmic_regularity` and `onset_bands` features and their keys:
   `rhythmic_regularity`, `rhythmic_regularity_label`,
   `rhythmic_regularity_confidence`, `rhythmic_regularity_candidates`,
   `onset_strength_bands` and `onset_band_edges_hz`; and the standalone
   `onset_strength_bands()` function. Either name in `features=[...]` is an
   unknown feature name. No other output changes.
+
+### Fixed
+
+- A panic or a bad file fails that file only, not the whole `analyze_batch`
+  call. Non-finite samples are rejected before resampling.
+- Bad settings fail once, before any file is read: an unknown feature name, an
+  invalid tempo range or a model built for another embedding version raises
+  one `ValueError`.
+- Single Python calls (`analyze_file`, `analyze_signal`, `augment_analysis`,
+  the aggression entry points, `load`) release the GIL while the Rust code
+  runs.
+- `import sonara` no longer imports matplotlib; `sonara.display` loads on
+  first use.
+- A genre or vocalness model file nested deeper than 128 levels is a model
+  error instead of a crash.
+- Memory: loading no longer keeps spare copies of the audio. The peak working
+  set on a 30-minute stereo 44.1 kHz file is 633 MB, down from 1541 MB.
 
 ## [0.3.7-bpm-precision-20261005] - 2026-10-05
 

@@ -2,7 +2,7 @@
 
 **Owner:** sonara. This is the single durable copy.
 **Status:** current, `ANALYSIS_SCHEMA_VERSION = 8` since 2026-11-26; last verified
-against sonara 0.3.7 (MeteorBurn fork, `dev`) / schema 7 on 2026-10-03.
+against sonara 0.3.8.dev1 (MeteorBurn fork, `dev-mir`) / schema 8 on 2026-11-29.
 **Consumer of record:** sonagram (since 2026-07-18). Originally raised by
 kglite on 2026-07-15.
 
@@ -61,7 +61,8 @@ The original asks and what shipped. Kept for lineage; do not re-raise them.
 ## Standing boundaries — what sonara undertakes to hold
 
 Verified against sonara 0.3.5 on 2026-07-29 and re-verified against 0.3.7 on
-2026-10-03 (`sonara/Cargo.toml`, `cargo tree -p sonara`):
+2026-10-03 and against 0.3.8.dev1 on 2026-11-29 (`sonara/Cargo.toml`,
+`cargo tree -p sonara`):
 
 - **The core crate stays PyO3-free.** PyO3 and NumPy are confined to
   `sonara-python`. A consumer's core dependency path must never acquire them

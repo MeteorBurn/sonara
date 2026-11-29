@@ -58,7 +58,7 @@ This fork release provides a Windows x64 wheel. Requires Python 3.10+.
 
 The package is based on SONARA 0.3.7 with Symphonia 0.6.1, patched Hound 3.5.1, WAV fallback, and reduced metadata probing when tags are not requested. This release measures tempo and beats precisely (analysis schema `7`): `bpm` is the tempo of the tracked beats, steady tracks report their exact integer tempo, and the tempo level is chosen by how well each candidate level's beats fit the onsets. Every field keeps its meaning and units, but stored schema-6 `bpm`, `beats` and `downbeats` differ from a fresh run — see [CHANGELOG.md](CHANGELOG.md).
 
-The Quick Start above installs the `v0.3.7-bpm-precision-20261005` release wheel (package version `0.3.7`) — [BUILD-METADATA.md](BUILD-METADATA.md) records that release, its exact source commit and its verification. On other platforms, build from a source checkout with `maturin build --release`.
+The Quick Start above installs the `v0.3.7-bpm-precision-20261005` release wheel (package version `0.3.7`) — [BUILD-METADATA.md](BUILD-METADATA.md) records that release, its exact source commit and its verification. The source tree is the development version `0.3.8.dev1` with analysis schema `8`, ahead of that wheel; the same file records its latest local build. On other platforms, build from a source checkout with `maturin build --release`.
 
 Installing `sonara` from PyPI retrieves the upstream package. Upstream also provides Linux and macOS wheels.
 
