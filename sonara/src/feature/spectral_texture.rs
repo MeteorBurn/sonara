@@ -67,6 +67,35 @@ pub(crate) fn spectral_texture_irregularity(freqs: &[Float], mags: &[Float]) -> 
     Some(diff / energy)
 }
 
+// Spectral texture (group 3.2): flux mean, crest, entropy, irregularity
+// means over defined frames, plus the population std of the flux.
+pub(crate) fn spectral_texture_summary(
+    wants_spectral_texture: bool,
+    texture_sum: [f64; 4],
+    texture_count: [usize; 4],
+    flux_sq_sum: f64,
+) -> ([Option<Float>; 4], Option<Float>) {
+    let texture_means: [Option<Float>; 4] = std::array::from_fn(|i| {
+        wants_spectral_texture.then(|| {
+            if texture_count[i] > 0 {
+                (texture_sum[i] / texture_count[i] as f64) as Float
+            } else {
+                0.0
+            }
+        })
+    });
+    let spectral_flux_std = wants_spectral_texture.then(|| {
+        let n = texture_count[0] as f64;
+        if n > 0.0 {
+            let mean = texture_sum[0] / n;
+            (flux_sq_sum / n - mean * mean).max(0.0).sqrt() as Float
+        } else {
+            0.0
+        }
+    });
+    (texture_means, spectral_flux_std)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

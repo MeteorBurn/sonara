@@ -1361,6 +1361,35 @@ pub fn tempo_variability(tempo_curve: &[Float]) -> Float {
     variance.sqrt() / mean
 }
 
+// BPM confidence: a trust signal for the range-aligned `bpm` (not a
+// probability). Combines the dominant autocorrelation peak strength, the
+// agreement between `bpm` and the tracked beat rate (folded by one octave),
+// and rhythmic onset density.
+pub(crate) fn bpm_confidence(
+    bpm_candidates: &[(Float, Float)],
+    beats: &[usize],
+    bpm: Float,
+    duration_sec: Float,
+    onset_density: Float,
+) -> Float {
+    let s1 = bpm_candidates.first().map(|c| c.1).unwrap_or(0.0);
+    let strength = s1 / (s1 + 1.2);
+    let bpm_beats = if duration_sec > 0.0 {
+        60.0 * beats.len() as Float / duration_sec
+    } else {
+        0.0
+    };
+    let agree = if bpm > 0.0 && bpm_beats > 0.0 {
+        let mut d = (bpm / bpm_beats).log2().abs();
+        d = d.min((d - 1.0).abs()); // fold one octave
+        (-d / 0.10).exp()
+    } else {
+        0.0
+    };
+    let density = (onset_density / 4.0).clamp(0.0, 1.0);
+    (0.50 * strength + 0.35 * agree + 0.15 * density).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

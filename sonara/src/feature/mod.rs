@@ -1,4 +1,5 @@
 pub(crate) mod aggression;
+pub(crate) mod dynamic_range;
 pub(crate) mod frame_stats;
 pub(crate) mod hpss;
 pub mod inverse;

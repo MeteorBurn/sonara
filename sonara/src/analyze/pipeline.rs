@@ -17,20 +17,22 @@ use crate::feature::aggression::{
     self as aggression_dsp, aggression_evenly_sample, aggression_grid_regularity,
     aggression_quantile, aggression_quantile_sorted, aggression_sorted,
 };
+use crate::feature::dynamic_range::dynamic_range_db;
 use crate::feature::frame_stats::{
-    series_delta_mean, series_std, sorted_iqr, sorted_quantile, sorted_series,
+    series_delta_mean, series_std, sorted_iqr, sorted_quantile, sorted_series, sounding_frames,
 };
 use crate::feature::hpss::{hpss_kernel, hpss_median, HpssStream};
 use crate::feature::rhythm_levels::rhythm_levels;
 use crate::feature::silence::silence_offsets;
 use crate::feature::spectral_shape::{
-    spectral_shape_decrease, spectral_shape_moments, spectral_shape_octave_bands,
-    spectral_shape_slope,
+    spectral_shape_decrease, spectral_shape_means, spectral_shape_moments,
+    spectral_shape_octave_bands, spectral_shape_slope,
 };
 use crate::feature::spectral_texture::{
     spectral_texture_flux, spectral_texture_frame, spectral_texture_irregularity,
+    spectral_texture_summary,
 };
-use crate::feature::tuning::{tuning_frame, TUNING_MIN_CONFIDENCE, TUNING_SHORT_BAR};
+use crate::feature::tuning::{tuning_frame, tuning_summary};
 use crate::feature::zero_crossing::frame_zero_crossing_rates;
 use crate::filters;
 use crate::perceptual;
@@ -1047,16 +1049,8 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    // Frames that count for the flatness and contrast statistics: RMS above
-    // zero and within 60 dB of the loudest frame (the non-silent rule of
-    // `effects::split`, librosa's default `top_db`). Flatness and contrast are
-    // undefined on silence (the floors make them 1.0 and 0.0 there) and read
-    // the noise floor on near-silence.
     let sounding: Vec<usize> = if extended {
-        let floor = rms_frames.iter().copied().fold(0.0_f32, Float::max) * 1e-3;
-        (0..n_frames)
-            .filter(|&t| rms_frames[t] > 0.0 && rms_frames[t] >= floor)
-            .collect()
+        sounding_frames(&rms_frames, n_frames)
     } else {
         Vec::new()
     };
@@ -1087,46 +1081,13 @@ pub(crate) fn analyze_signal_inner(
     let rms_mean = rms_frames.iter().sum::<Float>() / rms_frames.len() as Float;
     let rms_max = rms_frames.iter().copied().fold(0.0_f32, Float::max);
 
-    let rms_nonzero: Vec<Float> = rms_frames.iter().copied().filter(|&v| v > 1e-10).collect();
-    let dynamic_range_db = if rms_nonzero.len() > 10 {
-        let mut sorted = rms_nonzero.clone();
-        sorted.sort_by(Float::total_cmp);
-        let p5 = sorted[sorted.len() * 5 / 100];
-        let p95 = sorted[sorted.len() * 95 / 100];
-        if p5 > 0.0 {
-            20.0 * (p95 / p5).log10()
-        } else {
-            0.0
-        }
-    } else {
-        0.0
-    };
+    let dynamic_range_db = dynamic_range_db(&rms_frames);
 
     let centroid_mean = centroids.iter().sum::<Float>() / centroids.len().max(1) as Float;
     let onset_density = onset_frames.len() as Float / duration_sec;
 
-    // BPM confidence: a trust signal for the range-aligned `bpm` (not a
-    // probability). Combines the dominant autocorrelation peak strength, the
-    // agreement between `bpm` and the tracked beat rate (folded by one octave),
-    // and rhythmic onset density.
-    let bpm_confidence = {
-        let s1 = bpm_candidates.first().map(|c| c.1).unwrap_or(0.0);
-        let strength = s1 / (s1 + 1.2);
-        let bpm_beats = if duration_sec > 0.0 {
-            60.0 * beats.len() as Float / duration_sec
-        } else {
-            0.0
-        };
-        let agree = if bpm > 0.0 && bpm_beats > 0.0 {
-            let mut d = (bpm / bpm_beats).log2().abs();
-            d = d.min((d - 1.0).abs()); // fold one octave
-            (-d / 0.10).exp()
-        } else {
-            0.0
-        };
-        let density = (onset_density / 4.0).clamp(0.0, 1.0);
-        (0.50 * strength + 0.35 * agree + 0.15 * density).clamp(0.0, 1.0)
-    };
+    let bpm_confidence =
+        crate::beat::bpm_confidence(&bpm_candidates, &beats, bpm, duration_sec, onset_density);
 
     let spectral_bandwidth_mean = if extended {
         Some(bandwidths.iter().sum::<Float>() / bandwidths.len().max(1) as Float)
@@ -1151,64 +1112,13 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    // Spectral shape (group 3.1): mean over the frames where each is defined.
-    // Order: skewness, excess kurtosis, slope, decrease.
-    let shape_means: [Option<Float>; 4] = std::array::from_fn(|i| {
-        wants_spectral_shape.then(|| {
-            if shape_count[i] > 0 {
-                (shape_sum[i] / shape_count[i] as f64) as Float
-            } else {
-                0.0
-            }
-        })
-    });
+    let shape_means = spectral_shape_means(wants_spectral_shape, shape_sum, shape_count);
 
-    // Spectral texture (group 3.2): flux mean, crest, entropy, irregularity
-    // means over defined frames, plus the population std of the flux.
-    let texture_means: [Option<Float>; 4] = std::array::from_fn(|i| {
-        wants_spectral_texture.then(|| {
-            if texture_count[i] > 0 {
-                (texture_sum[i] / texture_count[i] as f64) as Float
-            } else {
-                0.0
-            }
-        })
-    });
-    let spectral_flux_std = wants_spectral_texture.then(|| {
-        let n = texture_count[0] as f64;
-        if n > 0.0 {
-            let mean = texture_sum[0] / n;
-            (flux_sq_sum / n - mean * mean).max(0.0).sqrt() as Float
-        } else {
-            0.0
-        }
-    });
+    let (texture_means, spectral_flux_std) =
+        spectral_texture_summary(wants_spectral_texture, texture_sum, texture_count, flux_sq_sum);
 
-    // Tuning: circular mean of the frame votes. The confidence is reported
-    // whenever the feature ran; the offset abstains below the threshold.
-    let tuning_confidence = wants_tuning.then(|| {
-        let [re, im, wsum] = tuning_sum;
-        if wsum > 0.0 {
-            ((re * re + im * im).sqrt() / wsum) as Float
-        } else {
-            0.0
-        }
-    });
-    // No voting frame gives an infinite bar: nothing to report.
-    let tuning_bar =
-        TUNING_MIN_CONFIDENCE.max((TUNING_SHORT_BAR / (tuning_frames as f64).sqrt()) as Float);
-    let tuning_offset_cents = tuning_confidence
-        .filter(|&confidence| confidence >= tuning_bar)
-        .map(|_| {
-            let [re, im, _] = tuning_sum;
-            let cents = (100.0 * im.atan2(re) / std::f64::consts::TAU) as Float;
-            // +50 (atan2 = π, or an f32 round-up) is the same grid as −50.
-            if cents >= 50.0 {
-                -50.0
-            } else {
-                cents
-            }
-        });
+    let (tuning_confidence, tuning_offset_cents) =
+        tuning_summary(wants_tuning, tuning_sum, tuning_frames);
 
     // ================================================================
     // FRAME STATISTICS (MIR_FEATURES group 1.2): std / delta / quantiles

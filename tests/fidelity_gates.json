@@ -124,12 +124,6 @@
       "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
     },
     {
-      "path": "sonara/src/beat.rs",
-      "base_sha256": "da916ad770699dc0d4fb905092a323a6ff10f4a6d6cbb9bd89bf07d713e7b506",
-      "head_sha256": "471a7376265fd3acccbbbb68b60de87df7c3200ca7118e72c1049d13040c203f",
-      "reason": "one doc comment reworded (2026-11-29): the aggression model is removed, the lane that reads the range-free beats remains; no code change"
-    },
-    {
       "path": "sonara-python/src/array.rs",
       "base_sha256": "06f0403f31224b756d56738c1d50cc30fb06d230b9a37eb15c7ec703383960e1",
       "head_sha256": "e954338c7be783f107aa83dbbfffa1c3dacf14cc5ee86b7a4aee76a6bd3b871b",
@@ -382,12 +376,6 @@
       "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map steps 1-3): the feature math and its tests leave analyze.rs for feature files, and aggression_dsp.rs becomes feature/aggression.rs with its five helpers; only use lines, module declarations and visibility prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/feature/mod.rs",
-      "base_sha256": "f1031cd77d127bc441a2d1e052eef8e14f5b38e141abc5599bc0f3e9beecd6e5",
-      "head_sha256": "d7f3fdcadc33dc2e90fa52bb77aa810cb1cb5bf7ba39cc9b3736346861ae4aaf",
-      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map steps 1-3): the feature math and its tests leave analyze.rs for feature files, and aggression_dsp.rs becomes feature/aggression.rs with its five helpers; only use lines, module declarations and visibility prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
       "path": "sonara/src/tonal.rs",
       "base_sha256": "6dfe9bc1d0b25aca39de72ebd1f9af1c643d87c94d936db169d84dcd189a81c7",
       "head_sha256": "fe980a81c3352764c2212d7afe2c2d8dc298006dc70784ecb88af8bb2f0888e0",
@@ -434,6 +422,18 @@
       "base_sha256": null,
       "head_sha256": "d45b754db4dd7a7a8b1c6202b5c2306edf96d6cc08e008540353709e03db9eb7",
       "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/beat.rs",
+      "base_sha256": "471a7376265fd3acccbbbb68b60de87df7c3200ca7118e72c1049d13040c203f",
+      "head_sha256": "5de84aebbb874c731bb3a0f6b6afa401b6a7783a225e931def1c47e4fc9ff6df",
+      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/feature/mod.rs",
+      "base_sha256": "d7f3fdcadc33dc2e90fa52bb77aa810cb1cb5bf7ba39cc9b3736346861ae4aaf",
+      "head_sha256": "6dbf75adf91e9a037ee7c1cf90444ad3bf1aef4e49a5f93232ccd0914f158d1a",
+      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {
@@ -480,6 +480,7 @@
         "sonara-python/src/record_dict.rs",
         "sonara-python/src/lib.rs",
         "sonara/src/analyze.rs",
+        "sonara/src/feature/dynamic_range.rs",
         "sonara/src/analyze/pipeline_tests.rs",
         "sonara/src/analyze/pipeline.rs",
         "sonara/src/analyze/augment.rs",

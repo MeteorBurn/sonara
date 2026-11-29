@@ -87,6 +87,24 @@ pub(crate) fn spectral_shape_decrease(mag: &[Float]) -> Option<f64> {
     (den > 0.0).then(|| num / den)
 }
 
+// Spectral shape (group 3.1): mean over the frames where each is defined.
+// Order: skewness, excess kurtosis, slope, decrease.
+pub(crate) fn spectral_shape_means(
+    wants_spectral_shape: bool,
+    shape_sum: [f64; 4],
+    shape_count: [usize; 4],
+) -> [Option<Float>; 4] {
+    std::array::from_fn(|i| {
+        wants_spectral_shape.then(|| {
+            if shape_count[i] > 0 {
+                (shape_sum[i] / shape_count[i] as f64) as Float
+            } else {
+                0.0
+            }
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

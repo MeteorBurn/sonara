@@ -5,12 +5,12 @@ use crate::types::Float;
 // ---- Tuning (deviation from A4 = 440 Hz), per-frame math in f64 ----
 
 /// Mean resultant length below which `tuning_offset_cents` abstains.
-pub(crate) const TUNING_MIN_CONFIDENCE: Float = 0.08;
+const TUNING_MIN_CONFIDENCE: Float = 0.08;
 /// With few voting frames the bar is `TUNING_SHORT_BAR / √frames` instead:
 /// noise reads about 0.4/√frames, so under ~3 s it would clear the fixed bar
 /// (20 % of 1 s clips, none of 300 at this factor). Above 352 frames (~8 s)
 /// the fixed bar is the higher one.
-pub(crate) const TUNING_SHORT_BAR: f64 = 1.5;
+const TUNING_SHORT_BAR: f64 = 1.5;
 /// Strongest spectral peaks per frame that vote on the tuning.
 const TUNING_PEAKS: usize = 10;
 /// Peaks at or below this fraction of the frame's strongest bin (−80 dB) are
@@ -65,6 +65,39 @@ pub(crate) fn tuning_frame(mag: &[Float], sr: u32, n_fft: usize) -> [f64; 3] {
         sums[2] += w;
     }
     sums
+}
+
+// Tuning: circular mean of the frame votes. The confidence is reported
+// whenever the feature ran; the offset abstains below the threshold.
+pub(crate) fn tuning_summary(
+    wants_tuning: bool,
+    tuning_sum: [f64; 3],
+    tuning_frames: usize,
+) -> (Option<Float>, Option<Float>) {
+    let tuning_confidence = wants_tuning.then(|| {
+        let [re, im, wsum] = tuning_sum;
+        if wsum > 0.0 {
+            ((re * re + im * im).sqrt() / wsum) as Float
+        } else {
+            0.0
+        }
+    });
+    // No voting frame gives an infinite bar: nothing to report.
+    let tuning_bar =
+        TUNING_MIN_CONFIDENCE.max((TUNING_SHORT_BAR / (tuning_frames as f64).sqrt()) as Float);
+    let tuning_offset_cents = tuning_confidence
+        .filter(|&confidence| confidence >= tuning_bar)
+        .map(|_| {
+            let [re, im, _] = tuning_sum;
+            let cents = (100.0 * im.atan2(re) / std::f64::consts::TAU) as Float;
+            // +50 (atan2 = π, or an f32 round-up) is the same grid as −50.
+            if cents >= 50.0 {
+                -50.0
+            } else {
+                cents
+            }
+        });
+    (tuning_confidence, tuning_offset_cents)
 }
 
 #[cfg(test)]
