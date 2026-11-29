@@ -376,12 +376,6 @@
       "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): wavelet_lengths and mr_frequencies, which nothing in Rust or the Python bindings referenced, and the import only they used; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/core/audio.rs",
-      "base_sha256": "29edd5b46b479a7c472dcf9051d4642af42080ea6d0a936942389f537986713e",
-      "head_sha256": "d2c7eb4bb9c1091ac86a1a1767ba1a3b348c5c13cfad613c554ac69c6a7a0a94",
-      "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): the StreamResampler fields orig_sr and target_sr, stored under allow(dead_code) and never read; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
       "path": "sonara/src/aggression_dsp.rs",
       "base_sha256": "81743c5b3d3332d120671e75a934266cac003969147038f1548ad83b7ffd921c",
       "head_sha256": null,
@@ -404,6 +398,42 @@
       "base_sha256": "13a6df01d433e42c61ce76924786725a71f0e9b043f6c1ebeb8f977e9484843a",
       "head_sha256": "13b197bec8029994f5839ebe67542b4cb0ef4c4eb3ed439e4325f6275e62f940",
       "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 4): the vocalness formula and its tests come from analyze.rs to vocal.rs, ChordEvent and the chord event builder with their tests come to tonal.rs; the code already in these files is untouched; only use lines and pub(crate) prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/audio.rs",
+      "base_sha256": "d2c7eb4bb9c1091ac86a1a1767ba1a3b348c5c13cfad613c554ac69c6a7a0a94",
+      "head_sha256": "00ccdbcee7e91f21303f1300275279bd013d965fbab9ad1c7dfb85b496175472",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/audio/decode.rs",
+      "base_sha256": null,
+      "head_sha256": "b65eb51aa6e1bb0e734e135621d449d3cfe520dc32169176dd66c39200954cd3",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/audio/resample.rs",
+      "base_sha256": null,
+      "head_sha256": "d6e4f480ba44d17a649dac9015ef796df00c857a4a37c653a88d2a37e28d2df2",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/audio/signal.rs",
+      "base_sha256": null,
+      "head_sha256": "71cb99ed7471162901c82715acac0f00d86376b10aad4945f90088787f4f19bc",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/audio/stream.rs",
+      "base_sha256": null,
+      "head_sha256": "7177e9ce6f6ccb4183c1a386e4117a034b0bb7d7f88f026dc54657a17e589b28",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/core/audio/tags.rs",
+      "base_sha256": null,
+      "head_sha256": "d45b754db4dd7a7a8b1c6202b5c2306edf96d6cc08e008540353709e03db9eb7",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 10): core/audio.rs keeps its description and re-exports, its code and tests go unchanged to core/audio/decode.rs, tags.rs, resample.rs, stream.rs and signal.rs; only use lines, module declarations and one pub(super) prefix change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {
@@ -545,6 +575,11 @@
         "sonara-python/src/onset.rs",
         "sonara-python/src/util.rs",
         "sonara/src/core/audio.rs",
+        "sonara/src/core/audio/tags.rs",
+        "sonara/src/core/audio/stream.rs",
+        "sonara/src/core/audio/signal.rs",
+        "sonara/src/core/audio/resample.rs",
+        "sonara/src/core/audio/decode.rs",
         "sonara/src/core/constantq.rs",
         "sonara/src/core/convert.rs",
         "sonara/src/core/fft.rs",
