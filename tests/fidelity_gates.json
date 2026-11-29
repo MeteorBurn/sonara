@@ -449,6 +449,8 @@
         "sonara-python/src/analyze.rs",
         "sonara-python/src/lib.rs",
         "sonara/src/analyze.rs",
+        "sonara/src/analyze/config.rs",
+        "sonara/src/analyze/registry.rs",
         "sonara/src/feature/aggression.rs",
         "sonara/src/feature/stereo_field.rs",
         "sonara/src/feature/silence.rs",
