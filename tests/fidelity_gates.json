@@ -397,49 +397,49 @@
       "path": "sonara/src/feature/dynamic_range.rs",
       "base_sha256": "8a22c24ce15353fd3daa1ed1822abeb71476b0bb769feb10afe042bfc43ac66b",
       "head_sha256": null,
-      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. Checked once for the series on 4448196: the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks, the 788 edge cases (other sample rates, augment, signal input) are identical to dcfd1a3, and the gate passes"
     },
     {
       "path": "sonara/src/feature/mod.rs",
       "base_sha256": "e44efa9b2165f0067e1c74d0742911c149ba2a712d00d9e10f53bc49cb51784a",
       "head_sha256": "775e45c97ccdb96f4e04014c4703497083d591acc2643a8f8a909d795b0e1711",
-      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. Checked once for the series on 4448196: the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks, the 788 edge cases (other sample rates, augment, signal input) are identical to dcfd1a3, and the gate passes"
     },
     {
       "path": "sonara/src/feature/spectral.rs",
       "base_sha256": "463cf6e38ef384287be4c65cecad2e1c67b3929af42e1c0e9538614662c4cacb",
       "head_sha256": "810523eb67467ee503de5f448bf3fb851c9d5893e8ae1d37d0c9369ae41d01ac",
-      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. Checked once for the series on 4448196: the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks, the 788 edge cases (other sample rates, augment, signal input) are identical to dcfd1a3, and the gate passes"
     },
     {
       "path": "sonara/src/filters.rs",
       "base_sha256": "3f7f774f4bc54b5510b22c7ea354cda32fa2de7eb044ab5ea369a7a32683219f",
       "head_sha256": "9986d156f10d00c2bb8951c07baf7b2bcd829886381acb0e34f4fc9be868d4a0",
-      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. Checked once for the series on 4448196: the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks, the 788 edge cases (other sample rates, augment, signal input) are identical to dcfd1a3, and the gate passes"
     },
     {
       "path": "sonara/src/structure.rs",
       "base_sha256": "cba45afa633a79d0d985f790dc83abb48d28e28b859401a17e2b55a62fb2fbb6",
       "head_sha256": "f6cf1b3932c94e887f199d79e18b6cf6b9cc5940e014651104592ef446d1756a",
-      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "reason": "Stage 3a step 3 (2026-11-29): code moved between files without changing a statement of any calculation. sparse_rows in filters.rs replaces four identical copies (analyze/tables.rs twice, feature/aggression.rs, feature/spectral.rs); structure.rs imports N_MFCC from feature/mfcc.rs instead of defining it again; dynamic_range_db moves verbatim to feature/frame_stats.rs and feature/dynamic_range.rs is deleted; vocal.rs: one doc comment. Checked once for the series on 4448196: the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks, the 788 edge cases (other sample rates, augment, signal input) are identical to dcfd1a3, and the gate passes"
     },
     {
       "path": "sonara/src/perceptual.rs",
       "base_sha256": "e26d31714d0e79f3e1bea0538aacaebfbd91325bd8ac9736f2bc5431f50b1f43",
       "head_sha256": "7c6951e60ab019ae4fa26a1694af4983dac45b9e71a8ccd702d3a17fd0d419b9",
-      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. Checked once for the series on 4448196: the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks, the 788 edge cases (other sample rates, augment, signal input) are identical to dcfd1a3, and the gate passes"
     },
     {
       "path": "sonara/src/tonal.rs",
       "base_sha256": "f31141a8518bb2ad07fbe8d7714b5df406873eb5a4aceb09ed299e0bcc561fb0",
       "head_sha256": "55a913401db6bb1a53188111a44ab9847b1768a51f7d595a76593f98bb06d946",
-      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. Checked once for the series on 4448196: the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks, the 788 edge cases (other sample rates, augment, signal input) are identical to dcfd1a3, and the gate passes"
     },
     {
       "path": "sonara/src/vocal.rs",
       "base_sha256": "722acdc0435e4573e9e7097795a647646047bb24d04283368d3567f7d790fe21",
       "head_sha256": "435b68ddca2cbbc1abf4ae7dc25717bb453b9350486c5e17591d79148018e2cd",
-      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. The 60-track snapshot and the edge cases are run once at the end of the series"
+      "reason": "Stage 3a step 5 (2026-11-30): interfaces only. tonal.rs: chords_and_dissonance is split into chords_from_fused_hpcp (returns ChordSummary) and fused_mean_dissonance, the conditions move to the caller; perceptual.rs gains key_fields and vocal.rs instrumentalness_from_vocalness, each replacing the same expression written in pipeline.rs and augment.rs. No statement of a calculation changes. Checked once for the series on 4448196: the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks, the 788 edge cases (other sample rates, augment, signal input) are identical to dcfd1a3, and the gate passes"
     }
   ],
   "domains": {
