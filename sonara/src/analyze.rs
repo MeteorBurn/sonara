@@ -62,8 +62,10 @@ use crate::feature::tuning::{tuning_frame, TUNING_MIN_CONFIDENCE, TUNING_SHORT_B
 use crate::feature::zero_crossing::{frame_zero_crossing_rates, validated_zero_crossing_rate};
 use crate::filters;
 use crate::perceptual;
+use crate::tonal::chord_events_from_labels;
 use crate::types::*;
 use crate::util::utils;
+use crate::vocal::vocalness_heuristic_v2;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -831,20 +833,7 @@ pub struct AnalysisProvenance {
 
 pub use crate::core::audio::TrackTags;
 pub use crate::structure::SegmentEvent;
-
-/// A chord with its time span, in seconds.
-///
-/// Derived from the same beat-aligned windows as `chord_sequence`, with runs
-/// of consecutive identical labels merged into one event. Events are
-/// contiguous and cover the track: the first starts at 0.0 and the last ends
-/// at `duration_sec`. `label` uses the `chord_sequence` vocabulary (e.g.
-/// "C", "Am"; "N" = no chord detected in that span).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChordEvent {
-    pub label: String,
-    pub start_sec: Float,
-    pub end_sec: Float,
-}
+pub use crate::tonal::ChordEvent;
 
 /// Complete analysis result for a single track.
 ///
@@ -3546,81 +3535,6 @@ pub fn full() -> AnalysisConfig {
     }
 }
 
-/// Build merged [`ChordEvent`]s from per-window labels. Windows are the
-/// `tonal::chord_boundaries` spans that produced `chords` (so the two stay
-/// aligned by construction); runs of identical labels merge, the first event
-/// starts at 0.0 and the last ends at `duration_sec` (the STFT tail past the
-/// final frame belongs to the last chord).
-fn chord_events_from_labels(
-    chords: &[String],
-    beats: &[usize],
-    n_frames: usize,
-    sr_f: Float,
-    hop_length: usize,
-    duration_sec: Float,
-) -> Vec<ChordEvent> {
-    if chords.is_empty() || beats.is_empty() {
-        return Vec::new();
-    }
-    let boundaries = crate::tonal::chord_boundaries(beats, n_frames);
-    debug_assert_eq!(boundaries.len(), chords.len() + 1);
-    let to_sec = |frame: usize| frame as Float * hop_length as Float / sr_f;
-
-    let mut events: Vec<ChordEvent> = Vec::new();
-    for (i, label) in chords.iter().enumerate() {
-        let start_sec = if i == 0 { 0.0 } else { to_sec(boundaries[i]) };
-        let end_sec = to_sec(boundaries[i + 1]);
-        match events.last_mut() {
-            Some(last) if last.label == *label => last.end_sec = end_sec,
-            _ => events.push(ChordEvent {
-                label: label.clone(),
-                start_sec,
-                end_sec,
-            }),
-        }
-    }
-    if let Some(last) = events.last_mut() {
-        last.end_sec = duration_sec;
-    }
-    events
-}
-
-/// Vocal-presence heuristic v2 (0.2.4) — the single implementation shared by
-/// the fused pipeline and [`augment_analysis`], so a decode-free recompute is
-/// bit-identical to a pipeline run by construction.
-///
-/// Peak-to-valley contrast at `C_HI` reads as fully instrumental, at `C_LO` as
-/// fully vocal. Bands 2..=4 cover ~0.8-5.6 kHz (geometric edges over
-/// [200, sr/2], see the contrast-band setup in `analyze_signal_inner`).
-/// Returns `None` without usable contrast (defensive; the extended pass always
-/// computes it when vocalness is wanted) — no vocalness rather than a wrong one.
-fn vocalness_heuristic_v2(
-    spectral_contrast_mean: Option<&[Float]>,
-    spectral_flatness_mean: Option<Float>,
-    rms_mean: Float,
-) -> Option<Float> {
-    const C_HI: Float = 2.05;
-    const C_LO: Float = 1.35;
-    spectral_contrast_mean.and_then(|c| {
-        if c.len() < 5 {
-            return None;
-        }
-        // Degenerate guard: on (near-)silence every band floors to the same
-        // noise value, so mid-band contrast collapses to ~0 and the formula
-        // below would read it as maximally vocal. Silence carries no vocal
-        // energy → report 0.0 (instrumentalness then 1.0), not a wrong high.
-        if rms_mean < 1e-5 {
-            return Some(0.0);
-        }
-        let c_mid = (c[2] + c[3] + c[4]) / 3.0;
-        let v_contrast = ((C_HI - c_mid) / (C_HI - C_LO)).clamp(0.0, 1.0);
-        // Lift-only harsh/broadband boost from spectral flatness.
-        let flat = spectral_flatness_mean.unwrap_or(0.0);
-        let lift = 0.15 * ((flat - 0.02) / 0.05).clamp(0.0, 1.0);
-        Some((v_contrast + lift).min(1.0))
-    })
-}
-
 // ============================================================
 // Augment: recompute named features onto a cached record
 // ============================================================
@@ -5037,73 +4951,6 @@ mod tests {
     }
 
     #[test]
-    fn test_chord_events_merge_and_cover() {
-        let chords: Vec<String> = ["Am", "Am", "C", "C", "C", "G"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        // beats[0] > 0 and last beat < n_frames → boundaries = [0] + beats + [n_frames]
-        let beats = vec![10, 20, 30, 40, 50];
-        let n_frames = 60;
-        let (sr_f, hop) = (22050.0, 512);
-        let dur = 2.0;
-        let events = chord_events_from_labels(&chords, &beats, n_frames, sr_f, hop, dur);
-        assert_eq!(events.len(), 3);
-        assert_eq!(events[0].label, "Am");
-        assert_eq!(events[1].label, "C");
-        assert_eq!(events[2].label, "G");
-        // Contiguous, covering [0, dur]
-        assert_eq!(events[0].start_sec, 0.0);
-        assert_eq!(events[2].end_sec, dur);
-        for w in events.windows(2) {
-            assert!(
-                (w[0].end_sec - w[1].start_sec).abs() < 1e-9,
-                "not contiguous"
-            );
-        }
-        // Merge boundary: Am ends where C starts = boundary frame 20
-        let expect = 20.0 * hop as Float / sr_f;
-        assert!((events[0].end_sec - expect).abs() < 1e-9);
-    }
-
-    #[test]
-    fn test_chord_events_populated_with_sequence() {
-        let y = sine(440.0, 22050, 2.0);
-        let config = AnalysisConfig {
-            mode: AnalysisMode::Compact,
-            features: Some(["chords"].iter().map(|s| s.to_string()).collect()),
-            ..Default::default()
-        };
-        let result = analyze_signal(y.view(), 22050, &config).unwrap();
-        let seq = result.chord_sequence.expect("chord_sequence requested");
-        let events = result
-            .chord_events
-            .expect("chord_events mirror chord_sequence");
-        if seq.is_empty() {
-            assert!(events.is_empty());
-            return;
-        }
-        // Events are the run-length merge of the sequence.
-        let mut merged: Vec<&String> = Vec::new();
-        for label in &seq {
-            if merged.last() != Some(&label) {
-                merged.push(label);
-            }
-        }
-        let labels: Vec<&String> = events.iter().map(|e| &e.label).collect();
-        assert_eq!(labels, merged);
-        // Spans are monotone, contiguous, and cover [0, duration].
-        assert_eq!(events[0].start_sec, 0.0);
-        assert!((events.last().unwrap().end_sec - result.duration_sec).abs() < 1e-6);
-        for e in &events {
-            assert!(e.end_sec > e.start_sec, "empty span {:?}", e);
-        }
-        for w in events.windows(2) {
-            assert!((w[0].end_sec - w[1].start_sec).abs() < 1e-9);
-        }
-    }
-
-    #[test]
     fn test_analyze_custom_features() {
         let y = sine(440.0, 22050, 2.0);
         let config = AnalysisConfig {
@@ -5392,35 +5239,6 @@ mod tests {
     }
 
     #[test]
-    fn test_instrumentalness_pipeline_and_inverse() {
-        let y = sine(440.0, SR, 3.0);
-        // instrumentalness alone: Some in range, vocalness field stays None.
-        let r = analyze_signal(y.view(), SR, &feature_config(&["instrumentalness"])).unwrap();
-        let inst = r.instrumentalness.expect("instrumentalness must be Some");
-        assert!(
-            (0.0..=1.0).contains(&inst) && inst.is_finite(),
-            "instrumentalness {}",
-            inst
-        );
-        assert!(r.vocalness.is_none(), "vocalness field must stay None");
-        // Both together: instrumentalness == 1 - vocalness.
-        let r2 = analyze_signal(
-            y.view(),
-            SR,
-            &feature_config(&["vocalness", "instrumentalness"]),
-        )
-        .unwrap();
-        let v = r2.vocalness.expect("vocalness Some");
-        let i = r2.instrumentalness.expect("instrumentalness Some");
-        assert!(
-            (i - (1.0 - v)).abs() < 1e-5,
-            "inst {} should equal 1 - vocalness {}",
-            i,
-            v
-        );
-    }
-
-    #[test]
     fn test_structure_is_opt_in() {
         let y = sine(440.0, 22050, 15.0);
         // Playlist mode must NOT compute structure (Full computes everything).
@@ -5549,96 +5367,6 @@ mod tests {
         assert_eq!(cands[0].0, "A minor", "got {}", cands[0].0);
         let r2 = analyze_signal(y.view(), sr, &feature_config(&["key", "key_candidates"])).unwrap();
         assert_eq!(r2.key_candidates.unwrap()[0].0, r2.key.unwrap());
-    }
-
-    #[test]
-    fn test_vocalness_pipeline_in_range() {
-        let y = sine(440.0, SR, 3.0);
-        let r = analyze_signal(y.view(), SR, &feature_config(&["vocalness"])).unwrap();
-        // vocalness now requires the extended pass (mid-band spectral contrast);
-        // requesting it alone must trigger that pass and yield Some in [0, 1].
-        // This Some doubles as the proof the extended pass ran.
-        let v = r
-            .vocalness
-            .expect("vocalness must be Some (extended pass runs for it)");
-        assert!((0.0..=1.0).contains(&v) && v.is_finite(), "vocalness {}", v);
-    }
-
-    #[test]
-    fn test_vocalness_requesting_triggers_extended() {
-        // features=["vocalness"] alone must flip needs_extended() on (v2 is
-        // contrast-based), yet return only vocalness: the spectral summaries the
-        // pass computed for it are not part of the request.
-        let cfg = feature_config(&["vocalness"]);
-        assert!(
-            cfg.needs_extended(),
-            "vocalness must require the extended pass"
-        );
-        let y = sine(440.0, SR, 3.0);
-        let r = analyze_signal(y.view(), SR, &cfg).unwrap();
-        assert!(r.vocalness.is_some());
-        assert!(r.spectral_flatness_mean.is_none() && r.spectral_contrast_mean.is_none());
-        assert!(r.mfcc_mean.is_none() && r.chroma_mean.is_none());
-        assert!(r.spectral_bandwidth_mean.is_none() && r.spectral_rolloff_mean.is_none());
-
-        // A requested summary is still returned next to the feature it feeds.
-        let r = analyze_signal(y.view(), SR, &feature_config(&["vocalness", "flatness"])).unwrap();
-        assert!(r.spectral_flatness_mean.is_some() && r.spectral_contrast_mean.is_none());
-    }
-
-    #[test]
-    fn test_vocalness_broadband_high_tonal_low() {
-        // v2 semantics: broadband/flat content fills the mid-band spectral valleys
-        // → LOW contrast → HIGH vocalness; harmonically rich tonal content leaves
-        // deep valleys → HIGH contrast → LOW vocalness.
-        //
-        // A pure sine is degenerate for spectral contrast (a single line has no
-        // valley structure), so we use a richly harmonic sawtooth-like tone for the
-        // "tonal/instrumental" pole — many sharp harmonic peaks over quiet valleys,
-        // exactly the deep-valley case the contrast score is built to catch — and
-        // white noise for the "broadband/vocal-like" pole. This pair reliably
-        // demonstrates the ordering; see the acceptance means in the plan.
-        let sr = SR;
-        let dur = 4.0;
-        let n = (sr as Float * dur) as usize;
-
-        // White noise: flat spectrum, shallow valleys → low contrast → high vocalness.
-        let mut noise = Array1::<Float>::zeros(n);
-        let mut state: u32 = 0x1234_5678;
-        for s in noise.iter_mut() {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            *s = (state as Float / u32::MAX as Float) * 2.0 - 1.0;
-        }
-        let rn = analyze_signal(noise.view(), sr, &feature_config(&["vocalness"])).unwrap();
-        let v_noise = rn.vocalness.unwrap();
-
-        // Harmonic-rich tone: many sharp partials with deep valleys between →
-        // high contrast → low vocalness.
-        let mut tone = Array1::<Float>::zeros(n);
-        let f0 = 220.0_f32;
-        for (i, s) in tone.iter_mut().enumerate() {
-            let t = i as Float / sr as Float;
-            let mut acc = 0.0;
-            for h in 1..=20 {
-                acc += (1.0 / h as Float) * (2.0 * PI * f0 * h as Float * t).sin();
-            }
-            *s = 0.3 * acc;
-        }
-        let rt = analyze_signal(tone.view(), sr, &feature_config(&["vocalness"])).unwrap();
-        let v_tone = rt.vocalness.unwrap();
-
-        assert!(
-            v_noise > v_tone,
-            "broadband {v_noise} should out-score tonal {v_tone}"
-        );
-        assert!(
-            v_noise > 0.6,
-            "broadband vocalness {v_noise} should be high"
-        );
-        assert!(
-            v_tone < 0.5,
-            "harmonic-tone vocalness {v_tone} should be low"
-        );
     }
 
     #[test]

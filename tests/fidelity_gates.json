@@ -172,12 +172,6 @@
       "reason": "the mono short-term, momentary and loudness-range functions are removed by the owner's decision (2026-11-28); true_peak_db and replaygain_db, which the standard measurement uses, are unchanged. EBU Tech 3341/3342 set (70 files) and ITU-R BS.2217 (49 files) within tolerance; on 60 real tracks in three configurations the loudness fields equal the former ebur128_* values bit for bit, only dimension 39 of the embedding follows, and every other field is unchanged"
     },
     {
-      "path": "sonara/src/tonal.rs",
-      "base_sha256": "77cf9b8183072faae0b2ff543c530ac78b28562f788f7119500713e102ff2cfc",
-      "head_sha256": "6dfe9bc1d0b25aca39de72ebd1f9af1c643d87c94d936db169d84dcd189a81c7",
-      "reason": "clippy cleanup without behavior change (2026-11-28): idiomatic rewrites only (range contains, is_empty, is_multiple_of, div_ceil, repeat_n, slices for vec!, derived Default, redundant closures, casts and bindings, collapsed if/match, test-only imports and asserts); the 60-track snapshot (playlist, full, all_features) measured values identical on 60/60 tracks and the core tests pass"
-    },
-    {
       "path": "sonara/src/core/constantq.rs",
       "base_sha256": "27352ada1cb7aded315f81893aec53592e82198b38342d61a644f5ca8b948721",
       "head_sha256": "11be2dc0dabd2090a4ec410215e94d72f18120a03a55b417f17cab529eb557b8",
@@ -236,12 +230,6 @@
       "base_sha256": "a18dd86df51598dbd2930d3c1cd705ff5e4b30472650d8424dab757658dbbc19",
       "head_sha256": null,
       "reason": "the rhythmic_regularity feature is removed by the owner's decision (2026-11-28); only the analyzer read this module; the 60-track snapshot (playlist, full, all_features) measured every remaining value identical on 60/60 tracks"
-    },
-    {
-      "path": "sonara/src/vocal.rs",
-      "base_sha256": "4d8d3c917779f88e84894bb8c05824c83ecae61425be8cf0ced0b1e7ad6b57e9",
-      "head_sha256": "13a6df01d433e42c61ce76924786725a71f0e9b043f6c1ebeb8f977e9484843a",
-      "reason": "doc comment indentation only (2026-11-28): six continuation lines of the module doc list; no code change"
     },
     {
       "path": "sonara/src/vocal_model.rs",
@@ -404,6 +392,18 @@
       "base_sha256": "f1031cd77d127bc441a2d1e052eef8e14f5b38e141abc5599bc0f3e9beecd6e5",
       "head_sha256": "d7f3fdcadc33dc2e90fa52bb77aa810cb1cb5bf7ba39cc9b3736346861ae4aaf",
       "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map steps 1-3): the feature math and its tests leave analyze.rs for feature files, and aggression_dsp.rs becomes feature/aggression.rs with its five helpers; only use lines, module declarations and visibility prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/tonal.rs",
+      "base_sha256": "6dfe9bc1d0b25aca39de72ebd1f9af1c643d87c94d936db169d84dcd189a81c7",
+      "head_sha256": "fe980a81c3352764c2212d7afe2c2d8dc298006dc70784ecb88af8bb2f0888e0",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 4): the vocalness formula and its tests come from analyze.rs to vocal.rs, ChordEvent and the chord event builder with their tests come to tonal.rs; the code already in these files is untouched; only use lines and pub(crate) prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/vocal.rs",
+      "base_sha256": "13a6df01d433e42c61ce76924786725a71f0e9b043f6c1ebeb8f977e9484843a",
+      "head_sha256": "13b197bec8029994f5839ebe67542b4cb0ef4c4eb3ed439e4325f6275e62f940",
+      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 4): the vocalness formula and its tests come from analyze.rs to vocal.rs, ChordEvent and the chord event builder with their tests come to tonal.rs; the code already in these files is untouched; only use lines and pub(crate) prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {

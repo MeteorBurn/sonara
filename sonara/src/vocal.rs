@@ -241,10 +241,48 @@ fn modulation_fraction(env: &[Float], mean: Float, sr: u32, hop_length: usize) -
     }
 }
 
+/// Vocal-presence heuristic v2 (0.2.4) — the single implementation shared by
+/// the fused pipeline and [`augment_analysis`], so a decode-free recompute is
+/// bit-identical to a pipeline run by construction.
+///
+/// Peak-to-valley contrast at `C_HI` reads as fully instrumental, at `C_LO` as
+/// fully vocal. Bands 2..=4 cover ~0.8-5.6 kHz (geometric edges over
+/// [200, sr/2], see the contrast-band setup in `analyze_signal_inner`).
+/// Returns `None` without usable contrast (defensive; the extended pass always
+/// computes it when vocalness is wanted) — no vocalness rather than a wrong one.
+pub(crate) fn vocalness_heuristic_v2(
+    spectral_contrast_mean: Option<&[Float]>,
+    spectral_flatness_mean: Option<Float>,
+    rms_mean: Float,
+) -> Option<Float> {
+    const C_HI: Float = 2.05;
+    const C_LO: Float = 1.35;
+    spectral_contrast_mean.and_then(|c| {
+        if c.len() < 5 {
+            return None;
+        }
+        // Degenerate guard: on (near-)silence every band floors to the same
+        // noise value, so mid-band contrast collapses to ~0 and the formula
+        // below would read it as maximally vocal. Silence carries no vocal
+        // energy → report 0.0 (instrumentalness then 1.0), not a wrong high.
+        if rms_mean < 1e-5 {
+            return Some(0.0);
+        }
+        let c_mid = (c[2] + c[3] + c[4]) / 3.0;
+        let v_contrast = ((C_HI - c_mid) / (C_HI - C_LO)).clamp(0.0, 1.0);
+        // Lift-only harsh/broadband boost from spectral flatness.
+        let flat = spectral_flatness_mean.unwrap_or(0.0);
+        let lift = 0.15 * ((flat - 0.02) / 0.05).clamp(0.0, 1.0);
+        Some((v_contrast + lift).min(1.0))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndarray::Array2;
+    use crate::analyze::test_support::*;
+    use crate::analyze::*;
+    use ndarray::{Array1, Array2};
     use std::f32::consts::PI;
 
     // Build a mel-power spectrogram from a synthetic signal via the same pipeline
@@ -447,6 +485,125 @@ mod tests {
         assert!(
             deep > 0.6,
             "80% depth harmonic modulation should be vocal-like, got {deep}"
+        );
+    }
+
+    #[test]
+    fn test_instrumentalness_pipeline_and_inverse() {
+        let y = sine(440.0, SR, 3.0);
+        // instrumentalness alone: Some in range, vocalness field stays None.
+        let r = analyze_signal(y.view(), SR, &feature_config(&["instrumentalness"])).unwrap();
+        let inst = r.instrumentalness.expect("instrumentalness must be Some");
+        assert!(
+            (0.0..=1.0).contains(&inst) && inst.is_finite(),
+            "instrumentalness {}",
+            inst
+        );
+        assert!(r.vocalness.is_none(), "vocalness field must stay None");
+        // Both together: instrumentalness == 1 - vocalness.
+        let r2 = analyze_signal(
+            y.view(),
+            SR,
+            &feature_config(&["vocalness", "instrumentalness"]),
+        )
+        .unwrap();
+        let v = r2.vocalness.expect("vocalness Some");
+        let i = r2.instrumentalness.expect("instrumentalness Some");
+        assert!(
+            (i - (1.0 - v)).abs() < 1e-5,
+            "inst {} should equal 1 - vocalness {}",
+            i,
+            v
+        );
+    }
+
+    #[test]
+    fn test_vocalness_pipeline_in_range() {
+        let y = sine(440.0, SR, 3.0);
+        let r = analyze_signal(y.view(), SR, &feature_config(&["vocalness"])).unwrap();
+        // vocalness now requires the extended pass (mid-band spectral contrast);
+        // requesting it alone must trigger that pass and yield Some in [0, 1].
+        // This Some doubles as the proof the extended pass ran.
+        let v = r
+            .vocalness
+            .expect("vocalness must be Some (extended pass runs for it)");
+        assert!((0.0..=1.0).contains(&v) && v.is_finite(), "vocalness {}", v);
+    }
+
+    #[test]
+    fn test_vocalness_requesting_triggers_extended() {
+        // features=["vocalness"] alone must flip needs_extended() on (v2 is
+        // contrast-based), yet return only vocalness: the spectral summaries the
+        // pass computed for it are not part of the request.
+        let cfg = feature_config(&["vocalness"]);
+        assert!(
+            cfg.needs_extended(),
+            "vocalness must require the extended pass"
+        );
+        let y = sine(440.0, SR, 3.0);
+        let r = analyze_signal(y.view(), SR, &cfg).unwrap();
+        assert!(r.vocalness.is_some());
+        assert!(r.spectral_flatness_mean.is_none() && r.spectral_contrast_mean.is_none());
+        assert!(r.mfcc_mean.is_none() && r.chroma_mean.is_none());
+        assert!(r.spectral_bandwidth_mean.is_none() && r.spectral_rolloff_mean.is_none());
+
+        // A requested summary is still returned next to the feature it feeds.
+        let r = analyze_signal(y.view(), SR, &feature_config(&["vocalness", "flatness"])).unwrap();
+        assert!(r.spectral_flatness_mean.is_some() && r.spectral_contrast_mean.is_none());
+    }
+
+    #[test]
+    fn test_vocalness_broadband_high_tonal_low() {
+        // v2 semantics: broadband/flat content fills the mid-band spectral valleys
+        // → LOW contrast → HIGH vocalness; harmonically rich tonal content leaves
+        // deep valleys → HIGH contrast → LOW vocalness.
+        //
+        // A pure sine is degenerate for spectral contrast (a single line has no
+        // valley structure), so we use a richly harmonic sawtooth-like tone for the
+        // "tonal/instrumental" pole — many sharp harmonic peaks over quiet valleys,
+        // exactly the deep-valley case the contrast score is built to catch — and
+        // white noise for the "broadband/vocal-like" pole. This pair reliably
+        // demonstrates the ordering; see the acceptance means in the plan.
+        let sr = SR;
+        let dur = 4.0;
+        let n = (sr as Float * dur) as usize;
+
+        // White noise: flat spectrum, shallow valleys → low contrast → high vocalness.
+        let mut noise = Array1::<Float>::zeros(n);
+        let mut state: u32 = 0x1234_5678;
+        for s in noise.iter_mut() {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *s = (state as Float / u32::MAX as Float) * 2.0 - 1.0;
+        }
+        let rn = analyze_signal(noise.view(), sr, &feature_config(&["vocalness"])).unwrap();
+        let v_noise = rn.vocalness.unwrap();
+
+        // Harmonic-rich tone: many sharp partials with deep valleys between →
+        // high contrast → low vocalness.
+        let mut tone = Array1::<Float>::zeros(n);
+        let f0 = 220.0_f32;
+        for (i, s) in tone.iter_mut().enumerate() {
+            let t = i as Float / sr as Float;
+            let mut acc = 0.0;
+            for h in 1..=20 {
+                acc += (1.0 / h as Float) * (2.0 * PI * f0 * h as Float * t).sin();
+            }
+            *s = 0.3 * acc;
+        }
+        let rt = analyze_signal(tone.view(), sr, &feature_config(&["vocalness"])).unwrap();
+        let v_tone = rt.vocalness.unwrap();
+
+        assert!(
+            v_noise > v_tone,
+            "broadband {v_noise} should out-score tonal {v_tone}"
+        );
+        assert!(
+            v_noise > 0.6,
+            "broadband vocalness {v_noise} should be high"
+        );
+        assert!(
+            v_tone < 0.5,
+            "harmonic-tone vocalness {v_tone} should be low"
         );
     }
 }
