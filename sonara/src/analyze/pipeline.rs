@@ -13,15 +13,15 @@ use super::track_analysis::{AnalysisProvenance, TrackAnalysis, ANALYSIS_SCHEMA_V
 use crate::core::{convert, fft, spectrum};
 use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
-use crate::feature::aggression::{
-    self as aggression_dsp, aggression_evenly_sample, aggression_grid_regularity,
-    aggression_quantile, aggression_quantile_sorted, aggression_sorted,
-};
+use crate::feature::aggression::aggression_from_frames;
+use crate::feature::chroma::chroma_series_mean;
 use crate::feature::dynamic_range::dynamic_range_db;
 use crate::feature::frame_stats::{
     series_delta_mean, series_std, sorted_iqr, sorted_quantile, sorted_series, sounding_frames,
 };
 use crate::feature::hpss::{hpss_kernel, hpss_median, HpssStream};
+use crate::feature::mel_bands::mel_bands;
+use crate::feature::mfcc::{mfcc_series_mean, N_MFCC};
 use crate::feature::rhythm_levels::rhythm_levels;
 use crate::feature::silence::silence_offsets;
 use crate::feature::spectral_shape::{
@@ -36,7 +36,6 @@ use crate::feature::tuning::{tuning_frame, tuning_summary};
 use crate::feature::zero_crossing::frame_zero_crossing_rates;
 use crate::filters;
 use crate::perceptual;
-use crate::tonal::chord_events_from_labels;
 use crate::types::*;
 use crate::util::utils;
 use crate::vocal::vocalness_heuristic_v2;
@@ -56,10 +55,8 @@ pub(crate) const HOP_LENGTH: usize = 512;
 
 /// Number of spectral contrast bands.
 pub(crate) const N_CONTRAST_BANDS: usize = 6;
-/// Number of MFCC coefficients.
-pub(crate) const N_MFCC: usize = 13;
 /// Dynamic range kept in the log-mel matrix below its loudest cell, in dB.
-const MEL_TOP_DB: Float = 80.0;
+pub(crate) const MEL_TOP_DB: Float = 80.0;
 /// Number of HPCP harmonics.
 const N_HPCP_HARMONICS: usize = 4;
 /// Max spectral peaks for HPCP/dissonance.
@@ -871,22 +868,8 @@ pub(crate) fn analyze_signal_inner(
     // Everything below reads the dB copy: free the power one.
     drop(mel_spec);
 
-    // Mel bands (group 4.1): per-band mean / std of the dB matrix over all
-    // frames, plus the lowest value a cell can take: the `power_to_db` clamp
-    // (loudest cell − top_db), or its −100 dB power floor when that is higher.
     let (mel_bands_mean, mel_bands_std, mel_bands_floor_db) = if config.wants("mel_bands") {
-        let mean: Vec<Float> = s_db
-            .rows()
-            .into_iter()
-            .map(|row| (row.iter().map(|&v| v as f64).sum::<f64>() / n_frames as f64) as Float)
-            .collect();
-        let std: Vec<Float> = s_db
-            .rows()
-            .into_iter()
-            .map(|row| series_std(row.as_slice().unwrap()))
-            .collect();
-        let peak = s_db.iter().copied().fold(Float::NEG_INFINITY, Float::max);
-        (Some(mean), Some(std), Some((peak - MEL_TOP_DB).max(-100.0)))
+        mel_bands(&s_db, n_frames)
     } else {
         (None, None, None)
     };
@@ -985,69 +968,14 @@ pub(crate) fn analyze_signal_inner(
     // EXTENDED: MFCCs via pre-computed DCT matrix (no per-frame cos())
     // ================================================================
 
-    // Per-coefficient MFCC series (N_MFCC x n_frames) for the frame statistics.
-    let mut mfcc_frames: Vec<Vec<Float>> = Vec::new();
-    let mfcc_mean = if extended {
-        // dct_matrix is (N_MFCC, n_mels), s_db is (n_mels, n_frames)
-        // Compute MFCC mean = mean over frames of (dct_matrix @ s_db[:, t])
-        let mut mfcc_avg = vec![0.0_f32; N_MFCC];
-        mfcc_frames = (0..N_MFCC)
-            .map(|_| Vec::with_capacity(n_frames))
-            .collect();
-        let dct_raw = dct_matrix.as_slice().unwrap();
-        for t in 0..n_frames {
-            for k in 0..N_MFCC {
-                let mut sum = 0.0_f32;
-                let row_start = k * n_mels;
-                for m in 0..n_mels {
-                    sum += dct_raw[row_start + m] * s_db[(m, t)];
-                }
-                mfcc_avg[k] += sum;
-                mfcc_frames[k].push(sum);
-            }
-        }
-        for v in mfcc_avg.iter_mut() {
-            *v /= n_frames.max(1) as Float;
-        }
-        Some(mfcc_avg)
-    } else {
-        None
-    };
+    let (mfcc_frames, mfcc_mean) = mfcc_series_mean(extended, n_frames, n_mels, &dct_matrix, &s_db);
 
     // ================================================================
     // CHROMA: proper filterbank (always, computed in the fused loop)
     // L-inf normalize per frame, then average across frames.
     // ================================================================
 
-    // Per-class normalized chroma series (12 x n_frames) for the frame statistics.
-    let mut chroma_frames: Vec<Vec<Float>> = Vec::new();
-    let chroma_mean = if extended && n_frames > 0 {
-        let mut chroma_avg = vec![0.0_f32; 12];
-        chroma_frames = (0..12).map(|_| Vec::with_capacity(n_frames)).collect();
-        for t in 0..n_frames {
-            let mut frame_chroma = [0.0_f32; 12];
-            for c in 0..12 {
-                frame_chroma[c] = chroma_raw[(c, t)];
-            }
-            // L-inf normalize per frame
-            let max_val = frame_chroma.iter().copied().fold(0.0_f32, Float::max);
-            if max_val > 0.0 {
-                for v in frame_chroma.iter_mut() {
-                    *v /= max_val;
-                }
-            }
-            for (i, &v) in frame_chroma.iter().enumerate() {
-                chroma_avg[i] += v;
-                chroma_frames[i].push(v);
-            }
-        }
-        for v in chroma_avg.iter_mut() {
-            *v /= n_frames as Float;
-        }
-        Some(chroma_avg)
-    } else {
-        None
-    };
+    let (chroma_frames, chroma_mean) = chroma_series_mean(extended, n_frames, &chroma_raw);
 
     let sounding: Vec<usize> = if extended {
         sounding_frames(&rms_frames, n_frames)
@@ -1275,48 +1203,17 @@ pub(crate) fn analyze_signal_inner(
     let wants_diss = extended && config.wants("dissonance");
 
     let (chord_sequence, chord_events, chord_change_rate, predominant_chord, dissonance_val) =
-        if (wants_chords || wants_diss) && n_frames > 0 {
-            // L1-normalize HPCP per frame (in-place on hpcp_raw)
-            for t in 0..n_frames {
-                let sum: Float = (0..12).map(|c| hpcp_raw[(c, t)]).sum();
-                if sum > 0.0 {
-                    for c in 0..12 {
-                        hpcp_raw[(c, t)] /= sum;
-                    }
-                }
-            }
-
-            let (cs, ce, ccr, pc) = if wants_chords {
-                let chords = crate::tonal::chords_from_beats(hpcp_raw.view(), &beats);
-                let desc = crate::tonal::chord_descriptors(&chords, duration_sec);
-                let events = chord_events_from_labels(
-                    &chords,
-                    &beats,
-                    n_frames,
-                    sr_f,
-                    hop_length,
-                    duration_sec,
-                );
-                (
-                    Some(chords),
-                    Some(events),
-                    Some(desc.change_rate),
-                    Some(desc.predominant_chord),
-                )
-            } else {
-                (None, None, None, None)
-            };
-
-            let dv = if wants_diss {
-                Some(dissonance_acc / n_frames as Float)
-            } else {
-                None
-            };
-
-            (cs, ce, ccr, pc, dv)
-        } else {
-            (None, None, None, None, None)
-        };
+        crate::tonal::chords_and_dissonance(
+            wants_chords,
+            wants_diss,
+            n_frames,
+            &mut hpcp_raw,
+            &beats,
+            duration_sec,
+            sr_f,
+            hop_length,
+            dissonance_acc,
+        );
 
     // ================================================================
     // PERCEPTUAL FEATURES (from already-computed scalars, ~0 extra cost)
@@ -1401,61 +1298,21 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    let aggression_analysis = if wants_aggression {
-        let crest = aggression_crest_db.as_deref().unwrap();
-        let diss = aggression_dissonance.as_deref().unwrap();
-        let high_energy = aggression_high_energy_ratio.as_deref().unwrap();
-        let high_flatness = aggression_high_flatness.as_deref().unwrap();
-        let peak_ratio = aggression_peak_ratio.as_deref().unwrap();
-
-        let onset_p90 = aggression_quantile(oenv_padded.as_slice().unwrap(), 0.90);
-        let onset_norm = oenv_padded
-            .iter()
-            .map(|value| (value / onset_p90.max(1.0e-12)).clamp(0.0, 4.0))
-            .collect::<Vec<_>>();
-        let onset_sorted = aggression_sorted(&onset_norm);
-        let onset_p50 = aggression_quantile_sorted(&onset_sorted, 0.50);
-        let onset_threshold = (onset_p50 + 0.25).max(0.30);
-        let aggression_onsets = onset_norm
-            .iter()
-            .enumerate()
-            .filter_map(|(index, value)| (*value >= onset_threshold).then_some(index))
-            .collect::<Vec<_>>();
-        let aggression_onset_density = aggression_onsets.len() as Float / duration_sec;
-        let peak_sorted = aggression_sorted(peak_ratio);
-        let peak_p50 = aggression_quantile_sorted(&peak_sorted, 0.50);
-        let high_flatness_sorted = aggression_sorted(high_flatness);
-        let high_flatness_p50 = aggression_quantile_sorted(&high_flatness_sorted, 0.50);
-        // With a range, read the tempo and beats a range-free call reports, as the
-        // canonical lane does; without one they are the pipeline's own.
-        let (aggression_beats, aggression_danceability) = match range_free_beats.as_deref() {
-            Some(free) => {
-                let free_bpm = bpm_raw.clamp(30.0, 320.0);
-                let dance = perceptual::danceability_heuristic(free_bpm, free, onset_density);
-                (free, dance)
-            }
-            None => (beats.as_slice(), danceability.unwrap_or(0.5)),
-        };
-        let crest_sorted = aggression_sorted(crest);
-        let diss_sorted = aggression_sorted(&aggression_evenly_sample(diss, 48));
-        let high_energy_sorted = aggression_sorted(high_energy);
-        Some(aggression_dsp::components_from_evidence(
-            &aggression_dsp::AggressionEvidence {
-                crest_p50: aggression_quantile_sorted(&crest_sorted, 0.50),
-                dissonance_p90: aggression_quantile_sorted(&diss_sorted, 0.90),
-                onset_density_embedding: onset_density,
-                danceability: aggression_danceability,
-                grid_regularity: aggression_grid_regularity(aggression_beats),
-                high_energy_p50: aggression_quantile_sorted(&high_energy_sorted, 0.50),
-                high_flatness_p50,
-                onset_density: aggression_onset_density,
-                onset_strength_p50: onset_p50,
-                spectral_peak_ratio: peak_p50,
-            },
-        )?)
-    } else {
-        None
-    };
+    let aggression_analysis = aggression_from_frames(
+        wants_aggression,
+        &aggression_crest_db,
+        &aggression_dissonance,
+        &aggression_high_energy_ratio,
+        &aggression_high_flatness,
+        &aggression_peak_ratio,
+        &oenv_padded,
+        duration_sec,
+        &range_free_beats,
+        bpm_raw,
+        onset_density,
+        &beats,
+        danceability,
+    )?;
 
     // --- fingerprint ---
     // Opt-in (see FEATURE_REGISTRY): runs only in Full mode or when the caller

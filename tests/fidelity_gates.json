@@ -376,12 +376,6 @@
       "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map steps 1-3): the feature math and its tests leave analyze.rs for feature files, and aggression_dsp.rs becomes feature/aggression.rs with its five helpers; only use lines, module declarations and visibility prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     },
     {
-      "path": "sonara/src/tonal.rs",
-      "base_sha256": "6dfe9bc1d0b25aca39de72ebd1f9af1c643d87c94d936db169d84dcd189a81c7",
-      "head_sha256": "fe980a81c3352764c2212d7afe2c2d8dc298006dc70784ecb88af8bb2f0888e0",
-      "reason": "verbatim move (2026-11-29, REWORK_DECISIONS stage 2, module map step 4): the vocalness formula and its tests come from analyze.rs to vocal.rs, ChordEvent and the chord event builder with their tests come to tonal.rs; the code already in these files is untouched; only use lines and pub(crate) prefixes change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
-    },
-    {
       "path": "sonara/src/vocal.rs",
       "base_sha256": "13a6df01d433e42c61ce76924786725a71f0e9b043f6c1ebeb8f977e9484843a",
       "head_sha256": "13b197bec8029994f5839ebe67542b4cb0ef4c4eb3ed439e4325f6275e62f940",
@@ -431,9 +425,15 @@
     },
     {
       "path": "sonara/src/feature/mod.rs",
-      "base_sha256": "d7f3fdcadc33dc2e90fa52bb77aa810cb1cb5bf7ba39cc9b3736346861ae4aaf",
-      "head_sha256": "6dbf75adf91e9a037ee7c1cf90444ad3bf1aef4e49a5f93232ccd0914f158d1a",
-      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+      "base_sha256": "6dbf75adf91e9a037ee7c1cf90444ad3bf1aef4e49a5f93232ccd0914f158d1a",
+      "head_sha256": "6b63b716265e74a2c86ea5772d89814b48a1a56f658183d921f74a218f204c42",
+      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs, chords_and_dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/tonal.rs",
+      "base_sha256": "fe980a81c3352764c2212d7afe2c2d8dc298006dc70784ecb88af8bb2f0888e0",
+      "head_sha256": "1ba3cab31a86f57db5b9fd0b17c1e568f3112af834c5a24e8180898564d9a973",
+      "reason": "function extraction with unchanged bodies (2026-11-29, REWORK_DECISIONS stage 2): blocks of analyze_signal_inner become functions next to their feature (bpm_confidence in beat.rs, chords_and_dissonance in tonal.rs; new feature modules declared in feature/mod.rs); every statement of the calculation is the same text, only signatures and calls are new; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {
@@ -480,6 +480,9 @@
         "sonara-python/src/record_dict.rs",
         "sonara-python/src/lib.rs",
         "sonara/src/analyze.rs",
+        "sonara/src/feature/mfcc.rs",
+        "sonara/src/feature/mel_bands.rs",
+        "sonara/src/feature/chroma.rs",
         "sonara/src/feature/dynamic_range.rs",
         "sonara/src/analyze/pipeline_tests.rs",
         "sonara/src/analyze/pipeline.rs",

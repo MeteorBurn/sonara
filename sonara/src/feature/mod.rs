@@ -1,8 +1,11 @@
 pub(crate) mod aggression;
+pub(crate) mod chroma;
 pub(crate) mod dynamic_range;
 pub(crate) mod frame_stats;
 pub(crate) mod hpss;
 pub mod inverse;
+pub(crate) mod mel_bands;
+pub(crate) mod mfcc;
 pub mod rhythm;
 pub(crate) mod rhythm_levels;
 pub(crate) mod silence;

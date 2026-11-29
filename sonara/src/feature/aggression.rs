@@ -37,7 +37,7 @@ pub(crate) struct AggressionAnalysis {
 
 /// Fused measurements assembled by `analyze_signal_inner` without a second
 /// decode, FFT, onset, or embedding pass.
-pub(crate) struct AggressionEvidence {
+struct AggressionEvidence {
     pub crest_p50: Float,
     pub dissonance_p90: Float,
     pub onset_density_embedding: Float,
@@ -74,7 +74,7 @@ fn unit(value: Float, high: Float) -> Float {
     (value / high).clamp(0.0, 1.0)
 }
 
-pub(crate) fn components_from_evidence(
+fn components_from_evidence(
     evidence: &AggressionEvidence,
 ) -> Result<AggressionAnalysis> {
     let (forcefulness, harshness, tension, rhythm) = evidence.components();
@@ -465,7 +465,7 @@ pub(crate) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnaly
     })
 }
 
-pub(crate) fn aggression_quantile(values: &[Float], fraction: Float) -> Float {
+fn aggression_quantile(values: &[Float], fraction: Float) -> Float {
     if values.is_empty() {
         return 0.0;
     }
@@ -478,13 +478,13 @@ pub(crate) fn aggression_quantile(values: &[Float], fraction: Float) -> Float {
     sorted[lower] * (1.0 - weight) + sorted[upper] * weight
 }
 
-pub(crate) fn aggression_sorted(values: &[Float]) -> Vec<Float> {
+fn aggression_sorted(values: &[Float]) -> Vec<Float> {
     let mut sorted = values.to_vec();
     sorted.sort_by(Float::total_cmp);
     sorted
 }
 
-pub(crate) fn aggression_quantile_sorted(sorted: &[Float], fraction: Float) -> Float {
+fn aggression_quantile_sorted(sorted: &[Float], fraction: Float) -> Float {
     if sorted.is_empty() {
         return 0.0;
     }
@@ -495,7 +495,7 @@ pub(crate) fn aggression_quantile_sorted(sorted: &[Float], fraction: Float) -> F
     sorted[lower] * (1.0 - weight) + sorted[upper] * weight
 }
 
-pub(crate) fn aggression_evenly_sample(values: &[Float], limit: usize) -> Vec<Float> {
+fn aggression_evenly_sample(values: &[Float], limit: usize) -> Vec<Float> {
     if values.len() <= limit {
         return values.to_vec();
     }
@@ -508,7 +508,7 @@ pub(crate) fn aggression_evenly_sample(values: &[Float], limit: usize) -> Vec<Fl
         .collect()
 }
 
-pub(crate) fn aggression_grid_regularity(beats: &[usize]) -> Float {
+fn aggression_grid_regularity(beats: &[usize]) -> Float {
     if beats.len() < 3 {
         return 0.0;
     }
@@ -526,6 +526,81 @@ pub(crate) fn aggression_grid_regularity(beats: &[usize]) -> Float {
         .sum::<Float>()
         / intervals.len() as Float;
     (1.0 - variance.sqrt() / mean).clamp(0.0, 1.0)
+}
+
+/// The aggression components from what the fused pass measured per frame and per track.
+#[allow(clippy::too_many_arguments, clippy::ptr_arg)]
+pub(crate) fn aggression_from_frames(
+    wants_aggression: bool,
+    aggression_crest_db: &Option<Vec<Float>>,
+    aggression_dissonance: &Option<Vec<Float>>,
+    aggression_high_energy_ratio: &Option<Vec<Float>>,
+    aggression_high_flatness: &Option<Vec<Float>>,
+    aggression_peak_ratio: &Option<Vec<Float>>,
+    oenv_padded: &Array1<Float>,
+    duration_sec: Float,
+    range_free_beats: &Option<Vec<usize>>,
+    bpm_raw: Float,
+    onset_density: Float,
+    beats: &Vec<usize>,
+    danceability: Option<Float>,
+) -> Result<Option<AggressionAnalysis>> {
+    let aggression_analysis = if wants_aggression {
+        let crest = aggression_crest_db.as_deref().unwrap();
+        let diss = aggression_dissonance.as_deref().unwrap();
+        let high_energy = aggression_high_energy_ratio.as_deref().unwrap();
+        let high_flatness = aggression_high_flatness.as_deref().unwrap();
+        let peak_ratio = aggression_peak_ratio.as_deref().unwrap();
+
+        let onset_p90 = aggression_quantile(oenv_padded.as_slice().unwrap(), 0.90);
+        let onset_norm = oenv_padded
+            .iter()
+            .map(|value| (value / onset_p90.max(1.0e-12)).clamp(0.0, 4.0))
+            .collect::<Vec<_>>();
+        let onset_sorted = aggression_sorted(&onset_norm);
+        let onset_p50 = aggression_quantile_sorted(&onset_sorted, 0.50);
+        let onset_threshold = (onset_p50 + 0.25).max(0.30);
+        let aggression_onsets = onset_norm
+            .iter()
+            .enumerate()
+            .filter_map(|(index, value)| (*value >= onset_threshold).then_some(index))
+            .collect::<Vec<_>>();
+        let aggression_onset_density = aggression_onsets.len() as Float / duration_sec;
+        let peak_sorted = aggression_sorted(peak_ratio);
+        let peak_p50 = aggression_quantile_sorted(&peak_sorted, 0.50);
+        let high_flatness_sorted = aggression_sorted(high_flatness);
+        let high_flatness_p50 = aggression_quantile_sorted(&high_flatness_sorted, 0.50);
+        // With a range, read the tempo and beats a range-free call reports, as the
+        // canonical lane does; without one they are the pipeline's own.
+        let (aggression_beats, aggression_danceability) = match range_free_beats.as_deref() {
+            Some(free) => {
+                let free_bpm = bpm_raw.clamp(30.0, 320.0);
+                let dance = perceptual::danceability_heuristic(free_bpm, free, onset_density);
+                (free, dance)
+            }
+            None => (beats.as_slice(), danceability.unwrap_or(0.5)),
+        };
+        let crest_sorted = aggression_sorted(crest);
+        let diss_sorted = aggression_sorted(&aggression_evenly_sample(diss, 48));
+        let high_energy_sorted = aggression_sorted(high_energy);
+        Some(components_from_evidence(
+            &AggressionEvidence {
+                crest_p50: aggression_quantile_sorted(&crest_sorted, 0.50),
+                dissonance_p90: aggression_quantile_sorted(&diss_sorted, 0.90),
+                onset_density_embedding: onset_density,
+                danceability: aggression_danceability,
+                grid_regularity: aggression_grid_regularity(aggression_beats),
+                high_energy_p50: aggression_quantile_sorted(&high_energy_sorted, 0.50),
+                high_flatness_p50,
+                onset_density: aggression_onset_density,
+                onset_strength_p50: onset_p50,
+                spectral_peak_ratio: peak_p50,
+            },
+        )?)
+    } else {
+        None
+    };
+    Ok(aggression_analysis)
 }
 
 #[cfg(test)]

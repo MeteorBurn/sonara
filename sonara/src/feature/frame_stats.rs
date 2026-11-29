@@ -79,7 +79,8 @@ pub(crate) fn sounding_frames(rms_frames: &Array1<Float>, n_frames: usize) -> Ve
 mod tests {
     use super::*;
     use crate::analyze::augment::merge_feature_fields;
-    use crate::analyze::pipeline::{N_CONTRAST_BANDS, N_MFCC};
+    use crate::analyze::pipeline::N_CONTRAST_BANDS;
+    use crate::feature::mfcc::N_MFCC;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
 

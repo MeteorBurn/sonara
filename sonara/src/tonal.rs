@@ -663,6 +663,70 @@ pub(crate) fn chord_events_from_labels(
     events
 }
 
+/// Chords and the mean dissonance of a track from the fused pass's per-frame HPCP,
+/// which is L1-normalized in place first.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn chords_and_dissonance(
+    wants_chords: bool,
+    wants_diss: bool,
+    n_frames: usize,
+    hpcp_raw: &mut Array2<Float>,
+    beats: &[usize],
+    duration_sec: Float,
+    sr_f: Float,
+    hop_length: usize,
+    dissonance_acc: Float,
+) -> (
+    Option<Vec<String>>,
+    Option<Vec<ChordEvent>>,
+    Option<Float>,
+    Option<String>,
+    Option<Float>,
+) {
+    if (wants_chords || wants_diss) && n_frames > 0 {
+        // L1-normalize HPCP per frame (in-place on hpcp_raw)
+        for t in 0..n_frames {
+            let sum: Float = (0..12).map(|c| hpcp_raw[(c, t)]).sum();
+            if sum > 0.0 {
+                for c in 0..12 {
+                    hpcp_raw[(c, t)] /= sum;
+                }
+            }
+        }
+
+        let (cs, ce, ccr, pc) = if wants_chords {
+            let chords = crate::tonal::chords_from_beats(hpcp_raw.view(), &beats);
+            let desc = crate::tonal::chord_descriptors(&chords, duration_sec);
+            let events = chord_events_from_labels(
+                &chords,
+                &beats,
+                n_frames,
+                sr_f,
+                hop_length,
+                duration_sec,
+            );
+            (
+                Some(chords),
+                Some(events),
+                Some(desc.change_rate),
+                Some(desc.predominant_chord),
+            )
+        } else {
+            (None, None, None, None)
+        };
+
+        let dv = if wants_diss {
+            Some(dissonance_acc / n_frames as Float)
+        } else {
+            None
+        };
+
+        (cs, ce, ccr, pc, dv)
+    } else {
+        (None, None, None, None, None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
