@@ -10,6 +10,12 @@ Sonara is the MeteorBurn fork of `kkollsga/sonara`, a Rust MIR library with a fu
 - Never commit audio, generated benchmark output or sealed labels. At delivery, check for unexpected tracked changes and report what ran, what was skipped and why. Report passed mandatory checks in one line; name a check only when it failed or was skipped.
 - Never fit a descriptor's method, constants or code paths to the user's tracks or to a verification dataset to make a check pass. Parameter values must come from the method's literature or an established implementation; data may confirm a choice, never produce it. For every parameter, report its source, the data that picked it and the data that only confirmed it. When a result falls short, report the shortfall; never tune it away.
 
+## Rework in progress
+
+- The fork is being reworked in stages. Before changing code, read the local decision record `dev-docs/plans/REWORK_DECISIONS_2026-11-29.md` and follow its rules and stage order. If the file is missing, stop and ask the owner.
+- For this rework the owner has authorized one branch cut from `dev-mir` and one local commit per step. Pushing still needs an explicit request.
+- `dev-docs/plans/MODULE_SPLIT_PLAN_2026-11-29.md` and `dev-docs/plans/FUSED_PASS_SPLIT_PLAN_2026-11-29.md` describe a cancelled attempt. Never follow their file layout, and never restore commits `fdbe9e5`, `79ae2ba`, `9f8c904` or `e820632`.
+
 ## graphify
 
 - For a codebase question, when the local graph and CLI exist, run `& .\.tools\graphify\Scripts\graphify.exe query "<question>"` from the repo root in PowerShell before the first source search or read. Include this rule in any delegated code exploration. Here `graphify` means `.tools/graphify/Scripts/graphify.exe` (`graphifyy==0.9.120`). Never run the skill's interpreter detection or installation steps, or install Graphify globally.
