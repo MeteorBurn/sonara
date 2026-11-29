@@ -40,6 +40,10 @@ use rayon::prelude::*;
 use crate::core::{audio, convert, fft, spectrum};
 use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
+use crate::feature::aggression::{
+    self as aggression_dsp, aggression_evenly_sample, aggression_grid_regularity,
+    aggression_quantile, aggression_quantile_sorted, aggression_sorted,
+};
 use crate::feature::frame_stats::{
     series_delta_mean, series_std, sorted_iqr, sorted_quantile, sorted_series,
 };
@@ -61,13 +65,11 @@ use crate::perceptual;
 use crate::types::*;
 use crate::util::utils;
 
-#[path = "aggression_dsp.rs"]
-mod aggression_dsp;
 #[cfg(test)]
 pub(crate) mod test_support;
 
 /// Minimum number of frames to justify rayon thread overhead.
-const PARALLEL_THRESHOLD: usize = 32;
+pub(crate) const PARALLEL_THRESHOLD: usize = 32;
 
 /// Frames computed (in parallel) and scattered per batch in the fused pass;
 /// bounds the per-frame results, incl. `spectral_texture`'s normalized
@@ -1661,7 +1663,7 @@ fn analyze_signal_with_precomputed_aggression(
     Ok(result)
 }
 
-fn analyze_canonical_aggression(
+pub(crate) fn analyze_canonical_aggression(
     canonical: ndarray::ArrayView1<Float>,
 ) -> Result<aggression_dsp::AggressionAnalysis> {
     if canonical.is_empty() {
@@ -3514,69 +3516,6 @@ fn suppress_internal_embedding_components(result: &mut TrackAnalysis, config: &A
     if !config.emits("valence") {
         result.valence = None;
     }
-}
-
-fn aggression_quantile(values: &[Float], fraction: Float) -> Float {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_by(Float::total_cmp);
-    let position = fraction.clamp(0.0, 1.0) * (sorted.len() - 1) as Float;
-    let lower = position.floor() as usize;
-    let upper = (lower + 1).min(sorted.len() - 1);
-    let weight = position - lower as Float;
-    sorted[lower] * (1.0 - weight) + sorted[upper] * weight
-}
-
-fn aggression_sorted(values: &[Float]) -> Vec<Float> {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(Float::total_cmp);
-    sorted
-}
-
-fn aggression_quantile_sorted(sorted: &[Float], fraction: Float) -> Float {
-    if sorted.is_empty() {
-        return 0.0;
-    }
-    let position = fraction.clamp(0.0, 1.0) * (sorted.len() - 1) as Float;
-    let lower = position.floor() as usize;
-    let upper = (lower + 1).min(sorted.len() - 1);
-    let weight = position - lower as Float;
-    sorted[lower] * (1.0 - weight) + sorted[upper] * weight
-}
-
-fn aggression_evenly_sample(values: &[Float], limit: usize) -> Vec<Float> {
-    if values.len() <= limit {
-        return values.to_vec();
-    }
-    let last = values.len() - 1;
-    (0..limit)
-        .map(|index| {
-            let position = index * last;
-            values[(position + (limit - 1) / 2) / (limit - 1)]
-        })
-        .collect()
-}
-
-fn aggression_grid_regularity(beats: &[usize]) -> Float {
-    if beats.len() < 3 {
-        return 0.0;
-    }
-    let intervals = beats
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]) as Float)
-        .collect::<Vec<_>>();
-    let mean = intervals.iter().sum::<Float>() / intervals.len() as Float;
-    if mean <= 0.0 {
-        return 0.0;
-    }
-    let variance = intervals
-        .iter()
-        .map(|value| (value - mean).powi(2))
-        .sum::<Float>()
-        / intervals.len() as Float;
-    (1.0 - variance.sqrt() / mean).clamp(0.0, 1.0)
 }
 
 // ============================================================

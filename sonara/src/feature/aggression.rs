@@ -10,10 +10,7 @@ use std::sync::OnceLock;
 use ndarray::{s, Array1, Array2, ArrayView1};
 use rayon::prelude::*;
 
-use super::{
-    aggression_evenly_sample, aggression_grid_regularity, aggression_quantile,
-    aggression_quantile_sorted, aggression_sorted, HOP_LENGTH, PARALLEL_THRESHOLD,
-};
+use crate::analyze::{HOP_LENGTH, PARALLEL_THRESHOLD};
 use crate::core::{convert, fft, spectrum};
 use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
@@ -23,7 +20,7 @@ use crate::types::{Float, WindowSpec};
 use crate::util::utils;
 
 /// Sample rate at which the aggression components are measured.
-pub(super) const AGGRESSION_SAMPLE_RATE: u32 = 22_050;
+pub(crate) const AGGRESSION_SAMPLE_RATE: u32 = 22_050;
 
 const N_FFT: usize = 2048;
 const N_MELS: usize = 128;
@@ -31,7 +28,7 @@ const N_BINS: usize = N_FFT / 2 + 1;
 const MAX_PEAKS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct AggressionAnalysis {
+pub(crate) struct AggressionAnalysis {
     pub forcefulness: Float,
     pub harshness: Float,
     pub tension: Float,
@@ -40,7 +37,7 @@ pub(super) struct AggressionAnalysis {
 
 /// Fused measurements assembled by `analyze_signal_inner` without a second
 /// decode, FFT, onset, or embedding pass.
-pub(super) struct AggressionEvidence {
+pub(crate) struct AggressionEvidence {
     pub crest_p50: Float,
     pub dissonance_p90: Float,
     pub onset_density_embedding: Float,
@@ -77,7 +74,7 @@ fn unit(value: Float, high: Float) -> Float {
     (value / high).clamp(0.0, 1.0)
 }
 
-pub(super) fn components_from_evidence(
+pub(crate) fn components_from_evidence(
     evidence: &AggressionEvidence,
 ) -> Result<AggressionAnalysis> {
     let (forcefulness, harshness, tension, rhythm) = evidence.components();
@@ -195,7 +192,7 @@ fn cache() -> &'static AggressionCache {
     })
 }
 
-pub(super) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnalysis> {
+pub(crate) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnalysis> {
     let (_active, may_parallelize) = ActiveAnalysis::enter();
     let cache = cache();
     let sample_rate = AGGRESSION_SAMPLE_RATE;
@@ -468,9 +465,72 @@ pub(super) fn analyze_signal(y: ArrayView1<'_, Float>) -> Result<AggressionAnaly
     })
 }
 
+pub(crate) fn aggression_quantile(values: &[Float], fraction: Float) -> Float {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(Float::total_cmp);
+    let position = fraction.clamp(0.0, 1.0) * (sorted.len() - 1) as Float;
+    let lower = position.floor() as usize;
+    let upper = (lower + 1).min(sorted.len() - 1);
+    let weight = position - lower as Float;
+    sorted[lower] * (1.0 - weight) + sorted[upper] * weight
+}
+
+pub(crate) fn aggression_sorted(values: &[Float]) -> Vec<Float> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(Float::total_cmp);
+    sorted
+}
+
+pub(crate) fn aggression_quantile_sorted(sorted: &[Float], fraction: Float) -> Float {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let position = fraction.clamp(0.0, 1.0) * (sorted.len() - 1) as Float;
+    let lower = position.floor() as usize;
+    let upper = (lower + 1).min(sorted.len() - 1);
+    let weight = position - lower as Float;
+    sorted[lower] * (1.0 - weight) + sorted[upper] * weight
+}
+
+pub(crate) fn aggression_evenly_sample(values: &[Float], limit: usize) -> Vec<Float> {
+    if values.len() <= limit {
+        return values.to_vec();
+    }
+    let last = values.len() - 1;
+    (0..limit)
+        .map(|index| {
+            let position = index * last;
+            values[(position + (limit - 1) / 2) / (limit - 1)]
+        })
+        .collect()
+}
+
+pub(crate) fn aggression_grid_regularity(beats: &[usize]) -> Float {
+    if beats.len() < 3 {
+        return 0.0;
+    }
+    let intervals = beats
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]) as Float)
+        .collect::<Vec<_>>();
+    let mean = intervals.iter().sum::<Float>() / intervals.len() as Float;
+    if mean <= 0.0 {
+        return 0.0;
+    }
+    let variance = intervals
+        .iter()
+        .map(|value| (value - mean).powi(2))
+        .sum::<Float>()
+        / intervals.len() as Float;
+    (1.0 - variance.sqrt() / mean).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{analyze_canonical_aggression, AnalysisConfig};
+    use crate::analyze::{analyze_canonical_aggression, AnalysisConfig};
     use super::*;
     use std::collections::HashSet;
 
