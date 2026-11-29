@@ -354,6 +354,7 @@ mod tests {
     use super::*;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
+    use std::collections::HashSet;
     use std::f32::consts::PI;
 
     /// A file's channels as (n_channels, n_samples), de-interleaved one sample

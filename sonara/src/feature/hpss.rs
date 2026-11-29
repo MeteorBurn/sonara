@@ -214,6 +214,7 @@ impl HpssStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyze::augment::merge_feature_fields;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
     use crate::core::spectrum;

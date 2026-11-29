@@ -449,6 +449,7 @@
         "sonara-python/src/analyze.rs",
         "sonara-python/src/lib.rs",
         "sonara/src/analyze.rs",
+        "sonara/src/analyze/augment.rs",
         "sonara/src/analyze/input.rs",
         "sonara/src/analyze/track_analysis.rs",
         "sonara/src/analyze/config.rs",

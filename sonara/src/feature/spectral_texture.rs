@@ -70,6 +70,7 @@ pub(crate) fn spectral_texture_irregularity(freqs: &[Float], mags: &[Float]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyze::augment::merge_feature_fields;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
     use crate::feature::zero_crossing::validated_zero_crossing_rate;

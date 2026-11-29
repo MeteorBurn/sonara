@@ -90,6 +90,7 @@ pub(crate) fn spectral_shape_decrease(mag: &[Float]) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyze::augment::merge_feature_fields;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
     use ndarray::Array1;

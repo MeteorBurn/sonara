@@ -70,6 +70,7 @@ pub(crate) fn tuning_frame(mag: &[Float], sr: u32, n_fft: usize) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyze::augment::merge_feature_fields;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
     use ndarray::{s, Array1};

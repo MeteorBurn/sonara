@@ -366,6 +366,7 @@ impl FeatureDependency {
 mod tests {
     use super::*;
     use crate::analyze::*;
+    use std::collections::HashSet;
 
     #[test]
     fn test_feature_registry_validates_routes_and_canonicalizes() {

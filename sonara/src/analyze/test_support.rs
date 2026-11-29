@@ -1,6 +1,7 @@
 //! Signals, configurations and files shared by the tests of the analyzer and of the feature modules.
 
 use std::f32::consts::PI;
+use std::path::Path;
 
 use super::*;
 use super::input::measure_channels;
