@@ -709,16 +709,15 @@ w[c,j] = exp(-0.5 · (2d / binwidth)²)
 **Constant-Q.** `constant_q_lengths(sr, fmin, n_bins, bpo, filter_scale,
 window)` — `Q · sr / (f · bw)`, где `bw` — табличная полоса окна
 (Hann 1.5018, Hamming 1.3629, Blackman 1.7268, Kaiser 1.7029 и т. д.; неизвестное
-имя → Hann). `wavelet_lengths` — `filter_scale · sr / (f · bw)`.
+имя → Hann).
 **Расхождение:** `constantq.rs` эту функцию **не использует** — там длина
 `Q · sr / f` без деления на полосу окна.
 
 **Прочее.** `window_sumsquare` — сумма квадратов окна по кадрам (проверка
 COLA). `cq_to_chroma(n_input, _bpo, n_chroma, _fmin)` — **Приближение:**
 жёсткое отображение `i mod n_chroma`, без учёта `bins_per_octave` и `fmin`;
-корректно только при `bpo = n_chroma` и `fmin` на C. `mr_frequencies` — 84
-CQT-частоты от `A4_tuned · 2^-4.75` и эвристические частоты дискретизации
-`max(8f, 1000)`. `diagonal_filter(n, width)` — ленточная матрица с `1/width`.
+корректно только при `bpo = n_chroma` и `fmin` на C.
+`diagonal_filter(n, width)` — ленточная матрица с `1/width`.
 `semitone_filterbank` — треугольники ±четверть тона вокруг `cqt_frequencies`.
 
 ---

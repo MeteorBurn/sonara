@@ -4,7 +4,7 @@
 //! spectral analysis. Includes get_window, window_sumsquare,
 //! window_bandwidth, and cq_to_chroma.
 
-use ndarray::{Array1, Array2, ArrayView1};
+use ndarray::{Array1, Array2};
 
 use crate::core::convert;
 use crate::dsp::windows;
@@ -183,23 +183,6 @@ pub fn constant_q_lengths(
     Ok(freqs.mapv(|f| q * sr / (f * bw)))
 }
 
-/// Compute wavelet filter lengths.
-pub fn wavelet_lengths(
-    sr: Float,
-    freqs: ArrayView1<Float>,
-    filter_scale: Float,
-    window: &str,
-) -> Array1<Float> {
-    let bw = window_bandwidth_by_name(window);
-    freqs.mapv(|f| {
-        if f > 0.0 {
-            filter_scale * sr / (f * bw)
-        } else {
-            0.0
-        }
-    })
-}
-
 /// Get a window function by specification.
 ///
 /// Wraps `dsp::windows::get_window` with a convenient interface.
@@ -281,20 +264,6 @@ pub fn cq_to_chroma(
     }
 
     fb
-}
-
-/// Compute multi-rate filter center frequencies.
-///
-/// Returns (frequencies, sample_rates) for multi-resolution analysis.
-pub fn mr_frequencies(tuning: Float) -> (Array1<Float>, Array1<Float>) {
-    let a4 = convert::tuning_to_a4(tuning, 12);
-    let n_bins = 84; // 7 octaves
-    let fmin = a4 * 2.0_f32.powf(-4.75); // ~C1
-
-    let freqs = convert::cqt_frequencies(n_bins, fmin, 12);
-    let sample_rates = freqs.mapv(|f| (f * 8.0).max(1000.0)); // heuristic
-
-    (freqs, sample_rates)
 }
 
 /// Create a diagonal filter matrix.

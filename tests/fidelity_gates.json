@@ -386,6 +386,12 @@
       "base_sha256": "ae09130751c883d76a841399744cb952f8264612e805372c250f6a1d1852cf51",
       "head_sha256": "5ce752d76ccf63c05dc1380d7cb0443546f25fec19fd17bce5793530936a160d",
       "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): the array variants hz_to_mel_array, mel_to_hz_array and power_to_db_1d, which nothing in Rust or the Python bindings referenced; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
+    },
+    {
+      "path": "sonara/src/filters.rs",
+      "base_sha256": "b359be70406ebb79f5f660912cdfa872cf04326480663e0df9d9586a52135fe6",
+      "head_sha256": "3f7f774f4bc54b5510b22c7ea354cda32fa2de7eb044ab5ea369a7a32683219f",
+      "reason": "dead code removed (2026-11-29, REWORK_DECISIONS stage 2): wavelet_lengths and mr_frequencies, which nothing in Rust or the Python bindings referenced, and the import only they used; no other change; the 60-track snapshot (playlist, full, all_features) is identical on 60/60 tracks"
     }
   ],
   "domains": {
