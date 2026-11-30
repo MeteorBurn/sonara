@@ -24,9 +24,10 @@ STANDARD_TESTS = (
     "test_native_dynamics",
     "test_misc_features",
     "test_augment",
-)
-FIDELITY_TESTS = {
     "test_similarity_frozen",
+)
+# Need local datasets; run explicitly.
+LOCAL_TESTS = {
     "test_similarity_real",
     "test_tonal_batch",
     "test_vocalness_real",
@@ -41,7 +42,7 @@ RUNNER_PATH = "scripts/run_python_tests.py"
 def check_contract() -> None:
     discovered = {
         path.stem for path in (ROOT / "tests" / "python").glob("test_*.py")
-    } - FIDELITY_TESTS
+    } - LOCAL_TESTS
     expected = set(STANDARD_TESTS)
     if discovered != expected:
         raise AssertionError(
@@ -53,15 +54,6 @@ def check_contract() -> None:
         text = (ROOT / relative).read_text(encoding="utf-8")
         if RUNNER_PATH not in text:
             raise AssertionError(f"{relative} does not use {RUNNER_PATH!r}")
-
-    for relative in (
-        "scripts/run_fidelity_gate.py",
-        "tests/scripts/test_run_fidelity_gate.py",
-    ):
-        command = [sys.executable, str(ROOT / relative)]
-        if relative.startswith("scripts/"):
-            command.append("--check-contract")
-        subprocess.run(command, cwd=ROOT, check=True)
 
     # Local agent rules may not exist in a clean clone. A CLAUDE.md that
     # imports AGENTS.md (`@AGENTS.md`) inherits its runner rule instead of

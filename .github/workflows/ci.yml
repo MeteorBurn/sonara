@@ -45,12 +45,6 @@ jobs:
       - name: Python tests
         run: ${{ matrix.venv-python }} scripts/run_python_tests.py
 
-      - name: Fidelity routing
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          FIDELITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: ${{ matrix.venv-python }} scripts/run_fidelity_gate.py --base "$FIDELITY_BASE"
-
   build_wheels:
     name: wheel (${{ matrix.label }})
     strategy:

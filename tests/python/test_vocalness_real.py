@@ -10,7 +10,7 @@ Usage:
     python tests/python/test_vocalness_real.py [--gate]
 
 The built-in heuristic is scored. --gate additionally enforces the release
-criteria (used by the phased-plan fidelity gate):
+criteria (the release criteria for a vocalness change):
   * every labeled pattern and analysis result is present
   * instrumental mean stays < vocal mean with AUC >= 0.94
   * <= 10% of labeled vocal tracks below the 0.35 curation threshold
@@ -95,7 +95,7 @@ def main():
     for m in missing:
         print(f"  unresolved: {m}")
     if missing and gate:
-        print("FAIL: fidelity gate requires every labeled pattern")
+        print("FAIL: --gate requires every labeled pattern")
         return 1
     if len(missing) > 0.2 * n_patterns:
         print("FAIL: too many unresolved patterns")
@@ -120,7 +120,7 @@ def main():
         rows.append((path, label, pattern, float(v)))
 
     if gate and (incomplete or len(rows) != len(resolved)):
-        print("FAIL: fidelity gate requires one score for every resolved track")
+        print("FAIL: --gate requires one score for every resolved track")
         return 1
 
     voc = [v for _, l, _, v in rows if l == "vocal"]

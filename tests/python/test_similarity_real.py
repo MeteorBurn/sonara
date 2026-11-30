@@ -14,7 +14,7 @@ Usage:
 
 --cache stores computed embeddings keyed by path+mtime (local convenience for
 repeated runs; embeddings are deterministic for an unchanged file). --gate
-enforces the release criteria (used by the phased-plan fidelity gate):
+enforces the release criteria (the release criteria for a similarity change):
   * the dataset root and every labeled pattern must resolve (fail closed,
     never silently shrink)
   * the timbre profile beats the default profile on macro precision@10 by at
@@ -170,7 +170,7 @@ def main():
     for m in missing:
         print(f"  unresolved: {m}")
     if missing and gate:
-        print("FAIL: fidelity gate requires every labeled pattern")
+        print("FAIL: --gate requires every labeled pattern")
         return 1
     if len(missing) > 0.05 * n_patterns:
         print("FAIL: too many unresolved patterns")

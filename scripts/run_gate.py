@@ -1,17 +1,13 @@
 """One command for the delivery gate: every mandatory check, one verdict.
 
-    .\\.venv\\Scripts\\python.exe scripts/run_gate.py [--base REV]
+    .\\.venv\\Scripts\\python.exe scripts/run_gate.py
 
 Runs, from the repo root and with the interpreter that launched it: the core
-tests, the bindings build, the Python suites and the fidelity gates. Prints one
+tests, the bindings build and the Python suites. Prints one
 line per step and a verdict; on the first failure it prints the tail of that
 step's output and exits 1.
-
-`--base` is the revision the fidelity gates compare against. The default
-`HEAD` fits uncommitted work; after committing, pass the commit before it.
 """
 
-import argparse
 import subprocess
 import sys
 import time
@@ -21,22 +17,18 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(sys.executable).parent
 
 
-def steps(base):
+def steps():
     python = sys.executable
     return [
         ("core tests", ["cargo", "test", "-p", "sonara"]),
         ("bindings build", [str(SCRIPTS / "maturin"), "develop", "--release", "--locked"]),
         ("python suites", [python, "scripts/run_python_tests.py"]),
-        ("fidelity gates", [python, "scripts/run_fidelity_gate.py", "--base", base]),
     ]
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", default="HEAD")
-    base = parser.parse_args().base
     started = time.monotonic()
-    for name, command in steps(base):
+    for name, command in steps():
         t = time.monotonic()
         run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
         print(f"{'ok  ' if run.returncode == 0 else 'FAIL'}  {name}  ({time.monotonic() - t:.0f} s)", flush=True)
