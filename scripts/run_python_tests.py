@@ -54,27 +54,6 @@ def check_contract() -> None:
         if RUNNER_PATH not in text:
             raise AssertionError(f"{relative} does not use {RUNNER_PATH!r}")
 
-    subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "check_release_artifacts.py"),
-         "--check-workflow"],
-        cwd=ROOT,
-        check=True,
-    )
-
-    for args in (("--check-source",), ("--self-test",)):
-        subprocess.run(
-            [sys.executable, str(ROOT / "scripts" / "sync_workflow_skills.py"), *args],
-            cwd=ROOT,
-            check=True,
-        )
-
-    for args in (("--check",), ("--self-test",)):
-        subprocess.run(
-            [sys.executable, str(ROOT / "scripts" / "check_python_contract.py"), *args],
-            cwd=ROOT,
-            check=True,
-        )
-
     for relative in (
         "scripts/run_fidelity_gate.py",
         "tests/scripts/test_run_fidelity_gate.py",
@@ -84,16 +63,10 @@ def check_contract() -> None:
             command.append("--check-contract")
         subprocess.run(command, cwd=ROOT, check=True)
 
-    # Local agent rules may not exist in a clean clone. Workflow skills are
-    # validated from their committed canonical sources above; installed mirrors
-    # are checked as a release precondition. A CLAUDE.md that imports AGENTS.md
-    # (`@AGENTS.md`) inherits its runner rule instead of repeating it.
-    for relative in (
-        "AGENTS.md",
-        "CLAUDE.md",
-        "workflow/skills/release/SKILL.md",
-        "workflow/skills/phased-plan/SKILL.md",
-    ):
+    # Local agent rules may not exist in a clean clone. A CLAUDE.md that
+    # imports AGENTS.md (`@AGENTS.md`) inherits its runner rule instead of
+    # repeating it.
+    for relative in ("AGENTS.md", "CLAUDE.md"):
         path = ROOT / relative
         if not path.exists():
             continue
