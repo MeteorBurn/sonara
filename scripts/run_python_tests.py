@@ -32,10 +32,7 @@ LOCAL_TESTS = {
     "test_tonal_batch",
     "test_vocalness_real",
 }
-CONTRACT_FILES = (
-    ".github/workflows/ci.yml",
-    "CONTRIBUTING.md",
-)
+CONTRACT_FILES = ("CONTRIBUTING.md",)
 RUNNER_PATH = "scripts/run_python_tests.py"
 
 

@@ -5,7 +5,7 @@ Beat This! (beats/downbeats), Mixed In Key (BPM) and Rekordbox (BPM, grid), on o
 1000-track sets, "broken" and "straight" rhythm.
 Plan and findings: `dev-docs/plans/bpm-grid.md` (local).
 
-Research tooling, not part of CI. The enforceable check is
+Research tooling, not part of the test suite. The enforceable check is
 `sonara/tests/bpm_accuracy.rs`.
 
 ## Paths

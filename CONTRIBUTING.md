@@ -26,7 +26,7 @@ After `maturin develop`, `import sonara` works inside the active venv.
 # Rust core tests (includes the accuracy test suite)
 cargo test -p sonara
 
-# On macOS you can add the Accelerate BLAS backend, matching CI:
+# On macOS you can add the Accelerate BLAS backend:
 cargo test -p sonara --features accelerate
 
 # Canonical Python API suite (bindings must already be built;
@@ -34,7 +34,7 @@ cargo test -p sonara --features accelerate
 python scripts/run_python_tests.py
 ```
 
-CI runs exactly this suite on Linux, macOS, and Windows. The real-music
+The real-music
 similarity and vocalness checks need local datasets and run explicitly;
 `test_tonal_batch.py` remains a report-only sanity check and is not a
 substitute for labeled accuracy evidence.

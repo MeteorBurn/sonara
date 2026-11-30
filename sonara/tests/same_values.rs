@@ -10,9 +10,8 @@
 //! $env:SONARA_BLESS=1; cargo test -p sonara --test same_values; Remove-Item Env:SONARA_BLESS
 //! ```
 //!
-//! The reference is machine-specific (`sin`/`exp` come from the platform math
-//! library, rustfft picks its SIMD path at run time), so the test skips itself
-//! under CI. It is also profile-specific: a `--release` build differs in the
+//! The reference is machine-specific: `sin`/`exp` come from the platform math
+//! library and rustfft picks its SIMD path at run time. It is also profile-specific: a `--release` build differs in the
 //! last digits of spectral flatness, contrast and the embedding. The reference
 //! is written by the default `cargo test` profile, the one the gate runs.
 
@@ -172,10 +171,6 @@ fn differences(expected: &str, actual: &str, limit: usize) -> Vec<String> {
 
 #[test]
 fn analysis_values_unchanged() {
-    if std::env::var_os("CI").is_some() {
-        eprintln!("same_values: skipped under CI (the reference is machine-specific)");
-        return;
-    }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference_data/same_values.txt");
     let actual = render();
     if std::env::var_os("SONARA_BLESS").is_some() {
