@@ -6,8 +6,7 @@ ordering over 14 frozen 48-dim embeddings under BOTH selectable profiles
 ("default" and "timbre") and fails on any divergence. This is the gate that
 catches a weight-table edit (WEIGHTS / WEIGHTS_TIMBRE), a normalization
 change, or a profile-version drift without the corresponding fixture refresh.
-Deterministic, no audio, runs anywhere. The labeled real-music
-neighbor-quality gate lives in test_similarity_real.py (local-only).
+Deterministic, no audio, runs anywhere.
 """
 
 from __future__ import annotations

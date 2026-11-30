@@ -26,12 +26,6 @@ STANDARD_TESTS = (
     "test_augment",
     "test_similarity_frozen",
 )
-# Need local datasets; run explicitly.
-LOCAL_TESTS = {
-    "test_similarity_real",
-    "test_tonal_batch",
-    "test_vocalness_real",
-}
 CONTRACT_FILES = ("CONTRIBUTING.md",)
 RUNNER_PATH = "scripts/run_python_tests.py"
 
@@ -39,7 +33,7 @@ RUNNER_PATH = "scripts/run_python_tests.py"
 def check_contract() -> None:
     discovered = {
         path.stem for path in (ROOT / "tests" / "python").glob("test_*.py")
-    } - LOCAL_TESTS
+    }
     expected = set(STANDARD_TESTS)
     if discovered != expected:
         raise AssertionError(

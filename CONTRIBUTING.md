@@ -34,11 +34,6 @@ cargo test -p sonara --features accelerate
 python scripts/run_python_tests.py
 ```
 
-The real-music
-similarity and vocalness checks need local datasets and run explicitly;
-`test_tonal_batch.py` remains a report-only sanity check and is not a
-substitute for labeled accuracy evidence.
-
 ## Contributing accuracy improvements
 
 Changes to BPM, key, or chord detection must come with evidence. A plausible-sounding tweak that regresses on real music is worse than no change, so we gate detection changes on measured results.
