@@ -640,6 +640,13 @@
         "tests/scripts/test_run_fidelity_gate.py"
       ],
       "exemption": "fidelity enforcement infrastructure validated by exhaustive contract tests"
+    },
+    {
+      "paths": [
+        "sonara/tests/same_values.rs",
+        "tests/reference_data/same_values.txt"
+      ],
+      "exemption": "the same-values guard itself: cargo test runs it, and its reference changes only with an intended value change"
     }
   ]
 }

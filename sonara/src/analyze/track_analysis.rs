@@ -125,8 +125,8 @@ pub struct AnalysisProvenance {
 ///
 /// `Clone` is part of the public API: [`augment_analysis`](crate::analyze::augment_analysis) returns a patched
 /// clone of a cached record, and consumers caching analyses may clone freely.
-#[derive(Clone)]
-#[cfg_attr(test, derive(Debug, PartialEq))]
+#[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct TrackAnalysis {
     // -- Basic (always computed) --
     /// How this result was produced (schema version, effective sample rate,
