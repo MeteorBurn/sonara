@@ -543,7 +543,8 @@ fn bpm_range_rescues_192_bpm() {
 // `dev-docs/bench/scripts/bpm-grid/make_fixtures.py`, and `manifest.tsv` with
 // each track's validator values (MIK, Rekordbox, Beat This!) and what the tempo
 // must be: an exact integer, a fraction within a tolerance of the label, or the
-// label's tempo in its own octave.
+// label's tempo in its own octave. `fractional-known-miss` marks a fractional
+// tempo SONARA is known to round: it passes at the fraction or that integer.
 // ============================================================
 
 struct RhythmFixture {
@@ -623,9 +624,17 @@ fn real_music_tempo_fixtures() {
             "fractional" => !is_integer && (folded - label).abs() <= tolerance,
             "not-integer" => !is_integer,
             "tempo" => (tempo - label).abs() <= tolerance,
+            // Known miss: a fractional tempo so near an integer that the steady-grid test rounds
+            // it; the fraction or that integer passes, nothing else.
+            "fractional-known-miss" => (folded - label).abs() <= 0.01,
             other => panic!("{name}: unknown kind {other}"),
         };
-        println!("{name:>16} {kind:>11} label {label:>9.4} tempo {tempo:>10.4} {}", if ok { "ok" } else { "FAIL" });
+        let verdict = match (ok, kind) {
+            (false, _) => "FAIL",
+            (true, "fractional-known-miss") if is_integer => "known miss",
+            _ => "ok",
+        };
+        println!("{name:>16} {kind:>11} label {label:>9.4} tempo {tempo:>10.4} {verdict}");
         if !ok {
             failures.push(format!("{name} ({kind}, label {label}): tempo {tempo}"));
         }

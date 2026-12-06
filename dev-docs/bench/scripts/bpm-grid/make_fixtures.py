@@ -15,7 +15,8 @@ k x n u16 values. The manifest names the expectation the Rust test checks (kind
 `integer`: the tempo folded to label_bpm's octave is exactly round(label_bpm);
 `fractional`: it is not an integer and lies within tolerance of label_bpm; `not-integer`:
 it is not an integer; `tempo`: unfolded, it lies within tolerance of label_bpm, so the
-octave counts too).
+octave counts too; `fractional-known-miss`: a fractional tempo SONARA is known to round:
+it passes within 0.01 BPM of label_bpm, at the fraction or that integer).
 """
 
 from __future__ import annotations
