@@ -119,6 +119,11 @@ schema-7 values differ from a fresh run:
   42 (the chord change rate) only.
   `SIMILARITY_VERSION` stays 2: the layout and the meaning of every dimension
   are unchanged.
+- `beats` on tracks with a stretch without onsets (a breakdown): between two
+  beats held by an onset the beat count follows the track's beat period, so
+  the tracker no longer loses or gains a beat there. `tempo_curve`,
+  `tempo_variability`, `grid_stability` and the other values measured on the
+  beats follow them; `bpm` does not change.
 - `downbeats`. The bar phase is chosen where the music's sections change
   (novelty of beat-synchronous spectra over 4-bar periods) instead of by the
   kick, and the bar is always 4 beats long.

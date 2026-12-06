@@ -523,15 +523,18 @@ pub(crate) fn beat_track_with_range_free_beats(
     // The beats of the chosen level as the caller's range folds it: retracked
     // only when that changes the integer beat period.
     let beats_at = |frames_per_beat: usize| {
-        if frames_per_beat == level.frames_per_beat {
+        if frames_per_beat == 0 {
+            return (vec![], vec![]);
+        }
+        let (beats, times) = if frames_per_beat == level.frames_per_beat {
             (level.beats.clone(), level.times.clone())
-        } else if frames_per_beat == 0 {
-            (vec![], vec![])
         } else {
             let (beats, local_score) = track(frames_per_beat);
             let times = refine_beats(&beats, local_score.view()).0;
             (beats, times)
-        }
+        };
+        let local_score = beat_local_score(track_norm.view(), frames_per_beat);
+        respace_carried_beats(beats, times, local_score.view())
     };
     let frames_per_beat = frames_per_beat_of(acf_tempo);
     let (beats, positions) = beats_at(frames_per_beat);
@@ -556,6 +559,64 @@ pub(crate) fn beat_track_with_range_free_beats(
         range_free_beats,
         positions,
     ))
+}
+
+/// Re-space the beats the tracker carried through stretches without onsets.
+///
+/// The DP steps a whole number of frames, so where no onset holds it (a
+/// breakdown) the beats drift by up to half a frame per beat and can lose or
+/// gain a beat over the stretch. A beat is held by an onset when its local
+/// score is above the track's mean (the envelope is z-scored: above 0) and the
+/// largest within half a beat period on either side. Between two consecutive
+/// held beats the number of beats is `round(span / period)`, `period` being
+/// the beat-pair consensus of the track; where the DP tracked a different
+/// number, the beats between them are spaced evenly. Elsewhere the beats stay.
+/// `local_score` is the DP's local score, in the frame space of `beats`.
+/// Returns the beats and their sub-frame positions.
+///
+/// shortcut: one period for the whole track; a stretch of `k` beats in a part
+/// whose tempo differs from it by more than `1 / (2k)` is re-counted wrongly.
+/// Take the period of the held beats around the stretch if that shows up.
+fn respace_carried_beats(
+    beats: Vec<usize>,
+    times: Vec<f64>,
+    local_score: ArrayView1<Float>,
+) -> (Vec<usize>, Vec<f64>) {
+    let n_frames = local_score.len();
+    let Some((period, _)) = beat_period_consensus(&times) else {
+        return (beats, times);
+    };
+    let half = (period / 2.0) as usize;
+    let held: Vec<usize> = (0..beats.len())
+        .filter(|&i| {
+            let b = beats[i];
+            b < n_frames && local_score[b] > 0.0 && {
+                let window = ndarray::s![b.saturating_sub(half)..(b + half + 1).min(n_frames)];
+                local_score.slice(window).iter().all(|&v| v <= local_score[b])
+            }
+        })
+        .collect();
+    let (Some(&first), Some(&last)) = (held.first(), held.last()) else {
+        return (beats, times);
+    };
+    let mut out: Vec<f64> = times[..first].to_vec();
+    for pair in held.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        out.push(times[a]);
+        let span = times[b] - times[a];
+        let count = ((span / period).round() as usize).max(1);
+        if count == b - a {
+            out.extend_from_slice(&times[a + 1..b]);
+        } else {
+            out.extend((1..count).map(|m| times[a] + span * m as f64 / count as f64));
+        }
+    }
+    out.extend_from_slice(&times[last..]);
+    let frames = out
+        .iter()
+        .map(|&t| (t.round().max(0.0) as usize).min(n_frames - 1))
+        .collect();
+    (frames, out)
 }
 
 /// One tempo level: an ACF lag, its tempo and the beats the DP tracks at that
@@ -1713,6 +1774,28 @@ mod tests {
             var < 0.01,
             "steady tempo should have low variability, got {var}"
         );
+    }
+
+    #[test]
+    fn test_respace_restores_a_beat_lost_in_a_breakdown() {
+        // 121 true beats every 20.5 frames; beats 41-79 fall in a breakdown
+        // with no onset, where the DP stepped 21 frames and lost one beat.
+        let truth: Vec<f64> = (0..=120).map(|k| 10.0 + 20.5 * k as f64).collect();
+        let n_frames = 2600;
+        let mut local_score = Array1::from_elem(n_frames, -0.1 as Float);
+        let mut times: Vec<f64> = truth[..=40].to_vec();
+        times.extend((1..=38).map(|m| truth[40] + 21.0 * m as f64));
+        times.extend_from_slice(&truth[80..]);
+        for &t in truth[..=40].iter().chain(&truth[80..]) {
+            local_score[t.round() as usize] = 1.0;
+        }
+        let beats: Vec<usize> = times.iter().map(|t| t.round() as usize).collect();
+
+        let (beats, times) = respace_carried_beats(beats, times, local_score.view());
+        assert_eq!(beats.len(), truth.len(), "the lost beat is restored");
+        for (t, want) in times.iter().zip(&truth) {
+            assert!((t - want).abs() < 0.5, "beat at {t}, expected {want}");
+        }
     }
 
     #[test]

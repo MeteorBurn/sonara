@@ -336,9 +336,12 @@ pub fn detect_downbeats_phrase(
         log_mel.slice_move(s![..n_low, ..]),
         log_mel.slice_move(s![high_start.., ..]),
     ];
+    // A block with no novelty at all (e.g. nothing above 5 kHz) does not vote:
+    // its argmax would be offset 0 by default, not a change in the music.
     let scores: Vec<Vec<f64>> = blocks
         .iter()
         .filter_map(|block| phrase_offset_scores(*block, beats, period))
+        .filter(|score| score.iter().any(|&v| v > 0.0))
         .collect();
     if scores.is_empty() {
         return None;

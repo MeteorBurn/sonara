@@ -36,13 +36,23 @@ All notable changes to sonara are documented in this file.
   `replaygain_db`; `spectral_flatness_*` and `spectral_contrast_*`, which cover
   the sounding frames only, and with them `acousticness` and the built-in
   `vocalness` / `instrumentalness`; `embedding` dimensions 25-30, 34, 39 and
-  42; `downbeats`, chosen where the sections change and always on a 4-beat
+  42; `beats` (and the fields measured on them) on tracks with breakdowns;
+  `downbeats`, chosen where the sections change and always on a 4-beat
   bar; `time_signature`, which
   answers only `"4/4"`, `"3/4"` or `"N/A"`, with `time_signature_confidence`;
   `tempo_curve`, `tempo_variability` and `grid_stability`, measured between
   sub-frame beat positions; the scores in `bpm_candidates` and
   `bpm_confidence`. `augment_analysis` rejects a schema-7 record.
   [docs/consumer-contract.md](docs/consumer-contract.md) has the details.
+- **Beats through breakdowns.** The beat tracker steps a whole number of
+  frames, so through a stretch without onsets its beats drifted by up to half
+  a frame per beat and could lose or gain a beat, which moved the bar phase
+  for the rest of the track. Between two beats held by an onset (local score
+  above the track's mean and the largest within half a beat period) the
+  number of beats is now `round(span / period)`; where the tracker placed a
+  different number, the beats between them are spaced evenly. `bpm` is
+  unchanged; `beats`, `downbeats` and what follows them can differ on tracks
+  with breakdowns.
 - **`downbeats` follow the sections, not the kick.** The bar phase is the
   beat offset within a 4-bar period where the music changes most: the whole
   mel spectrum, the chroma and the mel bands below 200 Hz and above 5 kHz each
