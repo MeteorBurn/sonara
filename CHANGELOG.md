@@ -36,7 +36,7 @@ All notable changes to sonara are documented in this file.
   `replaygain_db`; `spectral_flatness_*` and `spectral_contrast_*`, which cover
   the sounding frames only, and with them `acousticness` and the built-in
   `vocalness` / `instrumentalness`; `embedding` dimensions 25-30, 34, 39 and
-  42; `beats` (and the fields measured on them) on tracks with breakdowns;
+  42; `beats`, `bpm`, `bpm_raw` and the fields measured on the beats;
   `downbeats`, chosen where the sections change and always on a 4-beat
   bar; `time_signature`, which
   answers only `"4/4"`, `"3/4"` or `"N/A"`, with `time_signature_confidence`;
@@ -44,6 +44,13 @@ All notable changes to sonara are documented in this file.
   sub-frame beat positions; the scores in `bpm_candidates` and
   `bpm_confidence`. `augment_analysis` rejects a schema-7 record.
   [docs/consumer-contract.md](docs/consumer-contract.md) has the details.
+- **Beat envelope on log1p power.** The beat tracker follows the positive
+  flux of `ln(1 + P)` of the mel power below 3.2 kHz instead of the flux of
+  its dB copy (madmom's `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012).
+  The tempo envelope is unchanged. `beats`, and with them `bpm`, `bpm_raw`,
+  `bpm_confidence`, `downbeats`, the beat-synchronous chord fields,
+  `danceability`, `aggression_rhythm` and the other fields measured on the
+  beats, can differ on every track.
 - **Beats through breakdowns.** The beat tracker steps a whole number of
   frames, so through a stretch without onsets its beats drifted by up to half
   a frame per beat and could lose or gain a beat, which moved the bar phase

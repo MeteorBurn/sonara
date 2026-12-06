@@ -75,18 +75,22 @@ impl RhythmEnvelopes {
     }
 }
 
-/// [`RhythmEnvelopes`] of a log-mel spectrogram `(n_mels, n_frames)` in dB: the
+/// [`RhythmEnvelopes`] of a log-mel spectrogram `(n_mels, n_frames)`: the
 /// positive lag-1 difference of every mel bin, averaged over the bins of each
-/// role and left-padded with [`onset_envelope_pad_frames`] zeros. One loop
-/// feeds all four, so the fused pass and the aggression lane share them.
+/// role and left-padded with [`onset_envelope_pad_frames`] zeros. The onset,
+/// low and mid envelopes read the dB copy `s_db`; the beat envelope reads
+/// `s_log1p`, `ln(1 + P)` of the same mel power. One loop feeds all four, so
+/// the fused pass and the aggression lane share them.
 pub(crate) fn rhythm_envelopes_from_log_mel(
     s_db: ArrayView2<Float>,
+    s_log1p: ArrayView2<Float>,
     sr: u32,
     n_fft: usize,
     hop_length: usize,
 ) -> RhythmEnvelopes {
     let lag = 1usize;
     let (n_mels, n_frames) = s_db.dim();
+    assert_eq!(s_log1p.dim(), s_db.dim(), "log1p and dB mel shapes differ");
     let n_beat_mels = mel_bins_below(sr, n_mels, BEAT_ENVELOPE_MAX_HZ).max(1);
     let n_low_mels = mel_bins_below(sr, n_mels, LOW_ENVELOPE_MAX_HZ).max(1);
     let n_mid_end = mel_bins_below(sr, n_mels, MID_ENVELOPE_MAX_HZ).max(n_low_mels + 1);
@@ -105,7 +109,8 @@ pub(crate) fn rhythm_envelopes_from_log_mel(
             let flux = (s_db[(m, t + lag)] - s_db[(m, t)]).max(0.0);
             sum += flux;
             if m < n_beat_mels {
-                beat_sum += flux;
+                // ln(1 + P) flux as madmom's LogarithmicSpectrogram (Böck et al. 2012, 4.1).
+                beat_sum += (s_log1p[(m, t + lag)] - s_log1p[(m, t)]).max(0.0);
             }
             if m < n_low_mels {
                 low_sum += flux;

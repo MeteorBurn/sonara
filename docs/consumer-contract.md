@@ -115,8 +115,9 @@ schema-7 values differ from a fresh run:
   every frame, where a silent frame enters as flatness 1.0 and contrast 0.
   `acousticness`, `vocalness` and `instrumentalness` are
   computed from the two means and differ with them.
-- `embedding`, dimensions 25-30 (contrast), 34 (flatness), 39 (loudness) and
-  42 (the chord change rate) only.
+- `embedding`, dimensions 25-30 (contrast), 34 (flatness), 39 (loudness),
+  42 (the chord change rate) and the dimensions measured on the beats (35
+  `bpm_fold`, 37 danceability, 38 grid regularity, 47 valence) only.
   `SIMILARITY_VERSION` stays 2: the layout and the meaning of every dimension
   are unchanged.
 - `beats` on tracks with a stretch without onsets (a breakdown): between two
@@ -124,6 +125,13 @@ schema-7 values differ from a fresh run:
   the tracker no longer loses or gains a beat there. `tempo_curve`,
   `tempo_variability`, `grid_stability` and the other values measured on the
   beats follow them; `bpm` does not change.
+- `beats`, `bpm`, `bpm_raw`, `bpm_confidence` and everything measured on the
+  beats (`downbeats`, the chord fields, `danceability`, `valence`, the mood
+  scores, `rhythm_level_*`, `tempo_curve`, `aggression_rhythm` and the like),
+  on every track. The beat tracker follows the positive flux of `ln(1 + P)` of
+  the mel power below 3.2 kHz instead of the flux of its dB copy (madmom's
+  `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012). The tempo envelope and
+  `bpm_candidates` are unchanged.
 - `downbeats`. The bar phase is chosen where the music's sections change
   (novelty of beat-synchronous spectra over 4-bar periods) instead of by the
   kick, and the bar is always 4 beats long.

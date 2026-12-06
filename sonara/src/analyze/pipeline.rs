@@ -154,11 +154,9 @@ pub(crate) fn analyze_signal_inner(
     // ================================================================
 
     let s_db = spectrum::power_to_db(mel_spec.view(), 1.0, 1e-10, Some(MEL_TOP_DB));
-    // The bar phase reads log1p of the mel power (see `detect_downbeats_phrase`).
-    let phrase_mel = config
-        .wants("beatgrid")
-        .then(|| mel_spec.mapv(Float::ln_1p));
-    // Everything else below reads the dB copy: free the power one.
+    // The beat envelope and the bar phase (`detect_downbeats_phrase`) read log1p
+    // of the mel power; everything else below reads the dB copy.
+    let log1p_mel = mel_spec.mapv(Float::ln_1p);
     drop(mel_spec);
 
     let (mel_bands_mean, mel_bands_std, mel_bands_floor_db) = if config.wants("mel_bands") {
@@ -168,9 +166,16 @@ pub(crate) fn analyze_signal_inner(
     };
 
     // Tempo and its candidates follow the broadband envelope, the beat tracker
-    // the mel bins below 3.2 kHz, and the downbeat fallback weighs the kick (below 200 Hz)
+    // the log1p mel bins below 3.2 kHz, and the downbeat fallback weighs the kick (below 200 Hz)
     // against the snare body (200-800 Hz): one loop feeds all four.
-    let rhythm = crate::onset::rhythm_envelopes_from_log_mel(s_db.view(), sr, n_fft, hop_length);
+    let rhythm = crate::onset::rhythm_envelopes_from_log_mel(
+        s_db.view(),
+        log1p_mel.view(),
+        sr,
+        n_fft,
+        hop_length,
+    );
+    let phrase_mel = config.wants("beatgrid").then_some(log1p_mel);
     #[cfg(feature = "bench-internals")]
     capture_rhythm_envelopes(&rhythm);
     let crate::onset::RhythmEnvelopes {
