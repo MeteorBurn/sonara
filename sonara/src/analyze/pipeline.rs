@@ -7,7 +7,7 @@
 #[cfg(feature = "bench-internals")]
 use std::cell::RefCell;
 
-use ndarray::{s, Array1};
+use ndarray::{s, Array1, Array2};
 
 use super::config::AnalysisConfig;
 use super::frame_pass::{frame_pass, FramePass};
@@ -154,7 +154,11 @@ pub(crate) fn analyze_signal_inner(
     // ================================================================
 
     let s_db = spectrum::power_to_db(mel_spec.view(), 1.0, 1e-10, Some(MEL_TOP_DB));
-    // Everything below reads the dB copy: free the power one.
+    // The bar phase reads log1p of the mel power (see `detect_downbeats_phrase`).
+    let phrase_mel = config
+        .wants("beatgrid")
+        .then(|| mel_spec.mapv(Float::ln_1p));
+    // Everything else below reads the dB copy: free the power one.
     drop(mel_spec);
 
     let (mel_bands_mean, mel_bands_std, mel_bands_floor_db) = if config.wants("mel_bands") {
@@ -164,7 +168,7 @@ pub(crate) fn analyze_signal_inner(
     };
 
     // Tempo and its candidates follow the broadband envelope, the beat tracker
-    // the mel bins below 3.2 kHz, and downbeats weigh the kick (below 200 Hz)
+    // the mel bins below 3.2 kHz, and the downbeat fallback weighs the kick (below 200 Hz)
     // against the snare body (200-800 Hz): one loop feeds all four.
     let rhythm = crate::onset::rhythm_envelopes_from_log_mel(s_db.view(), sr, n_fft, hop_length);
     #[cfg(feature = "bench-internals")]
@@ -437,7 +441,7 @@ pub(crate) fn analyze_signal_inner(
 
     // ================================================================
     // BEAT GRID: offset, downbeats, stability (opt-in via features)
-    // Reuses the already-computed beats + onset envelope (O(n_beats)).
+    // Reuses the beats, the log1p mel power and the chroma of the pass.
     // Runs in Full mode or when requested via features=["beatgrid"].
     // ================================================================
 
@@ -446,18 +450,29 @@ pub(crate) fn analyze_signal_inner(
     // `time_signature` once its detector is validated.
     let beats_per_bar = crate::beatgrid::DEFAULT_BEATS_PER_BAR;
 
-    let (grid_offset_sec, downbeats, grid_stability) = if config.wants("beatgrid") {
-        let grid = crate::beatgrid::analyze_grid_low_mid(
+    let (grid_offset_sec, downbeats, grid_stability) = if let Some(log_mel) = &phrase_mel {
+        let chroma = Array2::from_shape_fn((chroma_frames.len(), n_frames), |(r, c)| {
+            chroma_frames[r][c]
+        });
+        // Too few beats for a phrase period: the kick decides.
+        let downbeats = crate::beatgrid::detect_downbeats_phrase(
             &beats,
-            low_env_padded.view(),
-            mid_env_padded.view(),
+            log_mel.view(),
+            chroma.view(),
             sr,
-            hop_length,
             beats_per_bar,
-        );
+        )
+        .unwrap_or_else(|| {
+            crate::beatgrid::detect_downbeats_low_mid(
+                &beats,
+                low_env_padded.view(),
+                mid_env_padded.view(),
+                beats_per_bar,
+            )
+        });
         (
-            Some(grid.grid_offset_sec),
-            Some(grid.downbeats),
+            Some(crate::beatgrid::grid_offset(&beats, sr, hop_length)),
+            Some(downbeats),
             Some(crate::beatgrid::grid_stability_at(&beat_positions)),
         )
     } else {

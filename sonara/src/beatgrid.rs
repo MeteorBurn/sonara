@@ -15,14 +15,18 @@
 //!   with the tempo this anchors the metric grid.
 //! - **downbeats**: the subset of beats that begin a bar. Assuming a meter of
 //!   `beats_per_bar` (4 by default), there are `beats_per_bar` possible phase
-//!   alignments. The analysis pipeline picks one by the kick, from the low
-//!   and low-mid onset envelopes ([`detect_downbeats_low_mid`]);
-//!   [`detect_downbeats`] picks the one with the most broadband accent energy.
+//!   alignments. The analysis pipeline picks one where the music's sections
+//!   change, from the novelty of beat-synchronous spectra
+//!   ([`detect_downbeats_phrase`]); on tracks too short for that it falls back
+//!   to the kick, from the low and low-mid onset envelopes
+//!   ([`detect_downbeats_low_mid`]). [`detect_downbeats`] picks the phase with
+//!   the most broadband accent energy.
 //! - **grid stability**: a 0..1 score describing how close the inter-beat
 //!   intervals are to a single constant value (a rigid grid).
 
-use ndarray::ArrayView1;
+use ndarray::{s, ArrayView1, ArrayView2};
 
+use crate::core::convert::mel_frequencies;
 use crate::types::Float;
 
 /// Default meter assumption when no time signature is supplied.
@@ -270,8 +274,190 @@ pub fn detect_downbeats_low_mid(
     beats.iter().skip(phase).step_by(bpb).copied().collect()
 }
 
+/// Bars in one half of the novelty kernel and in one phrase period: an 8-bar
+/// kernel and a 4-bar period, as in Zehren, Alunno & Bientinesi (2020).
+const PHRASE_BARS: usize = 4;
+
+/// Upper band-centre frequency of the low (drum) block. Chosen by this project
+/// as a stand-in for Automix's neural kick feature; not from the literature.
+const PHRASE_LOW_MAX_HZ: Float = 200.0;
+
+/// Lower band-centre frequency of the high (drum) block. Chosen by this project
+/// as a stand-in for Automix's neural hi-hat feature; not from the literature.
+const PHRASE_HIGH_MIN_HZ: Float = 5000.0;
+
+/// Detect downbeats where the music's sections change.
+///
+/// In club music a new section starts on the downbeat of a 4-bar period
+/// (Zehren, Alunno & Bientinesi 2020), so the bar phase is taken from where
+/// the beat-synchronous features change most. Four feature blocks each vote:
+/// the full `log_mel`, `chroma`, the `log_mel` bands centred below 200 Hz and
+/// those centred above 5 kHz. For each block:
+/// 1. the mean of every frame column between consecutive beats, z-scored per
+///    row over the track;
+/// 2. the cosine self-similarity of these beat segments and its Foote
+///    checkerboard novelty with a half-width of 4 bars (an 8-bar kernel,
+///    Zehren et al. 2020) and a Gaussian taper of σ = half-width / 2 (as in
+///    Foote 2000 and `structure.rs`; the literature source of σ is not
+///    verified);
+/// 3. for each offset `o` in one 4-bar period of `4 * beats_per_bar` beats,
+///    the RMS of the novelty at beats `o, o + period, ...`; the block votes for
+///    the largest.
+///
+/// The offset with most votes wins, ties going to the larger summed score
+/// (Automix, Vande Veire & De Bie 2018, `Periodicity.getPhase`
+/// "quantitative"), then to the lower offset; the bar phase is that offset
+/// modulo `beats_per_bar`.
+///
+/// `log_mel` is `ln(1 + mel power)` `(n_mels, n_frames)` of the analysis pass
+/// with Slaney mel bands from 0 Hz to `sr / 2`; `chroma` is `(12, n_frames)`;
+/// both share the frame space of `beats`. Returns `None` when no block has
+/// two phrase periods of beats (or no rows); otherwise a subset of `beats`.
+pub fn detect_downbeats_phrase(
+    beats: &[usize],
+    log_mel: ArrayView2<Float>,
+    chroma: ArrayView2<Float>,
+    sr: u32,
+    beats_per_bar: usize,
+) -> Option<Vec<usize>> {
+    let bpb = beats_per_bar.max(1);
+    let period = PHRASE_BARS * bpb;
+    let n_mels = log_mel.nrows();
+    let centres = mel_frequencies(n_mels + 2, 0.0, sr as Float / 2.0, false);
+    let centres = centres.slice(s![1..n_mels + 1]);
+    let n_low = centres.iter().filter(|&&hz| hz < PHRASE_LOW_MAX_HZ).count();
+    let high_start = centres
+        .iter()
+        .position(|&hz| hz > PHRASE_HIGH_MIN_HZ)
+        .unwrap_or(n_mels);
+    let blocks = [
+        log_mel,
+        chroma,
+        log_mel.slice_move(s![..n_low, ..]),
+        log_mel.slice_move(s![high_start.., ..]),
+    ];
+    let scores: Vec<Vec<f64>> = blocks
+        .iter()
+        .filter_map(|block| phrase_offset_scores(*block, beats, period))
+        .collect();
+    if scores.is_empty() {
+        return None;
+    }
+    let mut votes = vec![0usize; period];
+    let mut total = vec![0.0_f64; period];
+    for score in &scores {
+        let pick = score
+            .iter()
+            .enumerate()
+            .fold(0, |best, (o, &v)| if v > score[best] { o } else { best });
+        votes[pick] += 1;
+        total.iter_mut().zip(score).for_each(|(t, &v)| *t += v);
+    }
+    let most = *votes.iter().max()?;
+    let winner = (0..period)
+        .filter(|&o| votes[o] == most)
+        .fold(None, |best: Option<usize>, o| match best {
+            Some(b) if total[b] >= total[o] => Some(b),
+            _ => Some(o),
+        })?;
+    Some(beats.iter().skip(winner % bpb).step_by(bpb).copied().collect())
+}
+
+/// One block's score per offset in `0..period` (see [`detect_downbeats_phrase`]),
+/// or `None` when the block has no rows or fewer than `2 * period` beat segments.
+fn phrase_offset_scores(
+    block: ArrayView2<Float>,
+    beats: &[usize],
+    period: usize,
+) -> Option<Vec<f64>> {
+    let (dims, n_frames) = block.dim();
+    if dims == 0 {
+        return None;
+    }
+    // Beat-synchronous means; a beat past the last frame closes no segment.
+    let mut segs: Vec<Vec<f64>> = beats
+        .windows(2)
+        .filter_map(|w| {
+            let (a, b) = (w[0], w[1].min(n_frames));
+            (b > a).then(|| {
+                block
+                    .slice(s![.., a..b])
+                    .rows()
+                    .into_iter()
+                    .map(|row| row.iter().map(|&v| v as f64).sum::<f64>() / (b - a) as f64)
+                    .collect()
+            })
+        })
+        .collect();
+    let n = segs.len();
+    if n < 2 * period {
+        return None;
+    }
+    // z-score each row over the segments, then unit-normalise each segment.
+    for r in 0..dims {
+        let mean = segs.iter().map(|seg| seg[r]).sum::<f64>() / n as f64;
+        let var = segs.iter().map(|seg| (seg[r] - mean).powi(2)).sum::<f64>() / n as f64;
+        let std = var.sqrt() + 1e-9;
+        segs.iter_mut().for_each(|seg| seg[r] = (seg[r] - mean) / std);
+    }
+    for seg in &mut segs {
+        let norm = seg.iter().map(|v| v * v).sum::<f64>().sqrt() + 1e-9;
+        seg.iter_mut().for_each(|v| *v /= norm);
+    }
+    // Only |p - q| < 2 * half of the self-similarity is read: keep that band.
+    let half = period;
+    let width = 2 * half;
+    let mut band = vec![0.0_f64; n * width];
+    for p in 0..n {
+        for d in 0..width.min(n - p) {
+            band[p * width + d] = segs[p].iter().zip(&segs[p + d]).map(|(x, y)| x * y).sum();
+        }
+    }
+    let sim = |p: isize, q: isize| -> f64 {
+        if p < 0 || q < 0 || p >= n as isize || q >= n as isize {
+            return 0.0;
+        }
+        let (lo, hi) = (p.min(q) as usize, p.max(q) as usize);
+        band[lo * width + (hi - lo)]
+    };
+    // Foote checkerboard kernel, Gaussian taper σ = half / 2.
+    let taper: Vec<f64> = (0..width)
+        .map(|k| {
+            let x = k as f64 - half as f64 + 0.5;
+            let g = (-0.5 * (x / (half as f64 / 2.0)).powi(2)).exp();
+            if x < 0.0 { -g } else { g }
+        })
+        .collect();
+    let novelty: Vec<f64> = (0..n as isize)
+        .map(|i| {
+            let start = i - half as isize;
+            taper
+                .iter()
+                .enumerate()
+                .map(|(a, &ta)| {
+                    let row: f64 = taper
+                        .iter()
+                        .enumerate()
+                        .map(|(b, &tb)| tb * sim(start + a as isize, start + b as isize))
+                        .sum();
+                    ta * row
+                })
+                .sum()
+        })
+        .collect();
+    Some(
+        (0..period)
+            .map(|o| {
+                let picks: Vec<f64> = novelty.iter().skip(o).step_by(period).copied().collect();
+                (picks.iter().map(|v| v * v).sum::<f64>() / picks.len() as f64).sqrt()
+            })
+            .collect(),
+    )
+}
+
 /// Beat-grid analysis like [`analyze_grid`], with downbeats chosen by
-/// [`detect_downbeats_low_mid`] from the low and low-mid onset envelopes.
+/// [`detect_downbeats_low_mid`] from the low and low-mid onset envelopes. The
+/// analysis pipeline instead chooses them with [`detect_downbeats_phrase`].
 pub fn analyze_grid_low_mid(
     beats: &[usize],
     low: ArrayView1<Float>,
@@ -294,7 +480,7 @@ pub fn analyze_grid_low_mid(
 /// `beats` are frame indices (as returned by beat tracking), `onset_env` is the
 /// onset-strength envelope in the same frame space, and `beats_per_bar` is the
 /// meter numerator (pass 4 for 4/4). This is a standalone entry point with
-/// broadband downbeats; the analysis pipeline calls [`analyze_grid_low_mid`].
+/// broadband downbeats; the analysis pipeline uses [`detect_downbeats_phrase`].
 pub fn analyze_grid(
     beats: &[usize],
     onset_env: ArrayView1<Float>,
@@ -503,5 +689,26 @@ mod tests {
         assert_eq!(grid.beats_per_bar, 3);
         assert_eq!(grid.downbeats.len(), 4);
         assert_eq!(grid.downbeats[0], 0);
+    }
+
+    #[test]
+    fn phrase_downbeats_follow_section_changes() {
+        // Every feature changes every 16 beats starting at beat 2, so the bar
+        // starts on beat 2 (phase 2), whatever the beat accents say.
+        let (fpb, n_beats, start) = (20usize, 80usize, 2usize);
+        let n_frames = n_beats * fpb;
+        let beats: Vec<usize> = (0..n_beats).map(|i| i * fpb).collect();
+        let value = |row: usize, frame: usize| {
+            let section = (frame / fpb + 16 - start) / 16;
+            ((row as u64 * 31 + section as u64 * 17).wrapping_mul(2654435761) >> 7) as Float % 100.0
+        };
+        let log_mel = ndarray::Array2::from_shape_fn((128, n_frames), |(r, f)| value(r, f));
+        let chroma = ndarray::Array2::from_shape_fn((12, n_frames), |(r, f)| value(r + 128, f));
+        let downbeats =
+            detect_downbeats_phrase(&beats, log_mel.view(), chroma.view(), SR, 4).unwrap();
+        assert_eq!(downbeats, beats.iter().skip(start).step_by(4).copied().collect::<Vec<_>>());
+
+        // Fewer than two 4-bar periods of beats: no phrase phase.
+        assert!(detect_downbeats_phrase(&beats[..20], log_mel.view(), chroma.view(), SR, 4).is_none());
     }
 }

@@ -26,7 +26,8 @@ SONARA предлагает два уровня работы. `analyze_*` пре
 чуть ниже «до» учитывается так же, как у остальных нот, поэтому сохранённые
 `chord_sequence`, `chord_events`, `chord_change_rate`, `predominant_chord` и
 координата 42 вектора `embedding` отличаются от нового расчёта; `downbeats`
-всегда считают такт из 4 долей; `loudness_lufs`
+выбирают начало такта по сменам звучания, а не по бочке, и всегда считают
+такт из 4 долей; `loudness_lufs`
 измеряется по каналам входа по ITU-R BS.1770-5, со стробированием, поэтому
 сохранённые `loudness_lufs`, `replaygain_db` и координата 39 вектора
 `embedding` отличаются; `spectral_flatness_*` и `spectral_contrast_*`

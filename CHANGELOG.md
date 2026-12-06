@@ -36,12 +36,21 @@ All notable changes to sonara are documented in this file.
   `replaygain_db`; `spectral_flatness_*` and `spectral_contrast_*`, which cover
   the sounding frames only, and with them `acousticness` and the built-in
   `vocalness` / `instrumentalness`; `embedding` dimensions 25-30, 34, 39 and
-  42; `downbeats`, which always use a 4-beat bar; `time_signature`, which
+  42; `downbeats`, chosen where the sections change and always on a 4-beat
+  bar; `time_signature`, which
   answers only `"4/4"`, `"3/4"` or `"N/A"`, with `time_signature_confidence`;
   `tempo_curve`, `tempo_variability` and `grid_stability`, measured between
   sub-frame beat positions; the scores in `bpm_candidates` and
   `bpm_confidence`. `augment_analysis` rejects a schema-7 record.
   [docs/consumer-contract.md](docs/consumer-contract.md) has the details.
+- **`downbeats` follow the sections, not the kick.** The bar phase is the
+  beat offset within a 4-bar period where the music changes most: the whole
+  mel spectrum, the chroma and the mel bands below 200 Hz and above 5 kHz each
+  vote by Foote novelty of beat-synchronous means over an 8-bar window (Zehren,
+  Alunno & Bientinesi 2020), and the offset with most votes wins (Automix's
+  aggregation). Tracks with fewer than 32 beats keep the kick-based choice.
+  `beatgrid` now needs the extended pass (for the chroma), so
+  `features=["beatgrid"]` alone runs it.
 - **`full` mode computes every registered feature**, the opt-in ones included;
   `compact` and `playlist` leave the opt-in ones out. `rhythm_levels` is part
   of `playlist` and `full`. A `features=[...]` list still replaces the mode.

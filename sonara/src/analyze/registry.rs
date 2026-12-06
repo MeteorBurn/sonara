@@ -213,7 +213,8 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     // Reads the beats' sub-frame positions, which a record does not keep.
     feature("tempo_curve", true, false, true, C, &[]),
     feature("time_signature", true, false, true, C, &[]),
-    feature("beatgrid", false, true, false, C, &[]),
+    // Downbeats read the chroma of the extended pass.
+    feature("beatgrid", true, true, false, C, &[]),
     // Reads the magnitude column every pass computes, so no extended pass.
     feature("hpss", false, true, false, C, &[]),
     // Reads the onset envelope and the tempo every pass computes.
@@ -515,7 +516,8 @@ mod tests {
         let dep_of = |name: &str| feature_dependency(name).unwrap();
         assert!(dep_of("key").needs_extended);
         assert!(!dep_of("bpm").needs_extended);
-        assert!(dep_of("beatgrid").opt_in_only && !dep_of("beatgrid").needs_extended);
+        assert!(dep_of("beatgrid").opt_in_only && dep_of("beatgrid").needs_extended);
+        assert!(dep_of("hpss").opt_in_only && !dep_of("hpss").needs_extended);
         assert!(
             !dep_of("rhythm_levels").opt_in_only
                 && !dep_of("rhythm_levels").needs_extended

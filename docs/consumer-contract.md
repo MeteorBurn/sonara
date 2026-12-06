@@ -119,8 +119,9 @@ schema-7 values differ from a fresh run:
   42 (the chord change rate) only.
   `SIMILARITY_VERSION` stays 2: the layout and the meaning of every dimension
   are unchanged.
-- `downbeats`, in a record whose request also computed `time_signature`.
-  They always use a 4-beat bar.
+- `downbeats`. The bar phase is chosen where the music's sections change
+  (novelty of beat-synchronous spectra over 4-bar periods) instead of by the
+  kick, and the bar is always 4 beats long.
 - `time_signature` and `time_signature_confidence`. The field answers one
   question, whether the beats group in twos or in threes, from the recurrence
   of beat-segment descriptors over the tracked beats (Gouyon & Herrera, AES
