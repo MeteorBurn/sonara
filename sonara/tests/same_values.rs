@@ -1,6 +1,7 @@
 //! Same-values guard: one synthetic signal through compact, playlist and full;
-//! every field of every result must stay bit-identical to
-//! `tests/reference_data/same_values.txt`.
+//! every field of every result must match `tests/reference_data/same_values.txt`.
+//! Text, integers and structure must be identical; a number may differ only by
+//! at most `MAX_ULPS` float32 steps (see below), the rounding noise between CPUs.
 //!
 //! It does not judge correctness: any change of any value fails it, an
 //! improvement as much as a regression. Accept an intended change by
@@ -14,6 +15,9 @@
 //! library and rustfft picks its SIMD path at run time. It is also profile-specific: a `--release` build differs in the
 //! last digits of spectral flatness, contrast and the embedding. The reference
 //! is written by the default `cargo test` profile, the one the gate runs.
+//! Those platform differences stay within a few units in the last place of
+//! float32, so the comparison tolerates `MAX_ULPS` steps and reports them; a real
+//! change of a descriptor moves values by far more and still fails.
 
 use std::f64::consts::PI;
 use std::path::PathBuf;
@@ -140,9 +144,68 @@ fn render() -> String {
     text
 }
 
-/// First differing lines, each with its mode and the top-level field it sits in.
-fn differences(expected: &str, actual: &str, limit: usize) -> Vec<String> {
+/// Largest tolerated distance between two printed numbers, in float32 steps.
+/// Measured CPU-to-CPU noise of this signal is 1-2 steps.
+const MAX_ULPS: i64 = 4;
+
+/// Position of a float32 on the number line: adjacent floats differ by 1.
+fn ulp_key(x: f32) -> i64 {
+    let b = x.to_bits() as i32;
+    if b < 0 { i32::MIN as i64 - b as i64 } else { b as i64 }
+}
+
+/// Splits a line into text and number tokens; a number starts at a digit (or a
+/// minus before one) that does not continue an identifier.
+fn tokens(line: &str) -> Vec<(bool, &str)> {
+    let bytes = line.as_bytes();
+    let (mut out, mut i, mut text_start) = (Vec::new(), 0, 0);
+    while i < bytes.len() {
+        let prev_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'.');
+        let starts = bytes[i].is_ascii_digit() || (bytes[i] == b'-' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit));
+        if starts && !prev_ident {
+            let mut j = i + 1;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_digit() || matches!(bytes[j], b'.' | b'e' | b'E')
+                    || (matches!(bytes[j], b'-' | b'+') && matches!(bytes[j - 1], b'e' | b'E')))
+            {
+                j += 1;
+            }
+            out.push((false, &line[text_start..i]));
+            out.push((true, &line[i..j]));
+            (i, text_start) = (j, j);
+        } else {
+            i += 1;
+        }
+    }
+    out.push((false, &line[text_start..]));
+    out
+}
+
+/// Largest float32 step distance between two lines that differ only in numbers;
+/// `None` when text, structure or a non-numeric token differs.
+fn max_ulps(expected: &str, actual: &str) -> Option<i64> {
+    let (e, a) = (tokens(expected), tokens(actual));
+    if e.len() != a.len() {
+        return None;
+    }
+    let mut worst = 0;
+    for ((en, et), (an, at)) in e.iter().zip(&a) {
+        if en != an || (!en && et != at) {
+            return None;
+        }
+        if *en && et != at {
+            let (x, y) = (et.parse::<f32>().ok()?, at.parse::<f32>().ok()?);
+            worst = worst.max((ulp_key(x) - ulp_key(y)).abs());
+        }
+    }
+    Some(worst)
+}
+
+/// First differing lines, each with its mode and the top-level field it sits in,
+/// and the number of lines that differ only within `MAX_ULPS`.
+fn differences(expected: &str, actual: &str, limit: usize) -> (Vec<String>, usize) {
     let mut out = Vec::new();
+    let mut tolerated = 0;
     let (mut mode, mut field) = (String::new(), String::new());
     let mut got = actual.lines();
     for e in expected.lines() {
@@ -152,21 +215,23 @@ fn differences(expected: &str, actual: &str, limit: usize) -> Vec<String> {
         } else if e.starts_with("    ") && !e.starts_with("     ") {
             field = e.trim().split(':').next().unwrap_or("").to_string();
         }
-        if a != Some(e) {
+        if a != Some(e) && a.and_then(|a| max_ulps(e, a)).is_some_and(|u| u <= MAX_ULPS) {
+            tolerated += 1;
+        } else if a != Some(e) {
             out.push(format!(
                 "{mode} / {field}: expected `{}`, got `{}`",
                 e.trim(),
                 a.unwrap_or("<end>").trim()
             ));
             if out.len() == limit {
-                return out;
+                return (out, tolerated);
             }
         }
     }
     if got.next().is_some() {
         out.push("the result has more lines than the reference".into());
     }
-    out
+    (out, tolerated)
 }
 
 #[test]
@@ -180,6 +245,22 @@ fn analysis_values_unchanged() {
     }
     let expected = std::fs::read_to_string(&path)
         .unwrap_or_else(|_| panic!("no reference at {}; create it with SONARA_BLESS=1", path.display()));
-    let diff = differences(&expected, &actual, 20);
+    let (diff, tolerated) = differences(&expected, &actual, 20);
+    if tolerated > 0 {
+        eprintln!("same_values: {tolerated} line(s) differ within {MAX_ULPS} float32 steps (CPU rounding), accepted");
+    }
     assert!(diff.is_empty(), "analysis values changed:\n{}", diff.join("\n"));
+}
+
+#[test]
+fn tolerance_accepts_rounding_and_rejects_real_changes() {
+    // CPU-to-CPU rounding seen between two machines: 1-2 float32 steps
+    assert!(max_ulps("    bpm_confidence: 0.77407455,", "    bpm_confidence: 0.77407444,").is_some_and(|u| u <= MAX_ULPS));
+    assert!(max_ulps("            0.24732111,", "            0.2473211,").is_some_and(|u| u <= MAX_ULPS));
+    // a real change of a value, an integer or the text still fails
+    assert!(max_ulps("    bpm: 124.045,", "    bpm: 124.046,").is_some_and(|u| u > MAX_ULPS));
+    assert!(max_ulps("        sample_rate: 22050,", "        sample_rate: 22051,").is_some_and(|u| u > MAX_ULPS));
+    assert!(max_ulps("        mode: Compact,", "        mode: Full,").is_none());
+    // digits inside identifiers are text, not numbers
+    assert_eq!(tokens("    f0_mean: 1.5,").iter().filter(|t| t.0).count(), 1);
 }
