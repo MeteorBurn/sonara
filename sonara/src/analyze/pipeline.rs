@@ -460,8 +460,10 @@ pub(crate) fn analyze_signal_inner(
             chroma_frames[r][c]
         });
         // Too few beats for a phrase period: the kick decides.
+        let frames_per_beat = 60.0 * sr as f64 / hop_length as f64 / bpm as f64;
         let downbeats = crate::beatgrid::detect_downbeats_phrase(
             &beats,
+            &crate::beatgrid::beat_numbers(&beats, frames_per_beat),
             log_mel.view(),
             chroma.view(),
             sr,

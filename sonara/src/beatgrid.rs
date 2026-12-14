@@ -286,6 +286,50 @@ const PHRASE_LOW_MAX_HZ: Float = 200.0;
 /// as a stand-in for Automix's neural hi-hat feature; not from the literature.
 const PHRASE_HIGH_MIN_HZ: Float = 5000.0;
 
+/// Smallest agreement with one constant grid, 0 to 1, at which [`beat_numbers`]
+/// counts on that grid: the mean cosine of the beats' phases to the phase of the
+/// whole track. Chosen by this project, not from the literature.
+const STEADY_GRID_MIN_AGREEMENT: f64 = 0.5;
+
+/// Number every beat on one constant grid of `frames_per_beat`, from 0.
+///
+/// The tracker can lose or add a beat in a breakdown; counted in order, every
+/// bar after it would start on the wrong beat. On the grid the lost beat leaves a
+/// gap in the numbers instead. Every quarter of the track has to hold the grid:
+/// with a live tempo, or one that changes part of the way through, the beats are
+/// numbered in order, and so are beats on another tempo level than the grid.
+pub fn beat_numbers(beats: &[usize], frames_per_beat: f64) -> Vec<usize> {
+    let in_order = || (0..beats.len()).collect();
+    let [first, .., last] = beats else {
+        return in_order();
+    };
+    let mean_interval = (last - first) as f64 / (beats.len() - 1) as f64 / frames_per_beat;
+    if !(0.5..1.5).contains(&mean_interval) {
+        return in_order();
+    }
+    let turn = 2.0 * std::f64::consts::PI;
+    let quarters: Vec<(f64, f64, f64)> = beats
+        .chunks(beats.len().div_ceil(4))
+        .map(|quarter| {
+            quarter.iter().fold((0.0, 0.0, quarter.len() as f64), |(re, im, n), &b| {
+                let (sin, cos) = (turn * b as f64 / frames_per_beat).sin_cos();
+                (re + cos, im + sin, n)
+            })
+        })
+        .collect();
+    let (re, im) = quarters.iter().fold((0.0, 0.0), |(re, im), q| (re + q.0, im + q.1));
+    let length = re.hypot(im);
+    let holds = |q: &(f64, f64, f64)| {
+        (q.0 * re + q.1 * im) / (length * q.2) >= STEADY_GRID_MIN_AGREEMENT
+    };
+    if !quarters.iter().all(holds) {
+        return in_order();
+    }
+    let phase = im.atan2(re) / turn;
+    let number = |b: usize| (b as f64 / frames_per_beat - phase).round() as usize;
+    beats.iter().map(|&b| number(b) - number(*first)).collect()
+}
+
 /// Detect downbeats where the music's sections change.
 ///
 /// In club music a new section starts on the downbeat of a 4-bar period
@@ -301,20 +345,23 @@ const PHRASE_HIGH_MIN_HZ: Float = 5000.0;
 ///    Foote 2000 and `structure.rs`; the literature source of σ is not
 ///    verified);
 /// 3. for each offset `o` in one 4-bar period of `4 * beats_per_bar` beats,
-///    the RMS of the novelty at beats `o, o + period, ...`; the block votes for
-///    the largest.
+///    the RMS of the novelty at the beats numbered `o, o + period, ...`; the
+///    block votes for the largest.
 ///
 /// The offset with most votes wins, ties going to the larger summed score
-/// (Automix, Vande Veire & De Bie 2018, `Periodicity.getPhase`
+/// (Automix, the code of Zehren et al., `Periodicity.getPhase`
 /// "quantitative"), then to the lower offset; the bar phase is that offset
 /// modulo `beats_per_bar`.
 ///
 /// `log_mel` is `ln(1 + mel power)` `(n_mels, n_frames)` of the analysis pass
 /// with Slaney mel bands from 0 Hz to `sr / 2`; `chroma` is `(12, n_frames)`;
-/// both share the frame space of `beats`. Returns `None` when no block has
-/// two phrase periods of beats (or no rows); otherwise a subset of `beats`.
+/// both share the frame space of `beats`. `numbers` counts the beats: their
+/// order, or their place on one grid ([`beat_numbers`]), which never decreases.
+/// Returns `None` when no block has two phrase periods of beats (or no rows);
+/// otherwise a subset of `beats`.
 pub fn detect_downbeats_phrase(
     beats: &[usize],
+    numbers: &[usize],
     log_mel: ArrayView2<Float>,
     chroma: ArrayView2<Float>,
     sr: u32,
@@ -340,7 +387,7 @@ pub fn detect_downbeats_phrase(
     // its argmax would be offset 0 by default, not a change in the music.
     let scores: Vec<Vec<f64>> = blocks
         .iter()
-        .filter_map(|block| phrase_offset_scores(*block, beats, period))
+        .filter_map(|block| phrase_offset_scores(*block, beats, numbers, period))
         .filter(|score| score.iter().any(|&v| v > 0.0))
         .collect();
     if scores.is_empty() {
@@ -363,7 +410,15 @@ pub fn detect_downbeats_phrase(
             Some(b) if total[b] >= total[o] => Some(b),
             _ => Some(o),
         })?;
-    Some(beats.iter().skip(winner % bpb).step_by(bpb).copied().collect())
+    let mut downbeats: Vec<(usize, usize)> = numbers
+        .iter()
+        .zip(beats)
+        .filter(|(&n, _)| n % bpb == winner % bpb)
+        .map(|(&n, &b)| (n, b))
+        .collect();
+    // An extra beat shares its number with a neighbour: one bar start each.
+    downbeats.dedup_by_key(|&mut (n, _)| n);
+    Some(downbeats.into_iter().map(|(_, b)| b).collect())
 }
 
 /// One block's score per offset in `0..period` (see [`detect_downbeats_phrase`]),
@@ -371,6 +426,7 @@ pub fn detect_downbeats_phrase(
 fn phrase_offset_scores(
     block: ArrayView2<Float>,
     beats: &[usize],
+    numbers: &[usize],
     period: usize,
 ) -> Option<Vec<f64>> {
     let (dims, n_frames) = block.dim();
@@ -451,8 +507,13 @@ fn phrase_offset_scores(
     Some(
         (0..period)
             .map(|o| {
-                let picks: Vec<f64> = novelty.iter().skip(o).step_by(period).copied().collect();
-                (picks.iter().map(|v| v * v).sum::<f64>() / picks.len() as f64).sqrt()
+                let picks: Vec<f64> = novelty
+                    .iter()
+                    .zip(numbers)
+                    .filter(|(_, &n)| n % period == o)
+                    .map(|(&v, _)| v)
+                    .collect();
+                (picks.iter().map(|v| v * v).sum::<f64>() / picks.len().max(1) as f64).sqrt()
             })
             .collect(),
     )
@@ -701,6 +762,7 @@ mod tests {
         let (fpb, n_beats, start) = (20usize, 80usize, 2usize);
         let n_frames = n_beats * fpb;
         let beats: Vec<usize> = (0..n_beats).map(|i| i * fpb).collect();
+        let order: Vec<usize> = (0..n_beats).collect();
         let value = |row: usize, frame: usize| {
             let section = (frame / fpb + 16 - start) / 16;
             ((row as u64 * 31 + section as u64 * 17).wrapping_mul(2654435761) >> 7) as Float % 100.0
@@ -708,10 +770,49 @@ mod tests {
         let log_mel = ndarray::Array2::from_shape_fn((128, n_frames), |(r, f)| value(r, f));
         let chroma = ndarray::Array2::from_shape_fn((12, n_frames), |(r, f)| value(r + 128, f));
         let downbeats =
-            detect_downbeats_phrase(&beats, log_mel.view(), chroma.view(), SR, 4).unwrap();
+            detect_downbeats_phrase(&beats, &order, log_mel.view(), chroma.view(), SR, 4).unwrap();
         assert_eq!(downbeats, beats.iter().skip(start).step_by(4).copied().collect::<Vec<_>>());
 
         // Fewer than two 4-bar periods of beats: no phrase phase.
-        assert!(detect_downbeats_phrase(&beats[..20], log_mel.view(), chroma.view(), SR, 4).is_none());
+        let (few, log_mel, chroma) = (&beats[..20], log_mel.view(), chroma.view());
+        assert!(detect_downbeats_phrase(few, &order[..20], log_mel, chroma, SR, 4).is_none());
+
+        // The tracker lost beat 41: counted on the grid, every later bar still
+        // starts on the same beats.
+        let lost: Vec<usize> = beats.iter().copied().filter(|&b| b != 41 * fpb).collect();
+        let numbers = beat_numbers(&lost, fpb as f64);
+        let found = detect_downbeats_phrase(&lost, &numbers, log_mel, chroma, SR, 4).unwrap();
+        assert_eq!(found, downbeats);
+        // Losing the start of a bar leaves that bar without one.
+        let lost: Vec<usize> = beats.iter().copied().filter(|&b| b != 42 * fpb).collect();
+        let numbers = beat_numbers(&lost, fpb as f64);
+        let found = detect_downbeats_phrase(&lost, &numbers, log_mel, chroma, SR, 4).unwrap();
+        let rest: Vec<usize> = downbeats.iter().copied().filter(|&b| b != 42 * fpb).collect();
+        assert_eq!(found, rest);
+    }
+
+    #[test]
+    fn beats_are_numbered_on_one_grid_only_when_they_hold_it() {
+        let grid = |lost: usize| (0..100).filter(move |&i| i != lost).map(|i| 7 + i * 20).collect::<Vec<_>>();
+        let want: Vec<usize> = (0..100).filter(|&i| i != 50).collect();
+        assert_eq!(beat_numbers(&grid(50), 20.0), want);
+        let in_order = |n: usize| (0..n).collect::<Vec<_>>();
+        // A tempo that drifts from 20 to 30 frames a beat holds no single grid.
+        let drifting: Vec<usize> = (0..100).map(|i| i * 20 + i * i / 20).collect();
+        assert_eq!(beat_numbers(&drifting, 25.0), in_order(100));
+        // 1000 beats at 128 BPM, then 280 at 130: no beat is lost or added.
+        let frames = |bpm: f64| 60.0 * SR as f64 / HOP as f64 / bpm;
+        let changing: Vec<usize> = (0..1280_usize)
+            .map(|i| i.min(1000) as f64 * frames(128.0) + i.saturating_sub(1000) as f64 * frames(130.0))
+            .map(|frame| frame.round() as usize)
+            .collect();
+        assert_eq!(beat_numbers(&changing, frames(128.0)), in_order(1280));
+        // Half the tempo level, and input that is no grid at all.
+        assert_eq!(beat_numbers(&grid(100), 10.0), in_order(100));
+        for frames_per_beat in [0.0, -20.0, f64::NAN, f64::INFINITY, 1e-310] {
+            assert_eq!(beat_numbers(&[3, 9, 15], frames_per_beat), [0, 1, 2]);
+        }
+        assert!(beat_numbers(&[], 20.0).is_empty());
+        assert_eq!(beat_numbers(&[3], 20.0), [0]);
     }
 }

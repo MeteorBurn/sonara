@@ -65,7 +65,9 @@ All notable changes to sonara are documented in this file.
   mel spectrum, the chroma and the mel bands below 200 Hz and above 5 kHz each
   vote by Foote novelty of beat-synchronous means over an 8-bar window (Zehren,
   Alunno & Bientinesi 2020), and the offset with most votes wins (Automix's
-  aggregation). Tracks with fewer than 32 beats keep the kick-based choice.
+  aggregation). On a steady tempo bars are counted on one grid, so a beat lost
+  or added in a breakdown does not shift the bars after it. Tracks with fewer
+  than 32 beats keep the kick-based choice.
   `beatgrid` now needs the extended pass (for the chroma), so
   `features=["beatgrid"]` alone runs it.
 - **`full` mode computes every registered feature**, the opt-in ones included;
