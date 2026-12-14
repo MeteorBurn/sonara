@@ -428,14 +428,21 @@ pub(crate) fn analyze_signal_inner(
         (None, None)
     };
 
-    let (time_signature, time_signature_confidence) = if extended && config.wants("time_signature")
-    {
+    // The grid takes its bar length from the meter, requested or not, so that
+    // `downbeats` do not depend on what else was asked for.
+    let meter = if extended && (config.wants("time_signature") || config.wants("beatgrid")) {
         let beat_times: Vec<f64> = beats
             .iter()
             .map(|&frame| frame as f64 * hop_length as f64 / sr as f64)
             .collect();
+        crate::feature::rhythm::meter_from_beats(y, sr, &beat_times)
+    } else {
+        None
+    };
+    let (time_signature, time_signature_confidence) = if extended && config.wants("time_signature")
+    {
         let undecided = || Some(String::from("N/A"));
-        match crate::feature::rhythm::meter_from_beats(y, sr, &beat_times) {
+        match meter {
             Some((Some(n), confidence)) => (Some(format!("{n}/4")), Some(confidence)),
             Some((None, confidence)) => (undecided(), Some(confidence)),
             None => (undecided(), None),
@@ -450,10 +457,11 @@ pub(crate) fn analyze_signal_inner(
     // Runs in Full mode or when requested via features=["beatgrid"].
     // ================================================================
 
-    // Bars are always 4 beats: `time_signature` does not set the bar length.
-    // shortcut: 3/4 material gets a 4/4 grid; take the bar length from
-    // `time_signature` once its detector is validated.
-    let beats_per_bar = crate::beatgrid::DEFAULT_BEATS_PER_BAR;
+    // Three beats a bar where the meter is found to be triple, else four.
+    let beats_per_bar = match meter {
+        Some((Some(n), _)) => n,
+        _ => crate::beatgrid::DEFAULT_BEATS_PER_BAR,
+    };
 
     let (grid_offset_sec, downbeats, grid_stability) = if let Some(log_mel) = &phrase_mel {
         let chroma = Array2::from_shape_fn((chroma_frames.len(), n_frames), |(r, c)| {

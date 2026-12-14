@@ -53,9 +53,8 @@ use crate::types::Float;
 /// v8 (2026-11-26): the chord HPCP weights a peak just below C like a peak
 /// just below any other note, so stored `chord_sequence`, `chord_events`,
 /// `chord_change_rate` and `predominant_chord` differ, and with the change
-/// rate dimension 42 of `embedding`. `downbeats` always use a 4-beat bar, so a
-/// record computed together with
-/// `time_signature` differs. `loudness_lufs` no longer reads long signals as
+/// rate dimension 42 of `embedding`. `downbeats` use a 3-beat bar where the
+/// meter reads "3/4", requested or not, and a 4-beat bar otherwise. `loudness_lufs` no longer reads long signals as
 /// quieter (the mean square is summed in f64): stored values are low by a few
 /// hundredths of a dB on a track and by about a dB on an hour-long mix, and
 /// `replaygain_db` and dimension 39 of `embedding` follow. `spectral_flatness_*`

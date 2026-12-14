@@ -39,13 +39,11 @@ fn four_on_the_floor(sr: u32, bpm: Float, bars: usize) -> Array1<Float> {
     y
 }
 
-// Bars are computed in 4/4 whether or not `time_signature` runs in the same
-// pass (it always does in Full): the meter detector does not set the bar
-// length.
+// A triple meter gives bars of three beats whether or not `time_signature` is
+// requested in the same pass (it always is in Full).
 #[test]
-fn beat_grid_does_not_follow_the_detected_meter() {
-    // An accent on every third beat, so the detector answers "3/4" and a
-    // grid that followed it would differ from the 4-beat one.
+fn beat_grid_follows_the_detected_meter() {
+    // An accent on every third beat, so the detector answers "3/4".
     let mut y = four_on_the_floor(22050, 128.0, 16);
     let beat = (60.0 / 128.0 * 22050.0) as usize;
     for onset in (0..y.len() - beat).step_by(3 * beat) {
@@ -55,7 +53,11 @@ fn beat_grid_does_not_follow_the_detected_meter() {
         }
     }
     let alone = analyze_signal(y.view(), 22050, &feature_config(&["beatgrid"])).unwrap();
-    assert!(alone.downbeats.as_ref().is_some_and(|d| d.len() >= 2));
+    let bars = alone.downbeats.as_ref().unwrap();
+    assert!(bars.len() >= 2);
+    for bar in bars.windows(2) {
+        assert_eq!(alone.beats.iter().filter(|b| (bar[0]..bar[1]).contains(*b)).count(), 3);
+    }
     for with_meter in [feature_config(&["beatgrid", "time_signature"]), full()] {
         let r = analyze_signal(y.view(), 22050, &with_meter).unwrap();
         assert_eq!(r.time_signature.as_deref(), Some("3/4"));

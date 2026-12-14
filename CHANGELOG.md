@@ -37,8 +37,8 @@ All notable changes to sonara are documented in this file.
   the sounding frames only, and with them `acousticness` and the built-in
   `vocalness` / `instrumentalness`; `embedding` dimensions 25-30, 34, 39 and
   42; `beats`, `bpm`, `bpm_raw` and the fields measured on the beats;
-  `downbeats`, chosen where the sections change and always on a 4-beat
-  bar; `time_signature`, which
+  `downbeats`, chosen where the sections change and on a 3-beat bar
+  where the meter reads `"3/4"` and a 4-beat bar otherwise; `time_signature`, which
   answers only `"4/4"`, `"3/4"` or `"N/A"`, with `time_signature_confidence`;
   `tempo_curve`, `tempo_variability` and `grid_stability`, measured between
   sub-frame beat positions; the scores in `bpm_candidates` and
@@ -67,7 +67,9 @@ All notable changes to sonara are documented in this file.
   Alunno & Bientinesi 2020), and the offset with most votes wins (Automix's
   aggregation). On a steady tempo bars are counted on one grid, so a beat lost
   or added in a breakdown does not shift the bars after it. Tracks with fewer
-  than 32 beats keep the kick-based choice.
+  than 8 bars of beats keep the kick-based choice. The bar is 3 beats long where
+  the meter reads `"3/4"`, whether or not `time_signature` is requested, and 4
+  beats otherwise.
   `beatgrid` now needs the extended pass (for the chroma), so
   `features=["beatgrid"]` alone runs it.
 - **`full` mode computes every registered feature**, the opt-in ones included;

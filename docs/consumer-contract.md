@@ -134,10 +134,11 @@ schema-7 values differ from a fresh run:
   `bpm_candidates` are unchanged.
 - `downbeats`. The bar phase is chosen where the music's sections change
   (novelty of beat-synchronous spectra over 4-bar periods) instead of by the
-  kick, and the bar is always 4 beats long. On a steady tempo bars are counted
+  kick, and the bar is 3 beats long where the meter reads `"3/4"`, whether or not
+  `time_signature` is requested, and 4 beats otherwise. On a steady tempo bars are counted
   on one grid, so where the tracker lost or added a beat two neighbouring
-  downbeats are not 4 entries of `beats` apart: 3 or 5, or 7 when the lost beat
-  was the start of a bar, which then has no downbeat.
+  downbeats are not a bar of entries of `beats` apart: in 4/4 3 or 5, or 7 when
+  the lost beat was the start of a bar, which then has no downbeat.
 - `time_signature` and `time_signature_confidence`. The field answers one
   question, whether the beats group in twos or in threes, from the recurrence
   of beat-segment descriptors over the tracked beats (Gouyon & Herrera, AES
