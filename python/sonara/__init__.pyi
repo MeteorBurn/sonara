@@ -330,6 +330,8 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #   energy_curve_hop_sec: float        # seconds between curve samples
 #   segments:             List[Dict[str, float]]
 #                                      # {"start_sec", "end_sec", "energy"}, contiguous, covering
+#                                      # the track; cut on bar starts (with
+#                                      # fewer than 16 bars, on timbre changes)
 #   intro_end_sec:        float        # end of intro / pre-first-drop region
 #   outro_start_sec:      float        # start of outro / final fade
 #   energy_level:         int          # coarse 1-10 level

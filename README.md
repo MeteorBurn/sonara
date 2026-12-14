@@ -544,8 +544,16 @@ Outro start  3:19
 
 **How it works.** The energy curve reuses the per-frame RMS, spectral centroid,
 and bandwidth already computed by the pipeline (1 s windows, ~0.5 s hop) fed
-through the same 0-1 perceptual-energy model. Boundaries use classical
-self-similarity novelty (Foote): a per-window timbral descriptor (mean MFCC)
+through the same 0-1 perceptual-energy model. Boundaries are bar starts, the same
+ones `downbeats` reports (the grid is computed for them but returned only with
+`beatgrid`), chosen by the CBM segmentation of Marmoret, Cohen & Bimbot (TISMIR
+2023) with the authors' constants: each bar is one vector of its log mel
+spectrum, a section scores by how similar its bars are to their neighbours up to
+7 bars away, lengths other than 8 bars cost a small penalty, and dynamic
+programming picks the best split into sections of at most 32 bars. The sections
+are phrase-sized, and a uniform stretch is cut too, typically every 8 bars. With
+fewer than 16 bars the boundaries use classical self-similarity novelty (Foote)
+instead: a per-window timbral descriptor (mean MFCC)
 builds a cosine self-similarity matrix, a Gaussian-tapered checkerboard kernel
 is slid down its diagonal to produce a novelty curve, and adaptive peak-picking
 (min 8 s spacing) yields the cuts. Intro/outro is an honest heuristic based on
@@ -1085,7 +1093,7 @@ sonara/src/
   decompose.rs    — HPSS, NMF
   effects.rs      — Time stretch, pitch shift, trim, split
   segment.rs      — Recurrence matrix, cross-similarity, path enhancement
-  structure.rs    — Energy curve + novelty segmentation (Foote), intro/outro
+  structure.rs    — Energy curve, sections on bars (CBM; Foote novelty as fallback), intro/outro
   similarity.rs   — 48-dim similarity embedding + calibrated distance
   fingerprint.rs  — Gain-invariant acoustic fingerprint for duplicate detection
   vocal.rs        — Vocalness: the contrast-based formula in use, and the legacy v1 heuristic

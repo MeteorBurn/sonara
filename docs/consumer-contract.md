@@ -139,6 +139,15 @@ schema-7 values differ from a fresh run:
   on one grid, so where the tracker lost or added a beat two neighbouring
   downbeats are not a bar of entries of `beats` apart: in 4/4 3 or 5, or 7 when
   the lost beat was the start of a bar, which then has no downbeat.
+- `segments`, on every track with at least 16 bars. Every interior boundary is a
+  bar start, one of the `downbeats` a run with `beatgrid` reports, chosen by
+  the CBM segmentation (Marmoret, Cohen & Bimbot 2023); a stored schema-7 value
+  comes from a novelty curve over 1 s windows, at most 12 sections of about 8 s
+  or more. The sections are phrase-sized, so there are more of them, and
+  nothing caps their number. Shorter tracks keep the novelty method.
+  `intro_end_sec` and `outro_start_sec` snap to the new boundaries;
+  `energy_curve` and `energy_level` do not depend on them. Asking for
+  `structure` computes the beat grid and the meter but does not return them.
 - `time_signature` and `time_signature_confidence`. The field answers one
   question, whether the beats group in twos or in threes, from the recurrence
   of beat-segment descriptors over the tracked beats (Gouyon & Herrera, AES

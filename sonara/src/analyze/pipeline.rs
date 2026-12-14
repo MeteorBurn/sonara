@@ -175,7 +175,10 @@ pub(crate) fn analyze_signal_inner(
         n_fft,
         hop_length,
     );
-    let phrase_mel = config.wants("beatgrid").then_some(log1p_mel);
+    // `structure` cuts on the bars of the grid, so it needs them too.
+    let wants_grid = config.wants("beatgrid");
+    let wants_bars = wants_grid || config.wants("structure");
+    let phrase_mel = wants_bars.then_some(log1p_mel);
     #[cfg(feature = "bench-internals")]
     capture_rhythm_envelopes(&rhythm);
     let crate::onset::RhythmEnvelopes {
@@ -429,8 +432,8 @@ pub(crate) fn analyze_signal_inner(
     };
 
     // The grid takes its bar length from the meter, requested or not, so that
-    // `downbeats` do not depend on what else was asked for.
-    let meter = if extended && (config.wants("time_signature") || config.wants("beatgrid")) {
+    // `downbeats` and `segments` do not depend on what else was asked for.
+    let meter = if extended && (config.wants("time_signature") || wants_bars) {
         let beat_times: Vec<f64> = beats
             .iter()
             .map(|&frame| frame as f64 * hop_length as f64 / sr as f64)
@@ -454,7 +457,8 @@ pub(crate) fn analyze_signal_inner(
     // ================================================================
     // BEAT GRID: offset, downbeats, stability (opt-in via features)
     // Reuses the beats, the log1p mel power and the chroma of the pass.
-    // Runs in Full mode or when requested via features=["beatgrid"].
+    // Runs in Full mode or when requested via features=["beatgrid"]; the bar
+    // starts are also found for `structure`, without entering the result.
     // ================================================================
 
     // Three beats a bar where the meter is found to be triple, else four.
@@ -463,13 +467,13 @@ pub(crate) fn analyze_signal_inner(
         _ => crate::beatgrid::DEFAULT_BEATS_PER_BAR,
     };
 
-    let (grid_offset_sec, downbeats, grid_stability) = if let Some(log_mel) = &phrase_mel {
+    let bar_starts = phrase_mel.as_ref().map(|log_mel| {
         let chroma = Array2::from_shape_fn((chroma_frames.len(), n_frames), |(r, c)| {
             chroma_frames[r][c]
         });
         // Too few beats for a phrase period: the kick decides.
         let frames_per_beat = 60.0 * sr as f64 / hop_length as f64 / bpm as f64;
-        let downbeats = crate::beatgrid::detect_downbeats_phrase(
+        crate::beatgrid::detect_downbeats_phrase(
             &beats,
             &crate::beatgrid::beat_numbers(&beats, frames_per_beat),
             log_mel.view(),
@@ -484,14 +488,15 @@ pub(crate) fn analyze_signal_inner(
                 mid_env_padded.view(),
                 beats_per_bar,
             )
-        });
+        })
+    });
+    let (grid_offset_sec, grid_stability) = if wants_grid {
         (
             Some(crate::beatgrid::grid_offset(&beats, sr, hop_length)),
-            Some(downbeats),
             Some(crate::beatgrid::grid_stability_at(&beat_positions)),
         )
     } else {
-        (None, None, None)
+        (None, None)
     };
 
     // ================================================================
@@ -673,25 +678,30 @@ pub(crate) fn analyze_signal_inner(
     };
 
     // ================================================================
-    // STRUCTURE (opt-in): energy curve + novelty segmentation
-    // Reuses per-frame RMS/centroid/bandwidth and the mel dB spectrogram
-    // already computed above — no extra decode or FFT pass.
+    // STRUCTURE (opt-in): energy curve + segmentation on the bars of the grid
+    // Reuses per-frame RMS/centroid/bandwidth, the mel spectrogram and the bar
+    // starts already computed above — no extra decode or FFT pass.
     // ================================================================
     // --- structure ---
-    let structure = if extended && config.wants("structure") && n_frames > 0 {
-        let fps = sr_f / hop_length as Float;
-        Some(crate::structure::analyze_structure(
-            rms_frames.as_slice().unwrap(),
-            centroids.as_slice().unwrap(),
-            bandwidths.as_slice().unwrap_or(&[]),
-            s_db.view(),
-            tables.dct_matrix.view(),
-            &onset_frames,
-            fps,
-            duration_sec,
-        ))
-    } else {
-        None
+    let structure = match (&phrase_mel, &bar_starts) {
+        (Some(log_mel), Some(bar_starts))
+            if extended && config.wants("structure") && n_frames > 0 =>
+        {
+            let fps = sr_f / hop_length as Float;
+            Some(crate::structure::analyze_structure(
+                rms_frames.as_slice().unwrap(),
+                centroids.as_slice().unwrap(),
+                bandwidths.as_slice().unwrap_or(&[]),
+                s_db.view(),
+                tables.dct_matrix.view(),
+                log_mel.view(),
+                bar_starts,
+                &onset_frames,
+                fps,
+                duration_sec,
+            ))
+        }
+        _ => None,
     };
 
     // ================================================================
@@ -880,7 +890,7 @@ pub(crate) fn analyze_signal_inner(
 
         // --- beat grid ---
         grid_offset_sec,
-        downbeats,
+        downbeats: bar_starts.filter(|_| wants_grid),
         grid_stability,
         // --- rhythm levels ---
         rhythm_level_double_ratio,

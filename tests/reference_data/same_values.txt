@@ -4082,18 +4082,23 @@ TrackAnalysis {
         [
             SegmentEvent {
                 start_sec: 0.0,
-                end_sec: 15.3251705,
-                energy: 0.27452987,
+                end_sec: 2.9953742,
+                energy: 0.20313527,
             },
             SegmentEvent {
-                start_sec: 15.3251705,
+                start_sec: 2.9953742,
+                end_sec: 18.459864,
+                energy: 0.29152152,
+            },
+            SegmentEvent {
+                start_sec: 18.459864,
                 end_sec: 34.0,
-                energy: 0.30075428,
+                energy: 0.30369207,
             },
         ],
     ),
     intro_end_sec: Some(
-        6.640907,
+        2.9953742,
     ),
     outro_start_sec: Some(
         33.715374,

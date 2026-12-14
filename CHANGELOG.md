@@ -38,7 +38,8 @@ All notable changes to sonara are documented in this file.
   `vocalness` / `instrumentalness`; `embedding` dimensions 25-30, 34, 39 and
   42; `beats`, `bpm`, `bpm_raw` and the fields measured on the beats;
   `downbeats`, chosen where the sections change and on a 3-beat bar
-  where the meter reads `"3/4"` and a 4-beat bar otherwise; `time_signature`, which
+  where the meter reads `"3/4"` and a 4-beat bar otherwise; `segments`, cut on
+  bar starts, with `intro_end_sec` and `outro_start_sec`; `time_signature`, which
   answers only `"4/4"`, `"3/4"` or `"N/A"`, with `time_signature_confidence`;
   `tempo_curve`, `tempo_variability` and `grid_stability`, measured between
   sub-frame beat positions; the scores in `bpm_candidates` and
@@ -72,6 +73,15 @@ All notable changes to sonara are documented in this file.
   beats otherwise.
   `beatgrid` now needs the extended pass (for the chroma), so
   `features=["beatgrid"]` alone runs it.
+- **`segments` are cut on bars.** The boundaries are bar starts of the beat
+  grid, chosen by the CBM segmentation (Marmoret, Cohen & Bimbot, TISMIR 2023)
+  with the authors' constants, on the log mel spectrum of every bar. The
+  sections are phrase-sized and their number is not capped. Tracks with fewer
+  than 16 bars keep the Foote novelty boundaries. `intro_end_sec` and
+  `outro_start_sec` snap to the new boundaries. `features=["structure"]` now
+  computes the beat grid and the meter internally and does not return them. In
+  Rust, `structure::analyze_structure` takes the `ln(1 + P)` mel power and the
+  downbeat frames as two more arguments.
 - **`full` mode computes every registered feature**, the opt-in ones included;
   `compact` and `playlist` leave the opt-in ones out. `rhythm_levels` is part
   of `playlist` and `full`. A `features=[...]` list still replaces the mode.

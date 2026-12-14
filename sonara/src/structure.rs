@@ -1,12 +1,13 @@
 //! Structural segmentation and energy curve.
 //!
 //! Turns a track from "one number per feature" into "where things happen":
-//! a time-resolved energy curve, novelty-based section boundaries, an
+//! a time-resolved energy curve, section boundaries on bar starts, an
 //! intro/outro estimate, and a coarse 1-10 energy level.
 //!
 //! Everything here is derived from arrays that the fused analysis pass already
 //! computed (per-frame RMS, spectral centroid, spectral bandwidth, and the mel
-//! dB spectrogram). No second decode or FFT pass is required.
+//! spectrogram) and from the bar starts of the beat grid. No second decode or
+//! FFT pass is required.
 //!
 //! This module is **opt-in**: it runs when the caller requests
 //! `features=["structure"]` or uses the full mode. The compact and playlist
@@ -22,9 +23,37 @@
 //! `energy_curve_hop_sec` = 0.5 so consumers can map index → time
 //! (`t = i * energy_curve_hop_sec`).
 //!
-//! ## Segment boundaries (Foote novelty)
+//! ## Segment boundaries (correlation block matching)
 //!
-//! Classical self-similarity novelty segmentation (J. Foote, 2000):
+//! The CBM segmentation of A. Marmoret, J. E. Cohen and F. Bimbot, "Barwise
+//! Music Structure Analysis with the Correlation Block-Matching Segmentation
+//! Algorithm" (TISMIR, 2023; their code `as_seg` 0.1.12, BSD-3). The constants are
+//! the authors', except the half bar in step 1 and `MIN_BARS`, which are ours:
+//!
+//! 1. **Bars** — the downbeats of the beat grid, the same ones `downbeats`
+//!    reports. The audio before the first and after the last downbeat counts as
+//!    a bar when it lasts at least half a median bar.
+//! 2. **Descriptor** — `ln(1 + P)` of the mel power at `BAR_SAMPLES` = 96
+//!    equally spaced moments of the bar, L2-normalised as one vector.
+//! 3. **Similarity** — `exp(-d² / (2·std))` of two bars, `d` the distance
+//!    between their vectors and `std` the standard deviation of `d` over all
+//!    pairs of bars.
+//! 4. **Segment score** — the similarities of the segment's bars at most
+//!    `KERNEL_BANDS` = 7 bars apart, summed and divided by its length, minus
+//!    `PENALTY_WEIGHT` = 0.04 times a length penalty (0 for 8 bars, 1/4 for
+//!    other multiples of 4, 1/2 for other even lengths, 1 for odd ones) in units
+//!    of the best 8-bar score per bar.
+//! 5. **Segmentation** — dynamic programming finds the segments of at most
+//!    `MAX_SEGMENT_BARS` = 32 bars with the largest total score. On a tie the
+//!    longest segment wins.
+//!
+//! The input differs from the paper, which takes an 80-band log mel at hop 32:
+//! here it is the 128-band mel of the pass at its own hop.
+//!
+//! ## Fallback boundaries (Foote novelty)
+//!
+//! With fewer than `MIN_BARS` = 16 bars the boundaries come from classical
+//! self-similarity novelty segmentation (J. Foote, 2000), which needs no bars:
 //!
 //! 1. **Descriptor** — per window, a 13-dim timbral descriptor: the mean MFCC
 //!    over the window's frames (MFCC = DCT of the mel dB spectrum). Timbre is a
@@ -45,7 +74,8 @@
 //!
 //! `segments` is a list of [`SegmentEvent`]s, contiguous and
 //! covering the whole track (first starts at 0, last ends at the duration).
-//! A constant or silent track yields a single whole-track segment.
+//! A constant or silent track yields a single whole-track segment, whichever
+//! method would apply.
 //!
 //! ## Intro / outro (heuristic)
 //!
@@ -68,7 +98,8 @@
 //! stretched across the full 1-10 range so tracks actually spread out. The
 //! mapping is monotonic: a louder/brighter track never gets a lower level.
 
-use ndarray::ArrayView2;
+use ndarray::{s, ArrayView2};
+use rayon::prelude::*;
 
 use crate::feature::mfcc::N_MFCC;
 use crate::perceptual;
@@ -80,12 +111,26 @@ const WIN_SEC: Float = 1.0;
 /// Energy/descriptor hop (seconds). Also `energy_curve_hop_sec`.
 const HOP_SEC: Float = 0.5;
 
-// ---- Segmentation ----
+// ---- Segmentation: correlation block matching on bars ----
+/// Fewest bars the block matching runs on.
+const MIN_BARS: usize = 16;
+/// Moments sampled in every bar.
+const BAR_SAMPLES: usize = 96;
+/// Bars further apart than this do not add to a segment's score.
+const KERNEL_BANDS: usize = 7;
+/// Longest segment (bars).
+const MAX_SEGMENT_BARS: usize = 32;
+/// Weight of the segment length penalty.
+const PENALTY_WEIGHT: f64 = 0.04;
+/// Bars per block of the distance matrix; bounds the memory of one thread.
+const DISTANCE_BLOCK: usize = 64;
+
+// ---- Segmentation: novelty fallback ----
 /// Checkerboard kernel half-width (seconds) — the novelty "look-around".
 const KERNEL_SEC: Float = 4.0;
-/// Minimum spacing between boundaries / minimum segment length (seconds).
+/// Minimum spacing between novelty boundaries / minimum segment length (seconds).
 const MIN_SEGMENT_SEC: Float = 8.0;
-/// Maximum number of interior boundaries (→ at most this + 1 segments).
+/// Maximum number of interior novelty boundaries (→ at most this + 1 segments).
 const MAX_BOUNDARIES: usize = 11;
 /// Snap intro/outro to a segment boundary within this distance (seconds).
 const SNAP_SEC: Float = 5.0;
@@ -144,14 +189,19 @@ pub fn energy_level_from_energy(e: Float) -> u8 {
 /// `rms_frames`, `centroids`, `bandwidths` are per-frame (length `n_frames`);
 /// `bandwidths` may be empty if not available (treated as 0). `s_db` is the mel
 /// dB spectrogram `(n_mels, n_frames)`; `dct_matrix` is `(N_MFCC, n_mels)`.
+/// `log_mel` is `ln(1 + P)` of the mel power, shaped like `s_db`, and
+/// `downbeats` are the bar starts in frame units, ascending.
 /// `onset_frames` are onset positions in frame units. `fps` is frames/second
 /// (`sr / hop_length`).
+#[allow(clippy::too_many_arguments)]
 pub fn analyze_structure(
     rms_frames: &[Float],
     centroids: &[Float],
     bandwidths: &[Float],
     s_db: ArrayView2<Float>,
     dct_matrix: ArrayView2<Float>,
+    log_mel: ArrayView2<Float>,
+    downbeats: &[usize],
     onset_frames: &[usize],
     fps: Float,
     duration_sec: Float,
@@ -236,25 +286,28 @@ pub fn analyze_structure(
     };
     let energy_level = energy_level_from_energy(mean_energy);
 
-    // ---- Segment boundaries via Foote checkerboard novelty ----
-    let kernel_half = ((KERNEL_SEC / HOP_SEC).round() as usize).max(2);
-    let min_gap = ((MIN_SEGMENT_SEC / HOP_SEC).round() as usize).max(1);
-
-    let boundaries: Vec<Float> = if n_win >= 4 * kernel_half && has_variation(&descriptors) {
-        let novelty = checkerboard_novelty(&normalised_descriptors(&descriptors), kernel_half);
-        pick_boundaries(&novelty, &win_start_sec, min_gap)
-    } else {
+    // ---- Segment boundaries: block matching on bars, else Foote novelty ----
+    let boundaries: Vec<Float> = if !has_variation(&descriptors) {
         Vec::new()
+    } else if let Some(bar_starts) = bar_boundaries(log_mel, downbeats, fps, duration_sec) {
+        bar_starts
+    } else {
+        let kernel_half = ((KERNEL_SEC / HOP_SEC).round() as usize).max(2);
+        let min_gap = ((MIN_SEGMENT_SEC / HOP_SEC).round() as usize).max(1);
+        let mut picked = if n_win >= 4 * kernel_half {
+            let novelty = checkerboard_novelty(&normalised_descriptors(&descriptors), kernel_half);
+            pick_boundaries(&novelty, &win_start_sec, min_gap)
+        } else {
+            Vec::new()
+        };
+        picked.retain(|&b| b > MIN_SEGMENT_SEC * 0.5 && b < duration_sec - MIN_SEGMENT_SEC * 0.5);
+        picked
     };
 
     // ---- Assemble contiguous segments ----
     let mut cuts: Vec<Float> = Vec::with_capacity(boundaries.len() + 2);
     cuts.push(0.0);
-    for &b in &boundaries {
-        if b > MIN_SEGMENT_SEC * 0.5 && b < duration_sec - MIN_SEGMENT_SEC * 0.5 {
-            cuts.push(b);
-        }
-    }
+    cuts.extend(boundaries);
     cuts.push(duration_sec);
     cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
     cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
@@ -297,6 +350,198 @@ pub fn analyze_structure(
         outro_start_sec,
         energy_level,
     }
+}
+
+/// Interior section boundaries (seconds) from the block matching on bars, each
+/// of them a bar start. `None` with fewer than `MIN_BARS` bars or when every
+/// pair of bars is equally far apart.
+fn bar_boundaries(
+    log_mel: ArrayView2<Float>,
+    downbeats: &[usize],
+    fps: Float,
+    duration_sec: Float,
+) -> Option<Vec<Float>> {
+    let edges = bar_edges(downbeats, fps as f64, duration_sec as f64);
+    if edges.len() <= MIN_BARS {
+        return None;
+    }
+    let similarity = bar_similarity(log_mel, &edges, fps as f64)?;
+    let starts = block_matching(&similarity);
+    // The first section starts with the track, not with its first bar.
+    Some(starts[1..].iter().map(|&bar| edges[bar] as Float).collect())
+}
+
+/// Edges of the bars in seconds: bar `i` runs from edge `i` to edge `i + 1`.
+fn bar_edges(downbeats: &[usize], fps: f64, duration_sec: f64) -> Vec<f64> {
+    let lengths: Vec<Float> = downbeats
+        .windows(2)
+        .map(|w| (w[1] - w[0]) as Float)
+        .collect();
+    if lengths.is_empty() {
+        return Vec::new();
+    }
+    let half_bar = 0.5 * crate::beatgrid::median(&lengths) as f64 / fps;
+
+    let mut edges: Vec<f64> = downbeats
+        .iter()
+        .map(|&frame| frame as f64 / fps)
+        .filter(|&t| t < duration_sec)
+        .collect();
+    if edges.last().is_some_and(|&t| duration_sec - t >= half_bar) {
+        edges.push(duration_sec);
+    }
+    if edges.first().is_some_and(|&t| t >= half_bar) {
+        edges.insert(0, 0.0);
+    }
+    edges
+}
+
+/// Similarity of every bar to the next `KERNEL_BANDS` bars: entry `[i][k]` is
+/// that of bars `i` and `i + k + 1`, 0 past the last bar.
+///
+/// The scale needs the spread of the distances over all pairs, so the whole
+/// matrix is computed, but in blocks, and only the near bands are kept.
+/// `None` when the distances have no spread.
+fn bar_similarity(
+    log_mel: ArrayView2<Float>,
+    edges: &[f64],
+    fps: f64,
+) -> Option<Vec<[f64; KERNEL_BANDS]>> {
+    let n = edges.len() - 1;
+    let (n_mels, n_frames) = log_mel.dim();
+    let dim = n_mels * BAR_SAMPLES;
+
+    let mut vectors = vec![0.0_f32; n * dim];
+    vectors
+        .par_chunks_mut(dim)
+        .zip(edges.par_windows(2))
+        .for_each(|(vector, edge)| {
+            let frames: [usize; BAR_SAMPLES] = std::array::from_fn(|k| {
+                let t = edge[0] + (edge[1] - edge[0]) * k as f64 / BAR_SAMPLES as f64;
+                ((t * fps).round_ties_even() as usize).min(n_frames - 1)
+            });
+            for (band, row) in vector.chunks_exact_mut(BAR_SAMPLES).zip(log_mel.rows()) {
+                for (v, &f) in band.iter_mut().zip(&frames) {
+                    *v = row[f];
+                }
+            }
+            let energy: f64 = vector.iter().map(|&v| v as f64 * v as f64).sum();
+            let norm = (energy.sqrt() as Float).max(1e-10);
+            vector.iter_mut().for_each(|v| *v /= norm);
+        });
+    let vectors = ArrayView2::from_shape((n, dim), &vectors).expect("one vector per bar");
+
+    // Squared distances of the near bands, and the sums over all pairs. The
+    // blocks are added up in order: the result does not depend on the threads.
+    let mut near = vec![[0.0_f64; KERNEL_BANDS]; n];
+    let sums: Vec<(f64, f64)> = near
+        .par_chunks_mut(DISTANCE_BLOCK)
+        .enumerate()
+        .map(|(block, near)| {
+            let first = block * DISTANCE_BLOCK;
+            let products = vectors
+                .slice(s![first..first + near.len(), ..])
+                .dot(&vectors.slice(s![first.., ..]).t());
+            let (mut sum, mut sum_sq) = (0.0, 0.0);
+            for (i, row) in products.rows().into_iter().enumerate() {
+                for (k, &dot) in row.iter().skip(i + 1).enumerate() {
+                    let d2 = (2.0 - 2.0 * dot as f64).max(0.0);
+                    sum += d2.sqrt();
+                    sum_sq += d2;
+                    if k < KERNEL_BANDS {
+                        near[i][k] = d2;
+                    }
+                }
+            }
+            (sum, sum_sq)
+        })
+        .collect();
+    let pairs = (n * (n - 1) / 2) as f64;
+    let mean = sums.iter().map(|s| s.0).sum::<f64>() / pairs;
+    let variance = sums.iter().map(|s| s.1).sum::<f64>() / pairs - mean * mean;
+    if variance <= 0.0 {
+        return None;
+    }
+    let std = variance.sqrt();
+
+    for (i, row) in near.iter_mut().enumerate() {
+        for (k, v) in row.iter_mut().enumerate() {
+            *v = if i + k + 1 < n {
+                (-*v / (2.0 * std)).exp()
+            } else {
+                0.0
+            };
+        }
+    }
+    Some(near)
+}
+
+/// Length penalty of a segment, "modulo 8" in the paper.
+fn length_penalty(bars: usize) -> f64 {
+    if bars == 8 {
+        0.0
+    } else if bars.is_multiple_of(4) {
+        0.25
+    } else if bars.is_multiple_of(2) {
+        0.5
+    } else {
+        1.0
+    }
+}
+
+/// First bar of every segment of the best segmentation, from the similarities
+/// of [`bar_similarity`].
+fn block_matching(similarity: &[[f64; KERNEL_BANDS]]) -> Vec<usize> {
+    let n = similarity.len();
+    // scores[a][p - 1]: bars a..a + p, divided by p. Lengths past the end stay 0
+    // and are never read.
+    let scores: Vec<[f64; MAX_SEGMENT_BARS]> = (0..n)
+        .map(|a| {
+            let mut row = [0.0; MAX_SEGMENT_BARS];
+            let mut sum = 0.0;
+            for p in 1..=MAX_SEGMENT_BARS.min(n - a) {
+                let last = a + p - 1;
+                for k in 0..KERNEL_BANDS.min(p - 1) {
+                    sum += 2.0 * similarity[last - k - 1][k];
+                }
+                row[p - 1] = sum / p as f64;
+            }
+            row
+        })
+        .collect();
+    // The unit of the penalty: the best 8-bar segment, per bar.
+    let unit = scores
+        .iter()
+        .take((n + 1).saturating_sub(8))
+        .map(|row| row[7])
+        .fold(0.0, f64::max)
+        / 8.0;
+
+    // best[e], start[e]: the best segmentation of the first e bars and where its
+    // last segment starts.
+    let mut best = vec![0.0_f64; n + 1];
+    let mut start = vec![0usize; n + 1];
+    for e in 1..=n {
+        best[e] = f64::NEG_INFINITY;
+        // Longest first with a strict comparison: a tie keeps the longest segment.
+        for p in (1..=MAX_SEGMENT_BARS.min(e)).rev() {
+            let a = e - p;
+            let total = best[a] + scores[a][p - 1] - PENALTY_WEIGHT * length_penalty(p) * unit;
+            if total > best[e] {
+                best[e] = total;
+                start[e] = a;
+            }
+        }
+    }
+
+    let mut starts = Vec::new();
+    let mut e = n;
+    while e > 0 {
+        e = start[e];
+        starts.push(e);
+    }
+    starts.reverse();
+    starts
 }
 
 /// Mean descriptor across all windows (per dimension).
@@ -652,10 +897,77 @@ mod tests {
             &s.bw,
             s.s_db.view(),
             s.dct.view(),
+            s.s_db.view(),
+            &[],
             &s.onsets,
             s.fps,
             s.dur,
         )
+    }
+
+    // Contrasting blocks come back as they are. (A uniform block of 12 or 16 bars
+    // does not: with the 7-band kernel 8 + 4 and 8 + 8 score higher, a property
+    // of the method.)
+    #[test]
+    fn test_block_matching_returns_contrasting_blocks() {
+        let label = |bar: usize| [8, 14, 22].iter().filter(|&&end| bar >= end).count();
+        let similarity: Vec<[f64; KERNEL_BANDS]> = (0..22)
+            .map(|i| std::array::from_fn(|k| f64::from(u8::from(label(i) == label(i + k + 1)))))
+            .collect();
+        assert_eq!(block_matching(&similarity), [0, 8, 14]);
+        // Without any similarity every segmentation scores 0: the tie goes to the
+        // longest segment, counted from the end.
+        assert_eq!(block_matching(&[[0.0; KERNEL_BANDS]; 40]), [0, 8]);
+    }
+
+    // Sections of 8, 6 and 8 bars with the first downbeat late enough for a bar
+    // of its own before it: the boundaries are downbeats, although the last one
+    // is too close to its neighbour for the novelty fallback's spacing.
+    #[test]
+    fn test_boundaries_are_bar_starts() {
+        let fps = 43.0;
+        let (n_mels, bar, lead) = (16, 43, 30);
+        let sections = [8, 6, 8];
+        let n_frames = lead + 22 * bar + 10;
+        let downbeats: Vec<usize> = (0..=22).map(|b| lead + b * bar).collect();
+        let section = |t: usize| match t.saturating_sub(lead) / bar {
+            b if b < sections[0] => 0,
+            b if b < sections[0] + sections[1] => 1,
+            _ => 2,
+        };
+        // Each section fills its own five mel bands.
+        let power = Array2::from_shape_fn((n_mels, n_frames), |(m, t)| {
+            if m / 5 == section(t) {
+                100.0
+            } else {
+                0.01
+            }
+        });
+        let s_db = power.mapv(|p: Float| 10.0 * p.log10());
+        let log_mel = power.mapv(Float::ln_1p);
+        let dct = synth_low_high_low().dct;
+        let dur = n_frames as Float / fps;
+        let r = analyze_structure(
+            &vec![0.2; n_frames],
+            &vec![1500.0; n_frames],
+            &[],
+            s_db.view(),
+            dct.view(),
+            log_mel.view(),
+            &downbeats,
+            &[],
+            fps,
+            dur,
+        );
+        let starts: Vec<Float> = r.segments.iter().map(|seg| seg.start_sec).collect();
+        let sec = |b: usize| downbeats[b] as Float / fps;
+        assert_eq!(starts.len(), 3, "{starts:?}");
+        assert_eq!(starts[0], 0.0);
+        assert!((starts[1] - sec(8)).abs() < 1e-5 && (starts[2] - sec(14)).abs() < 1e-5);
+        assert_eq!(r.segments[2].end_sec, dur);
+        for w in r.segments.windows(2) {
+            assert_eq!(w[0].end_sec, w[1].start_sec);
+        }
     }
 
     #[test]
@@ -790,7 +1102,19 @@ mod tests {
                 .cos()
         });
         let dur = n_frames as Float / fps;
-        let r = analyze_structure(&rms, &cent, &bw, s_db.view(), dct.view(), &[], fps, dur);
+        let downbeats: Vec<usize> = (0..n_frames).step_by(86).collect();
+        let r = analyze_structure(
+            &rms,
+            &cent,
+            &bw,
+            s_db.view(),
+            dct.view(),
+            s_db.view(),
+            &downbeats,
+            &[],
+            fps,
+            dur,
+        );
         assert!(
             r.segments.len() <= 1,
             "constant signal should not be split, got {} segments",
@@ -810,7 +1134,18 @@ mod tests {
         let s_db = Array2::<Float>::from_elem((n_mels, n_frames), -30.0);
         let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| 0.1 * (k + m) as Float);
         let dur = n_frames as Float / fps;
-        let r = analyze_structure(&rms, &cent, &bw, s_db.view(), dct.view(), &[], fps, dur);
+        let r = analyze_structure(
+            &rms,
+            &cent,
+            &bw,
+            s_db.view(),
+            dct.view(),
+            s_db.view(),
+            &[],
+            &[],
+            fps,
+            dur,
+        );
         assert!(!r.energy_curve.is_empty());
         assert_eq!(r.segments.len(), 1);
         assert!(r.energy_level >= 1 && r.energy_level <= 10);
@@ -827,7 +1162,18 @@ mod tests {
         let s_db = Array2::<Float>::from_elem((n_mels, n_frames), -80.0);
         let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| 0.1 * (k + m) as Float);
         let dur = n_frames as Float / fps;
-        let r = analyze_structure(&rms, &cent, &bw, s_db.view(), dct.view(), &[], fps, dur);
+        let r = analyze_structure(
+            &rms,
+            &cent,
+            &bw,
+            s_db.view(),
+            dct.view(),
+            s_db.view(),
+            &[],
+            &[],
+            fps,
+            dur,
+        );
         assert!(r.segments.len() <= 1);
         assert_eq!(r.energy_level, 1, "silence should be level 1");
         assert!(r.intro_end_sec < r.outro_start_sec);

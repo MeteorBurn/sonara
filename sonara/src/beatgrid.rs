@@ -55,7 +55,7 @@ pub struct BeatGrid {
 }
 
 /// Median of a slice of `Float`s. Returns `0.0` for an empty slice.
-fn median(values: &[Float]) -> Float {
+pub(crate) fn median(values: &[Float]) -> Float {
     if values.is_empty() {
         return 0.0;
     }

@@ -422,6 +422,41 @@ fn test_structure_is_opt_in() {
     assert!((1..=10).contains(&lvl));
 }
 
+// `segments` sit on the bars of the grid whether or not the grid or the meter is
+// requested, and asking for the structure alone does not report the grid.
+#[test]
+fn segments_follow_the_bar_grid_whatever_is_requested() {
+    // Bars 8..14 of 22 carry a tone, so the block matching has sections to find.
+    let sr = 22050u32;
+    let mut y = four_on_the_floor(sr, 128.0, 22);
+    let bar = 4.0 * 60.0 / 128.0 * sr as Float;
+    for i in (8.0 * bar) as usize..(14.0 * bar) as usize {
+        y[i] += 0.3 * (2.0 * PI * 1000.0 * i as Float / sr as Float).sin();
+    }
+    let alone = analyze_signal(y.view(), sr, &structure_config()).unwrap();
+    assert!(alone.downbeats.is_none());
+    assert!(alone.grid_offset_sec.is_none() && alone.grid_stability.is_none());
+    assert!(alone.time_signature.is_none());
+
+    let with_grid =
+        analyze_signal(y.view(), sr, &feature_config(&["structure", "beatgrid"])).unwrap();
+    let with_meter =
+        analyze_signal(y.view(), sr, &feature_config(&["structure", "time_signature"])).unwrap();
+    assert_eq!(alone.segments, with_grid.segments);
+    assert_eq!(alone.segments, with_meter.segments);
+
+    let segments = alone.segments.unwrap();
+    assert!(segments.len() >= 3, "{segments:?}");
+    let fps = sr as Float / HOP_LENGTH as Float;
+    let bars = with_grid.downbeats.unwrap();
+    for seg in &segments[1..] {
+        assert!(
+            bars.contains(&((seg.start_sec * fps).round() as usize)),
+            "{seg:?} does not start on a bar of {bars:?}"
+        );
+    }
+}
+
 #[test]
 fn test_structure_pipeline_known_shape() {
     // Synthetic audio with known structure:

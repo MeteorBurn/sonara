@@ -108,7 +108,7 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [native_dynamics.rs](../../sonara/src/native_dynamics.rs) | Громкость по BS.1770 / EBU R128 по каналам, пик по отсчётам, крест-фактор, огибающая | [Признаки](descriptors-models.md) |
 | [loudness_ext.rs](../../sonara/src/loudness_ext.rs) | True peak одного канала, gain | [Признаки](descriptors-models.md) |
 | [mood.rs](../../sonara/src/mood.rs) | Приватная реализация эвристик настроения, экспорт через perceptual | [Признаки](descriptors-models.md) |
-| [structure.rs](../../sonara/src/structure.rs) | Кривая энергии, novelty-сегментация, intro/outro | [Структура](descriptors-models.md) |
+| [structure.rs](../../sonara/src/structure.rs) | Кривая энергии, секции по тактам (CBM; запасная — новизна Фута), intro/outro | [Структура](descriptors-models.md) |
 | [similarity.rs](../../sonara/src/similarity.rs) | 48-мерный вектор, профили весов, расстояние и similarity | [Сходство](descriptors-models.md) |
 | [fingerprint.rs](../../sonara/src/fingerprint.rs) | Акустический отпечаток, сериализация и сопоставление записей | [Сходство](descriptors-models.md) |
 | [vocal.rs](../../sonara/src/vocal.rs) | Вокальность: действующая контрастная формула `vocalness_heuristic_v2` и историческая mel-эвристика v1 | [Вокальность](descriptors-models.md) |
