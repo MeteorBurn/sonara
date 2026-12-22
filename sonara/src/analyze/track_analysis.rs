@@ -55,8 +55,8 @@ use crate::types::Float;
 /// `chord_change_rate` and `predominant_chord` differ, and with the change
 /// rate dimension 42 of `embedding`. `downbeats` use a 3-beat bar where the
 /// meter reads "3/4", requested or not, and a 4-beat bar otherwise. `segments`
-/// are cut on those bars, and `intro_end_sec` / `outro_start_sec` snap to the
-/// new boundaries. `loudness_lufs` no longer reads long signals as
+/// are cut on those bars, and `intro_end_sec` / `outro_start_sec` are the strong
+/// ones among them where the main part enters and ends. `loudness_lufs` no longer reads long signals as
 /// quieter (the mean square is summed in f64): stored values are low by a few
 /// hundredths of a dB on a track and by about a dB on an hour-long mix, and
 /// `replaygain_db` and dimension 39 of `embedding` follow. `spectral_flatness_*`
@@ -555,9 +555,10 @@ pub struct TrackAnalysis {
     pub energy_curve_hop_sec: Option<Float>,
     /// Contiguous structural sections covering the track. See [`SegmentEvent`].
     pub segments: Option<Vec<SegmentEvent>>,
-    /// End of the initial low-energy / pre-first-drop region (seconds).
+    /// Where the main part enters, kick and bass in full, in seconds from the start
+    /// of the file; 0 without an intro.
     pub intro_end_sec: Option<Float>,
-    /// Start of the final fade / low-energy region (seconds).
+    /// Where the main part ends for good, in seconds; the duration without an outro.
     pub outro_start_sec: Option<Float>,
     /// Coarse 1-10 energy level derived from mean energy.
     pub energy_level: Option<u8>,

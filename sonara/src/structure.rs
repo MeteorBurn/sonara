@@ -82,15 +82,21 @@
 //! A constant or silent track yields a single whole-track segment, whichever
 //! method would apply.
 //!
-//! ## Intro / outro (heuristic)
+//! ## Intro / outro
 //!
-//! Honestly a heuristic, not a trained model. We take the 10th and 90th
-//! percentiles of the energy curve and set `thresh = p10 + 0.5·(p90 - p10)`.
-//! `intro_end_sec` is the first window that reaches `thresh` (the end of the
-//! initial low-energy / pre-first-drop region); `outro_start_sec` is just after
-//! the last window that reaches it (the start of the final fade). Each is
-//! snapped to a nearby segment boundary (within `SNAP_SEC`) when one exists, for
-//! cleaner alignment. A flat track gives `intro_end = 0`, `outro_start = duration`.
+//! The intro ends where the main part enters with kick and bass in full; the
+//! outro starts where it ends. Only boundaries with a strength of at least
+//! `STRONG_BOUNDARY` = 0.3 count, which joins the sections between them into large
+//! parts. A part is a main part when its mean power below `LOW_BAND_MAX_HZ` =
+//! 150 Hz (Peeters & Papadopoulos 2011) is above the track's mean: the core
+//! rule of Automix (the code of Zehren et al., `CoreFinder`), in the band of the
+//! kick and the bass.
+//!
+//! `intro_end_sec` is the first strong boundary with a main part after it that has
+//! more low power than the part before. `outro_start_sec` is the last one after it
+//! with a main part before it that has more low power than the part after.
+//! Without such a boundary, as with fewer than `MIN_BARS` bars, there is no intro
+//! (0) or no outro (the duration). Silence in the file counts as part of them.
 //!
 //! ## Energy level (1-10)
 //!
@@ -103,7 +109,7 @@
 //! stretched across the full 1-10 range so tracks actually spread out. The
 //! mapping is monotonic: a louder/brighter track never gets a lower level.
 
-use ndarray::{s, ArrayView2};
+use ndarray::{s, ArrayView2, Axis};
 use rayon::prelude::*;
 
 use crate::feature::mfcc::N_MFCC;
@@ -132,6 +138,13 @@ const NOVELTY_HALF_BARS: usize = 4;
 /// Bars per block of the distance matrix; bounds the memory of one thread.
 const DISTANCE_BLOCK: usize = 64;
 
+// ---- Intro / outro ----
+/// Smallest strength of a boundary between large parts: the peak threshold of
+/// Automix (the code of Zehren et al.), a share of the track's largest novelty.
+const STRONG_BOUNDARY: Float = 0.3;
+/// Upper edge of the kick and bass band (Peeters & Papadopoulos 2011).
+pub(crate) const LOW_BAND_MAX_HZ: Float = 150.0;
+
 // ---- Segmentation: novelty fallback ----
 /// Checkerboard kernel half-width (seconds) — the novelty "look-around".
 const KERNEL_SEC: Float = 4.0;
@@ -139,8 +152,6 @@ const KERNEL_SEC: Float = 4.0;
 const MIN_SEGMENT_SEC: Float = 8.0;
 /// Maximum number of interior novelty boundaries (→ at most this + 1 segments).
 const MAX_BOUNDARIES: usize = 11;
-/// Snap intro/outro to a segment boundary within this distance (seconds).
-const SNAP_SEC: Float = 5.0;
 /// Novelty peak threshold: `mean + this·std` of the normalised novelty curve.
 /// Calibrated on a real commercial library (60-track random sample): at 0.5
 /// the MAX_BOUNDARIES cap bound on most 3-4 minute pop tracks (median 12
@@ -177,9 +188,10 @@ pub struct StructureResult {
     pub energy_curve_hop_sec: Float,
     /// Contiguous sections covering the track. See [`SegmentEvent`].
     pub segments: Vec<SegmentEvent>,
-    /// End of the initial low-energy / pre-first-drop region (seconds).
+    /// Where the main part enters, kick and bass in full (seconds); 0 without an
+    /// intro.
     pub intro_end_sec: Float,
-    /// Start of the final fade / low-energy region (seconds).
+    /// Where the main part ends for good (seconds); the duration without an outro.
     pub outro_start_sec: Float,
     /// Coarse 1-10 energy level derived from mean energy.
     pub energy_level: u8,
@@ -201,7 +213,8 @@ pub fn energy_level_from_energy(e: Float) -> u8 {
 /// `bandwidths` may be empty if not available (treated as 0). `s_db` is the mel
 /// dB spectrogram `(n_mels, n_frames)`; `dct_matrix` is `(N_MFCC, n_mels)`.
 /// `log_mel` is `ln(1 + P)` of the mel power, shaped like `s_db`, and
-/// `downbeats` are the bar starts in frame units, ascending.
+/// `downbeats` are the bar starts in frame units, ascending. The first `low_bands`
+/// mel bands are those below 150 Hz.
 /// `onset_frames` are onset positions in frame units. `fps` is frames/second
 /// (`sr / hop_length`).
 #[allow(clippy::too_many_arguments)]
@@ -212,6 +225,7 @@ pub fn analyze_structure(
     s_db: ArrayView2<Float>,
     dct_matrix: ArrayView2<Float>,
     log_mel: ArrayView2<Float>,
+    low_bands: usize,
     downbeats: &[usize],
     onset_frames: &[usize],
     fps: Float,
@@ -346,14 +360,12 @@ pub fn analyze_structure(
         });
     }
 
-    // ---- Intro / outro heuristic ----
-    let (intro_end_sec, outro_start_sec) = intro_outro(
-        &energy_curve,
-        &win_start_sec,
-        &segments,
-        duration_sec,
-        hop_sec,
-    );
+    let low_power: Vec<f64> = log_mel
+        .slice(s![..low_bands, ..])
+        .axis_iter(Axis(1))
+        .map(|bands| bands.iter().map(|&v| f64::from(v).exp_m1()).sum())
+        .collect();
+    let (intro_end_sec, outro_start_sec) = intro_outro(&segments, &low_power, fps, duration_sec);
 
     StructureResult {
         energy_curve,
@@ -778,73 +790,35 @@ fn segment_mean_energy(
     }
 }
 
-/// Percentile of a slice (linear, unsorted input).
-fn percentile(values: &[Float], p: Float) -> Float {
-    if values.is_empty() {
-        return 0.0;
-    }
-    let mut v = values.to_vec();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let idx = ((p / 100.0) * (v.len() - 1) as Float).round() as usize;
-    v[idx.min(v.len() - 1)]
-}
-
-/// Derive intro end / outro start from the energy curve, snapped to boundaries.
+/// Where the main part enters and where it ends (seconds): see "Intro / outro" in
+/// the module docs. `low_power` is the power below [`LOW_BAND_MAX_HZ`] per frame.
 fn intro_outro(
-    energy_curve: &[Float],
-    win_start_sec: &[Float],
     segments: &[SegmentEvent],
+    low_power: &[f64],
+    fps: Float,
     duration_sec: Float,
-    hop_sec: Float,
 ) -> (Float, Float) {
-    let n = energy_curve.len();
-    if n == 0 {
-        return (0.0, duration_sec);
-    }
-    let p10 = percentile(energy_curve, 10.0);
-    let p90 = percentile(energy_curve, 90.0);
-    let thresh = p10 + 0.5 * (p90 - p10);
+    let strong = |seg: &&SegmentEvent| seg.strength.is_some_and(|v| v >= STRONG_BOUNDARY);
+    let boundaries: Vec<Float> = segments.iter().filter(strong).map(|seg| seg.start_sec).collect();
 
-    // First window reaching the threshold.
-    let mut intro_end = 0.0;
-    for w in 0..n {
-        if energy_curve[w] >= thresh {
-            intro_end = win_start_sec[w];
-            break;
-        }
-    }
-    // Just after the last window reaching the threshold.
-    let mut outro_start = duration_sec;
-    for w in (0..n).rev() {
-        if energy_curve[w] >= thresh {
-            outro_start = (win_start_sec[w] + hop_sec).min(duration_sec);
-            break;
-        }
-    }
+    let mean = |power: &[f64]| power.iter().sum::<f64>() / power.len().max(1) as f64;
+    let frame = |sec: Float| ((sec * fps).round() as usize).min(low_power.len());
+    let mut edges = vec![0];
+    edges.extend(boundaries.iter().map(|&sec| frame(sec)));
+    edges.push(low_power.len());
+    let parts: Vec<f64> = edges.windows(2).map(|w| mean(&low_power[w[0]..w[1]])).collect();
+    let track = mean(low_power);
 
-    // Snap to a nearby interior segment boundary for cleaner alignment.
-    let interior: Vec<Float> = segments.iter().skip(1).map(|s| s.start_sec).collect();
-    intro_end = snap(intro_end, &interior);
-    outro_start = snap(outro_start, &interior);
-
-    if !(intro_end < outro_start) {
-        return (0.0, duration_sec);
-    }
-    (intro_end.max(0.0), outro_start.min(duration_sec))
-}
-
-/// Snap `t` to the nearest value in `bounds` within `SNAP_SEC`, else return `t`.
-fn snap(t: Float, bounds: &[Float]) -> Float {
-    let mut best = t;
-    let mut best_d = SNAP_SEC;
-    for &b in bounds {
-        let d = (b - t).abs();
-        if d < best_d {
-            best_d = d;
-            best = b;
-        }
-    }
-    best
+    // Boundary `i` lies between parts `i` and `i + 1`.
+    let enters = |i: usize| parts[i + 1] > track && parts[i + 1] > parts[i];
+    let ends = |i: usize| parts[i] > track && parts[i] > parts[i + 1];
+    let intro = (0..boundaries.len()).find(|&i| enters(i));
+    let after_intro = intro.map_or(0, |i| i + 1);
+    let outro = (after_intro..boundaries.len()).rev().find(|&i| ends(i));
+    (
+        intro.map_or(0.0, |i| boundaries[i]),
+        outro.map_or(duration_sec, |i| boundaries[i]),
+    )
 }
 
 #[cfg(test)]
@@ -944,6 +918,7 @@ mod tests {
             s.s_db.view(),
             s.dct.view(),
             s.s_db.view(),
+            2,
             &[],
             &s.onsets,
             s.fps,
@@ -1022,6 +997,7 @@ mod tests {
             s_db.view(),
             dct.view(),
             log_mel.view(),
+            2,
             &downbeats,
             &[],
             fps,
@@ -1083,22 +1059,31 @@ mod tests {
         assert!(mid > late + 0.2, "mid {} should exceed late {}", mid, late);
     }
 
+    // Parts of 30 s; the boundaries at 30 s and 120 s are weak.
     #[test]
-    fn test_intro_outro_sane() {
-        let s = synth_low_high_low();
-        let r = run(&s);
-        // Intro ends somewhere in the first section, outro starts in the last.
-        assert!(
-            r.intro_end_sec > 10.0 && r.intro_end_sec < 45.0,
-            "intro_end {} unexpected",
-            r.intro_end_sec
-        );
-        assert!(
-            r.outro_start_sec > 80.0 && r.outro_start_sec < s.dur,
-            "outro_start {} unexpected",
-            r.outro_start_sec
-        );
-        assert!(r.intro_end_sec < r.outro_start_sec);
+    fn test_intro_and_outro_are_strong_boundaries_of_the_main_part() {
+        let part = |low: &[f64]| -> (Float, Float) {
+            let strength = [None, Some(0.1), Some(0.5), Some(1.0), Some(0.2), Some(0.3)];
+            let segments: Vec<SegmentEvent> = (0..6)
+                .map(|i| SegmentEvent {
+                    start_sec: i as Float * 30.0,
+                    end_sec: (i + 1) as Float * 30.0,
+                    energy: 0.5,
+                    strength: strength[i],
+                })
+                .collect();
+            let low_power: Vec<f64> = low.iter().flat_map(|&v| std::iter::repeat_n(v, 300)).collect();
+            intro_outro(&segments, &low_power, 10.0, 180.0)
+        };
+        // The kick alone, then the main part with a break in it, then the kick.
+        assert_eq!(part(&[1.0, 1.0, 9.0, 9.0, 9.0, 1.0]), (60.0, 150.0));
+        // The low end rises at a weak boundary: the next strong one counts.
+        assert_eq!(part(&[0.0, 9.0, 9.0, 9.0, 9.0, 1.0]), (60.0, 150.0));
+        // Main part from the first second to the last.
+        assert_eq!(part(&[5.0; 6]), (0.0, 180.0));
+        // An end before the entry is not the outro.
+        assert_eq!(part(&[9.0, 9.0, 1.0, 9.0, 9.0, 9.0]), (90.0, 180.0));
+        assert_eq!(intro_outro(&[], &[], 10.0, 0.0), (0.0, 0.0));
     }
 
     #[test]
@@ -1180,6 +1165,7 @@ mod tests {
             s_db.view(),
             dct.view(),
             s_db.view(),
+            2,
             &downbeats,
             &[],
             fps,
@@ -1211,6 +1197,7 @@ mod tests {
             s_db.view(),
             dct.view(),
             s_db.view(),
+            2,
             &[],
             &[],
             fps,
@@ -1239,6 +1226,7 @@ mod tests {
             s_db.view(),
             dct.view(),
             s_db.view(),
+            2,
             &[],
             &[],
             fps,

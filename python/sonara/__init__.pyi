@@ -335,8 +335,8 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #                                      # the track; cut on bar starts (with
 #                                      # fewer than 16 bars, on timbre changes);
 #                                      # "strength": change at its start, 0-1 or None
-#   intro_end_sec:        float        # end of intro / pre-first-drop region
-#   outro_start_sec:      float        # start of outro / final fade
+#   intro_end_sec:        float        # main part enters (kick and bass); 0 without an intro
+#   outro_start_sec:      float        # main part ends; the duration without an outro
 #   energy_level:         int          # coarse 1-10 level
 
 # --- measured on the channels: loudness / native_dynamics / amplitude_envelope ---

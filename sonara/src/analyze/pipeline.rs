@@ -697,6 +697,11 @@ pub(crate) fn analyze_signal_inner(
                 s_db.view(),
                 tables.dct_matrix.view(),
                 log_mel.view(),
+                crate::onset::mel_bins_below(
+                    sr,
+                    log_mel.nrows(),
+                    crate::structure::LOW_BAND_MAX_HZ,
+                ),
                 &bar_starts.downbeats,
                 &onset_frames,
                 fps,

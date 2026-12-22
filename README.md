@@ -517,8 +517,8 @@ r = sonara.analyze_file("track.mp3", features=["structure"])
 r['energy_level']          # Coarse intensity, 1-10 (spread across the range)
 r['energy_curve']          # Per-window perceptual energy, 0-1
 r['energy_curve_hop_sec']  # Seconds between curve samples (map index -> time)
-r['intro_end_sec']         # End of the intro / pre-first-drop region
-r['outro_start_sec']       # Start of the outro / final fade
+r['intro_end_sec']         # Where the main part enters, kick and bass in full; 0 without an intro
+r['outro_start_sec']       # Where the main part ends for good; the duration without an outro
 
 for seg in r['segments']:  # Contiguous sections covering the whole track
     print(f"{seg['start_sec']:6.1f} - {seg['end_sec']:6.1f}s  "
@@ -569,9 +569,18 @@ fewer than 16 bars the boundaries use classical self-similarity novelty (Foote)
 instead: a per-window timbral descriptor (mean MFCC)
 builds a cosine self-similarity matrix, a Gaussian-tapered checkerboard kernel
 is slid down its diagonal to produce a novelty curve, and adaptive peak-picking
-(min 8 s spacing) yields the cuts. Intro/outro is an honest heuristic based on
-where the energy curve crosses the midpoint between its 10th and 90th
-percentiles, snapped to a nearby boundary. `energy_level` stretches the observed
+(min 8 s spacing) yields the cuts.
+
+The intro ends where the main part enters: the first cut with a `strength` of 0.3
+or more after which the power below 150 Hz (kick and bass) is above the track's
+mean and higher than before the cut. The outro starts at the last such cut where
+that low end falls again. Without one there is no intro (`0`) or no outro (the
+duration), as on tracks with fewer than 16 bars. Times count from the start of
+the file, so silence at the edges is part of the intro or outro (the opt-in
+`silence` feature measures it). It is an estimate for electronic music: against
+Rekordbox on 352 club tracks kept for this check the entry was right to a bar on
+43% and the end on 41%. On a track with the full beat from the first second it can name a later
+return of the bass. `energy_level` stretches the observed
 0.25-0.60 mean-energy band (measured over a large commercial library) across 1-10 so real music spreads out instead of
 clustering at 5-6.
 

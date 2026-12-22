@@ -83,11 +83,16 @@ All notable changes to sonara are documented in this file.
   grid, chosen by the CBM segmentation (Marmoret, Cohen & Bimbot, TISMIR 2023)
   with the authors' constants, on the log mel spectrum of every bar. The
   sections are phrase-sized and their number is not capped. Tracks with fewer
-  than 16 bars keep the Foote novelty boundaries. `intro_end_sec` and
-  `outro_start_sec` snap to the new boundaries. `features=["structure"]` now
+  than 16 bars keep the Foote novelty boundaries. `features=["structure"]` now
   computes the beat grid and the meter internally and does not return them. In
   Rust, `structure::analyze_structure` takes the `ln(1 + P)` mel power and the
   downbeat frames as two more arguments.
+- **`intro_end_sec` and `outro_start_sec` follow the main part.** They are the
+  section boundaries with a strength of 0.3 or more where the power below 150 Hz
+  rises above the track's mean for the first time and falls for the last, `0` and
+  the duration when there is none. They were the points where the energy curve
+  crossed the middle of its range. In Rust, `structure::analyze_structure` takes
+  the number of mel bands below 150 Hz as one more argument.
 - **`full` mode computes every registered feature**, the opt-in ones included;
   `compact` and `playlist` leave the opt-in ones out. `rhythm_levels` is part
   of `playlist` and `full`. A `features=[...]` list still replaces the mode.

@@ -4114,10 +4114,10 @@ TrackAnalysis {
         ],
     ),
     intro_end_sec: Some(
-        2.9953742,
+        18.459864,
     ),
     outro_start_sec: Some(
-        33.715374,
+        34.0,
     ),
     energy_level: Some(
         2,
