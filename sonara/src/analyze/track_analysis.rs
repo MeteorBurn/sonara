@@ -151,7 +151,8 @@ pub struct TrackAnalysis {
     pub bpm_candidates: Vec<(Float, Float)>,
     /// Beat positions as main-pass frame indices; seconds =
     /// `frame * provenance.hop_length / provenance.sample_rate`
-    /// (or use [`TrackAnalysis::beats_sec`]).
+    /// (or use [`TrackAnalysis::beats_sec`]). At a constant integer tempo they are
+    /// the points of one grid at `bpm`.
     pub beats: Vec<usize>,
     /// Onset positions as main-pass frame indices (see `beats` for the
     /// frame→seconds convention, or [`TrackAnalysis::onsets_sec`]).

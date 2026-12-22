@@ -121,7 +121,6 @@ const POLYMETRIC_RATIO_TOLERANCE: Float = 0.02;
 ///   deviates from it by more than 5%.
 /// - `tempo_raw`: the same tempo *before* optional BPM-range alignment, at the
 ///   octave of the chosen ACF lag.
-/// - `steady`: the beats keep one tempo over the whole track.
 /// - `candidates`: the strongest ACF tempo candidates as `(bpm, score)` pairs,
 ///   sorted by score descending.
 #[derive(Debug, Clone)]
@@ -131,10 +130,6 @@ pub struct TempoEstimate {
     pub tempo: Float,
     /// The same tempo in BPM before optional BPM-range alignment.
     pub tempo_raw: Float,
-    /// Whether the strong beats of the whole track stay on one constant grid at an
-    /// integer tempo. `false` also when that is not established, as for a steady
-    /// fractional tempo.
-    pub steady: bool,
     /// Strongest `(bpm, score)` candidates, sorted by score descending.
     pub candidates: Vec<(Float, Float)>,
 }
@@ -145,7 +140,6 @@ impl TempoEstimate {
         Self {
             tempo,
             tempo_raw: tempo,
-            steady: false,
             candidates: Vec::new(),
         }
     }
@@ -230,7 +224,8 @@ pub fn beat_track_with_bpm_range(
 /// stays as the fallback when fewer than 17 beats are tracked or the beat
 /// period deviates from it by more than 5%. A steady track whose strong beats
 /// stay on one constant grid that also fits the nearest integer tempo reports
-/// that integer. The candidates do not depend on the level choice.
+/// that integer, and its beats are laid on that grid over their whole extent.
+/// The candidates do not depend on the level choice.
 ///
 /// The beats are tracked on the same broadband onset envelope; see
 /// [`beat_track_detailed_with_dp_envelope`] for a separate tracking envelope.
@@ -302,8 +297,9 @@ pub fn beat_track_detailed_with_dp_envelope(
 /// set, the beats a call without a BPM range would return (bit-identical to
 /// one). `tempo_raw` is that call's tempo. The aggression lane reads both, so
 /// its rhythm component does not move with the caller's display range. The
-/// last value is the sub-frame positions of the returned beats
-/// ([`refine_beats`]).
+/// last value is the sub-frame positions of the beats as tracked
+/// ([`refine_beats`]), before a steady track's beats are laid on one grid: how
+/// evenly a track keeps time is measured on them.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn beat_track_with_range_free_beats(
     y: Option<ArrayView1<Float>>,
@@ -410,12 +406,11 @@ pub(crate) fn beat_track_with_range_free_beats(
         }
         let (beats, local_score) = track(frames_per_beat);
         let (times, strength) = refine_beats(&beats, local_score.view());
-        if let Some((tempo, tempo_raw, steady)) =
+        if let Some((tempo, tempo_raw, _)) =
             beat_period_tempo(&times, &strength, start_bpm, 1.0, frame_rate, bpm_min, bpm_max)?
         {
             estimate.tempo = tempo;
             estimate.tempo_raw = tempo_raw;
-            estimate.steady = steady;
         }
         // Tracked at start_bpm whatever the range: the range-free beats are these.
         let range_free = range_free_beats.then(|| beats.clone());
@@ -456,7 +451,6 @@ pub(crate) fn beat_track_with_range_free_beats(
                 let estimate = TempoEstimate {
                     tempo: align_tempo_to_bpm_range(refined, bpm_min, bpm_max)?.clamp(30.0, 320.0),
                     tempo_raw: refined.clamp(30.0, 320.0),
-                    steady: false,
                     candidates,
                 };
                 return Ok((estimate, vec![], range_free_beats.then(Vec::new), vec![]));
@@ -530,7 +524,7 @@ pub(crate) fn beat_track_with_range_free_beats(
 
     // The beats of the chosen level as the caller's range folds it: retracked
     // only when that changes the integer beat period.
-    let beats_at = |frames_per_beat: usize| {
+    let beats_at = |frames_per_beat: usize, tempo: Float| {
         if frames_per_beat == 0 {
             return (vec![], vec![]);
         }
@@ -542,10 +536,14 @@ pub(crate) fn beat_track_with_range_free_beats(
             (beats, times)
         };
         let local_score = beat_local_score(track_norm.view(), frames_per_beat);
-        respace_carried_beats(beats, times, local_score.view())
+        let (beats, times) = respace_carried_beats(beats, times, local_score.view());
+        let on_grid = steady
+            .then(|| one_grid(&times, 60.0 * frame_rate as f64 / tempo as f64, local_score.len()))
+            .flatten();
+        (on_grid.unwrap_or(beats), times)
     };
     let frames_per_beat = frames_per_beat_of(acf_tempo);
-    let (beats, positions) = beats_at(frames_per_beat);
+    let (beats, positions) = beats_at(frames_per_beat, tempo);
     // The same level's beats as a call without a range tracks them (`raw` is
     // `acf_tempo` unfolded); the level choice itself never depends on the range.
     let range_free_beats = range_free_beats.then(|| {
@@ -553,7 +551,7 @@ pub(crate) fn beat_track_with_range_free_beats(
         if raw_frames_per_beat == frames_per_beat {
             beats.clone()
         } else {
-            beats_at(raw_frames_per_beat).0
+            beats_at(raw_frames_per_beat, tempo_raw).0
         }
     });
 
@@ -561,7 +559,6 @@ pub(crate) fn beat_track_with_range_free_beats(
         TempoEstimate {
             tempo,
             tempo_raw,
-            steady,
             candidates,
         },
         beats,
@@ -626,6 +623,37 @@ fn respace_carried_beats(
         .map(|&t| (t.round().max(0.0) as usize).min(n_frames - 1))
         .collect();
     (frames, out)
+}
+
+/// The beats of a steady track on one constant grid of `period` frames, from the
+/// first tracked beat to the last.
+///
+/// Through a breakdown the tracker can stay off the beat for many bars. When the
+/// tempo is known to be constant, the grid says where those beats are; its phase
+/// is the circular mean of all the tracked `positions`. `None` for beats on
+/// another tempo level than `period`.
+fn one_grid(positions: &[f64], period: f64, n_frames: usize) -> Option<Vec<usize>> {
+    let [first, .., last] = positions else {
+        return None;
+    };
+    let mean_interval = (last - first) / (positions.len() - 1) as f64 / period;
+    if !(0.5..1.5).contains(&mean_interval) {
+        return None;
+    }
+    let turn = std::f64::consts::TAU;
+    let (sin, cos) = positions.iter().fold((0.0f64, 0.0f64), |(s, c), &t| {
+        let (ts, tc) = (turn * t / period).sin_cos();
+        (s + ts, c + tc)
+    });
+    let phase = sin.atan2(cos) / turn;
+    let number = |t: f64| (t / period - phase).round() as i64;
+    Some(
+        (number(*first)..=number(*last))
+            .map(|n| ((n as f64 + phase) * period).round())
+            .filter(|&frame| frame >= 0.0 && frame < n_frames as f64)
+            .map(|frame| frame as usize)
+            .collect(),
+    )
 }
 
 /// One tempo level: an ACF lag, its tempo and the beats the DP tracks at that
@@ -718,7 +746,8 @@ fn refine_beats(beats: &[usize], local_score: ArrayView1<Float>) -> (Vec<f64>, V
 /// Tempo of the tracked beats from their period, when the beat-period
 /// consensus applies: `Some((tempo, tempo_raw, steady))`, with
 /// `tempo_raw = beat tempo × octave`, `tempo` its fold into the caller's range
-/// and `steady` as in [`TempoEstimate`].
+/// and `steady` whether the strong beats of the whole track stay on one constant
+/// grid at an integer tempo ([`integer_grid_tempo`]).
 ///
 /// `times` are the beats' sub-frame positions and `strength` their local
 /// scores ([`refine_beats`]). `level_tempo` is the ACF tempo the beats were
@@ -1783,6 +1812,25 @@ mod tests {
             var < 0.01,
             "steady tempo should have low variability, got {var}"
         );
+    }
+
+    #[test]
+    fn test_one_grid_carries_the_beats_through_a_breakdown() {
+        // 400 beats of 20.5 frames; for 120 of them the tracker sits half a beat
+        // off, and it loses one.
+        let on_beat = |i: usize| 7.0 + i as f64 * 20.5;
+        let tracked: Vec<f64> = (0..400)
+            .filter(|&i| i != 150)
+            .map(|i| if (100..220).contains(&i) { on_beat(i) + 10.0 } else { on_beat(i) })
+            .collect();
+        let beats = one_grid(&tracked, 20.5, 10_000).unwrap();
+        assert_eq!(beats.len(), 400);
+        // The beats off the grid pull its phase a little, never to the next beat.
+        assert!(beats.iter().enumerate().all(|(i, &b)| (b as f64 - on_beat(i)).abs() < 2.0));
+        // Nothing past the end of the track; no grid at another tempo level.
+        assert!(one_grid(&tracked, 20.5, 8000).unwrap().iter().all(|&b| b < 8000));
+        assert_eq!(one_grid(&tracked, 10.25, 10_000), None);
+        assert_eq!(one_grid(&[5.0], 20.5, 10_000), None);
     }
 
     #[test]

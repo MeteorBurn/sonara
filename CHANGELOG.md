@@ -61,12 +61,18 @@ All notable changes to sonara are documented in this file.
   different number, the beats between them are spaced evenly. `bpm` is
   unchanged; `beats`, `downbeats` and what follows them can differ on tracks
   with breakdowns.
+- **One grid for a steady track.** When the strong beats show a constant
+  integer tempo, `beats` are the points of one grid at that tempo, from the
+  first tracked beat to the last, at the mean phase of the tracked beats. The
+  tracker could stay off the beat through a whole breakdown. `bpm`,
+  `tempo_curve`, `tempo_variability` and `grid_stability` are unchanged; other
+  tracks keep the tracked beats.
 - **`downbeats` follow the sections, not the kick.** The bar phase is the
   beat offset within a 4-bar period where the music changes most: the whole
   mel spectrum, the chroma and the mel bands below 200 Hz and above 5 kHz each
   vote by Foote novelty of beat-synchronous means over an 8-bar window (Zehren,
   Alunno & Bientinesi 2020), and the offset with most votes wins (Automix's
-  aggregation). On a steady tempo bars are counted on one grid, so a beat lost
+  aggregation). Beats that hold one tempo are counted on one grid, so a beat lost
   or added in a breakdown does not shift the bars after it. Tracks with fewer
   than 8 bars of beats keep the kick-based choice. The bar is 3 beats long where
   the meter reads `"3/4"`, whether or not `time_signature` is requested, and 4

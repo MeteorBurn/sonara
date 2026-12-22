@@ -131,11 +131,14 @@ schema-7 values differ from a fresh run:
   on every track. The beat tracker follows the positive flux of `ln(1 + P)` of
   the mel power below 3.2 kHz instead of the flux of its dB copy (madmom's
   `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012). The tempo envelope and
-  `bpm_candidates` are unchanged.
+  `bpm_candidates` are unchanged. On a track at a constant integer tempo `beats`
+  are the points of one grid at `bpm`, from the first tracked beat to the last,
+  so a breakdown no longer moves them; `tempo_curve`, `tempo_variability` and
+  `grid_stability` are still measured on the beats as tracked.
 - `downbeats`. The bar phase is chosen where the music's sections change
   (novelty of beat-synchronous spectra over 4-bar periods) instead of by the
   kick, and the bar is 3 beats long where the meter reads `"3/4"`, whether or not
-  `time_signature` is requested, and 4 beats otherwise. On a steady tempo bars are counted
+  `time_signature` is requested, and 4 beats otherwise. Beats that hold one tempo are counted
   on one grid, so where the tracker lost or added a beat two neighbouring
   downbeats are not a bar of entries of `beats` apart: in 4/4 3 or 5, or 7 when
   the lost beat was the start of a bar, which then has no downbeat.
