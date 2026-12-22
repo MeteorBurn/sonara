@@ -132,8 +132,9 @@ schema-7 values differ from a fresh run:
   the mel power below 3.2 kHz instead of the flux of its dB copy (madmom's
   `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012). The tempo envelope and
   `bpm_candidates` are unchanged. On a track at a constant integer tempo `beats`
-  are the points of one grid at `bpm`, from the first tracked beat to the last,
-  so a breakdown no longer moves them; `tempo_curve` then reads `bpm` at every
+  are the points of one grid at `bpm`, from the start of the signal (leading
+  silence included) to the last tracked beat, so a breakdown no longer moves
+  them; `tempo_curve` then reads `bpm` at every
   beat and `tempo_variability` about 0. `grid_stability` is still measured on
   the beats as tracked.
 - `downbeats`. The bar phase is chosen where the music's sections change

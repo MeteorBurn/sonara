@@ -63,8 +63,9 @@ All notable changes to sonara are documented in this file.
   with breakdowns.
 - **One grid for a steady track.** When the strong beats show a constant
   integer tempo, `beats` are the points of one grid at that tempo, from the
-  first tracked beat to the last, at the mean phase of the tracked beats. The
-  tracker could stay off the beat through a whole breakdown. `tempo_curve`
+  start of the signal to the last tracked beat, at the mean phase of the
+  tracked beats. The tracker could stay off the beat through a whole breakdown
+  and does not hear a beat in the first frame. `tempo_curve`
   is measured on the grid, one value per interval of `beats`, so on such a
   track it reads `bpm` throughout and `tempo_variability` about 0. `bpm` and
   `grid_stability` are unchanged; other tracks keep the tracked beats.

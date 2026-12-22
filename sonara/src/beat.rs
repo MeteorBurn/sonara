@@ -641,7 +641,11 @@ fn respace_carried_beats(
 }
 
 /// The beats of a steady track on one constant grid of `period` frames, from the
-/// first tracked beat to the last, as sub-frame positions.
+/// start of the signal to the last tracked beat, as sub-frame positions.
+///
+/// The tracker cannot hear a beat in the first frame: nothing precedes it, so its
+/// onset is weak and the beat is trimmed. The grid does not start at the first
+/// tracked beat for that reason.
 ///
 /// Through a breakdown the tracker can stay off the beat for many bars. When the
 /// tempo is known to be constant, the grid says where those beats are; its phase
@@ -663,7 +667,7 @@ fn one_grid(positions: &[f64], period: f64, n_frames: usize) -> Option<Vec<f64>>
     let phase = sin.atan2(cos) / turn;
     let number = |t: f64| (t / period - phase).round() as i64;
     Some(
-        (number(*first)..=number(*last))
+        (0..=number(*last))
             .map(|n| (n as f64 + phase) * period)
             .filter(|t| (0.0..n_frames as f64).contains(&t.round()))
             .collect(),
@@ -1831,10 +1835,10 @@ mod tests {
     #[test]
     fn test_one_grid_carries_the_beats_through_a_breakdown() {
         // 400 beats of 20.5 frames; for 120 of them the tracker sits half a beat
-        // off, and it loses one.
+        // off, and it loses the first and one more.
         let on_beat = |i: usize| 7.0 + i as f64 * 20.5;
         let tracked: Vec<f64> = (0..400)
-            .filter(|&i| i != 150)
+            .filter(|&i| i != 0 && i != 150)
             .map(|i| if (100..220).contains(&i) { on_beat(i) + 10.0 } else { on_beat(i) })
             .collect();
         let beats = one_grid(&tracked, 20.5, 10_000).unwrap();
