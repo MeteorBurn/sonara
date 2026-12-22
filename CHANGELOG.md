@@ -69,12 +69,9 @@ All notable changes to sonara are documented in this file.
   ending. `tempo_curve`
   is measured on the grid, one value per interval of `beats`, so on such a
   track it reads `bpm` throughout and `tempo_variability` about 0. `bpm` and
-  `grid_stability` are unchanged; other tracks keep the tracked beats. When the
-  mean phase falls between the attacks, the grid takes the phase with the most
-  onset strength. When the tracker spends long runs both on the beat and half a
-  beat off it, the low band decides between the two, and such a track gets one
-  grid at a fractional tempo too. The meter of a track on a grid is read at the
-  sub-frame beat times, which removes some false `"3/4"`.
+  `grid_stability` are unchanged; other tracks keep the tracked beats. The
+  meter of a track on a grid is read at the sub-frame beat times, which removes
+  some false `"3/4"`.
 - **`downbeats` follow the sections, not the kick.** The bar phase is the
   beat offset within a 4-bar period where the music changes most: the whole
   mel spectrum, the chroma and the mel bands below 200 Hz and above 5 kHz each

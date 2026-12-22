@@ -209,7 +209,6 @@ pub(crate) fn analyze_signal_inner(
             config.bpm_min,
             config.bpm_max,
             Some(beat_env_padded.view()),
-            Some(low_env_padded.view()),
             want_range_free_beats,
         )?;
     let bpm = tempo_estimate.tempo;
