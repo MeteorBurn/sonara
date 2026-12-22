@@ -17,6 +17,15 @@ Sonara is the MeteorBurn fork of `kkollsga/sonara`, a Rust MIR library with a fu
 - For this rework the owner has authorized one branch cut from `dev-mir` and one local commit per step. Pushing still needs an explicit request.
 - `dev-docs/archive/plans/MODULE_SPLIT_PLAN_2026-11-29.md` and `dev-docs/archive/plans/FUSED_PASS_SPLIT_PLAN_2026-11-29.md` describe a cancelled attempt. Never follow their file layout, and never restore commits `fdbe9e5`, `79ae2ba`, `9f8c904` or `e820632`.
 
+## Lead and sub-agents
+
+- The main session is the technical lead: it plans, delegates, verifies and answers for the result. A sub-agent carries out its own brief and never delegates further.
+- Delegate large research, implementation, tests and measurements. Make small edits yourself. Run agents in parallel only within one task and only on files that do not overlap.
+- Order: research, the lead's check of the report against its sources, written definition and acceptance rules, implementation. Never start implementation while its research is running.
+- Every brief states the goal, context, files it owns and must not touch, relevant rules from this file, required skills, done criterion and time limit. Forbid background jobs. While the lead rebuilds the bindings, no sub-agent builds or imports `sonara`.
+- A sub-agent's report is a claim. Read the whole diff, check key facts at the source and run the required checks yourself. For a large change, also get a review from a fresh sub-agent that receives the code and specification, not your conclusions.
+- For a new descriptor, follow the local [descriptor workflow](dev-docs/agent-guides/descriptor-workflow.md) if available.
+
 ## graphify
 
 - For a codebase question, when the local graph and CLI exist, run a graphify lookup (`& .\.tools\graphify\Scripts\graphify.exe <command>`) from the repo root in PowerShell before the first source search or read: a `file:line` lookup for a known symbol, `query "<question>"` for how a feature spans files. Include this rule in any delegated code exploration. Here `graphify` means `.tools/graphify/Scripts/graphify.exe` (`graphifyy==0.9.130`). Never run the skill's interpreter detection or installation steps, or install Graphify globally.
