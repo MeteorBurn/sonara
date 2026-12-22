@@ -121,6 +121,7 @@ const POLYMETRIC_RATIO_TOLERANCE: Float = 0.02;
 ///   deviates from it by more than 5%.
 /// - `tempo_raw`: the same tempo *before* optional BPM-range alignment, at the
 ///   octave of the chosen ACF lag.
+/// - `steady`: the beats keep one tempo over the whole track.
 /// - `candidates`: the strongest ACF tempo candidates as `(bpm, score)` pairs,
 ///   sorted by score descending.
 #[derive(Debug, Clone)]
@@ -130,6 +131,10 @@ pub struct TempoEstimate {
     pub tempo: Float,
     /// The same tempo in BPM before optional BPM-range alignment.
     pub tempo_raw: Float,
+    /// Whether the strong beats of the whole track stay on one constant grid at an
+    /// integer tempo. `false` also when that is not established, as for a steady
+    /// fractional tempo.
+    pub steady: bool,
     /// Strongest `(bpm, score)` candidates, sorted by score descending.
     pub candidates: Vec<(Float, Float)>,
 }
@@ -140,6 +145,7 @@ impl TempoEstimate {
         Self {
             tempo,
             tempo_raw: tempo,
+            steady: false,
             candidates: Vec::new(),
         }
     }
@@ -404,11 +410,12 @@ pub(crate) fn beat_track_with_range_free_beats(
         }
         let (beats, local_score) = track(frames_per_beat);
         let (times, strength) = refine_beats(&beats, local_score.view());
-        if let Some((tempo, tempo_raw)) =
+        if let Some((tempo, tempo_raw, steady)) =
             beat_period_tempo(&times, &strength, start_bpm, 1.0, frame_rate, bpm_min, bpm_max)?
         {
             estimate.tempo = tempo;
             estimate.tempo_raw = tempo_raw;
+            estimate.steady = steady;
         }
         // Tracked at start_bpm whatever the range: the range-free beats are these.
         let range_free = range_free_beats.then(|| beats.clone());
@@ -449,6 +456,7 @@ pub(crate) fn beat_track_with_range_free_beats(
                 let estimate = TempoEstimate {
                     tempo: align_tempo_to_bpm_range(refined, bpm_min, bpm_max)?.clamp(30.0, 320.0),
                     tempo_raw: refined.clamp(30.0, 320.0),
+                    steady: false,
                     candidates,
                 };
                 return Ok((estimate, vec![], range_free_beats.then(Vec::new), vec![]));
@@ -509,7 +517,7 @@ pub(crate) fn beat_track_with_range_free_beats(
     // their period strays too far from it.
     let raw = level.refined.clamp(30.0, 320.0);
     let acf_tempo = align_tempo_to_bpm_range(level.refined, bpm_min, bpm_max)?.clamp(30.0, 320.0);
-    let (tempo, tempo_raw) = beat_period_tempo(
+    let (tempo, tempo_raw, steady) = beat_period_tempo(
         &level.times,
         &level.strength,
         level.folded,
@@ -518,7 +526,7 @@ pub(crate) fn beat_track_with_range_free_beats(
         bpm_min,
         bpm_max,
     )?
-    .unwrap_or((acf_tempo, raw));
+    .unwrap_or((acf_tempo, raw, false));
 
     // The beats of the chosen level as the caller's range folds it: retracked
     // only when that changes the integer beat period.
@@ -553,6 +561,7 @@ pub(crate) fn beat_track_with_range_free_beats(
         TempoEstimate {
             tempo,
             tempo_raw,
+            steady,
             candidates,
         },
         beats,
@@ -707,9 +716,9 @@ fn refine_beats(beats: &[usize], local_score: ArrayView1<Float>) -> (Vec<f64>, V
 }
 
 /// Tempo of the tracked beats from their period, when the beat-period
-/// consensus applies: `Some((tempo, tempo_raw))`, with
-/// `tempo_raw = beat tempo × octave` and `tempo` its fold into the caller's
-/// range.
+/// consensus applies: `Some((tempo, tempo_raw, steady))`, with
+/// `tempo_raw = beat tempo × octave`, `tempo` its fold into the caller's range
+/// and `steady` as in [`TempoEstimate`].
 ///
 /// `times` are the beats' sub-frame positions and `strength` their local
 /// scores ([`refine_beats`]). `level_tempo` is the ACF tempo the beats were
@@ -724,7 +733,7 @@ fn beat_period_tempo(
     frame_rate: Float,
     bpm_min: Option<Float>,
     bpm_max: Option<Float>,
-) -> Result<Option<(Float, Float)>> {
+) -> Result<Option<(Float, Float, bool)>> {
     let Some((period, _agreement)) = beat_period_consensus(times) else {
         return Ok(None);
     };
@@ -732,11 +741,11 @@ fn beat_period_tempo(
     if (beat_tempo / level_tempo - 1.0).abs() > MAX_BEAT_TEMPO_DEVIATION {
         return Ok(None);
     }
-    let beat_tempo =
-        integer_grid_tempo(times, strength, beat_tempo, frame_rate).unwrap_or(beat_tempo);
+    let integer = integer_grid_tempo(times, strength, beat_tempo, frame_rate);
+    let beat_tempo = integer.unwrap_or(beat_tempo);
     let tempo_raw = beat_tempo * octave;
     let tempo = align_tempo_to_bpm_range(tempo_raw, bpm_min, bpm_max)?.clamp(30.0, 320.0);
-    Ok(Some((tempo, tempo_raw)))
+    Ok(Some((tempo, tempo_raw, integer.is_some())))
 }
 
 /// Period of the tracked beats from a hierarchical consensus of beat pairs.

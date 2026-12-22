@@ -295,10 +295,13 @@ const STEADY_GRID_MIN_AGREEMENT: f64 = 0.5;
 ///
 /// The tracker can lose or add a beat in a breakdown; counted in order, every
 /// bar after it would start on the wrong beat. On the grid the lost beat leaves a
-/// gap in the numbers instead. Every quarter of the track has to hold the grid:
-/// with a live tempo, or one that changes part of the way through, the beats are
-/// numbered in order, and so are beats on another tempo level than the grid.
-pub fn beat_numbers(beats: &[usize], frames_per_beat: f64) -> Vec<usize> {
+/// gap in the numbers instead. The grid is used when the tempo is known to be
+/// `steady` ([`TempoEstimate::steady`](crate::beat::TempoEstimate::steady), read
+/// from the strong beats, which a breakdown does not disturb), or else when
+/// every quarter of the track holds it. With a live tempo, or one that changes
+/// part of the way through, the beats are numbered in order, and so are beats on
+/// another tempo level than the grid.
+pub fn beat_numbers(beats: &[usize], frames_per_beat: f64, steady: bool) -> Vec<usize> {
     let in_order = || (0..beats.len()).collect();
     let [first, .., last] = beats else {
         return in_order();
@@ -322,7 +325,7 @@ pub fn beat_numbers(beats: &[usize], frames_per_beat: f64) -> Vec<usize> {
     let holds = |q: &(f64, f64, f64)| {
         (q.0 * re + q.1 * im) / (length * q.2) >= STEADY_GRID_MIN_AGREEMENT
     };
-    if !quarters.iter().all(holds) {
+    if !steady && !quarters.iter().all(holds) {
         return in_order();
     }
     let phase = im.atan2(re) / turn;
@@ -780,12 +783,12 @@ mod tests {
         // The tracker lost beat 41: counted on the grid, every later bar still
         // starts on the same beats.
         let lost: Vec<usize> = beats.iter().copied().filter(|&b| b != 41 * fpb).collect();
-        let numbers = beat_numbers(&lost, fpb as f64);
+        let numbers = beat_numbers(&lost, fpb as f64, false);
         let found = detect_downbeats_phrase(&lost, &numbers, log_mel, chroma, SR, 4).unwrap();
         assert_eq!(found, downbeats);
         // Losing the start of a bar leaves that bar without one.
         let lost: Vec<usize> = beats.iter().copied().filter(|&b| b != 42 * fpb).collect();
-        let numbers = beat_numbers(&lost, fpb as f64);
+        let numbers = beat_numbers(&lost, fpb as f64, false);
         let found = detect_downbeats_phrase(&lost, &numbers, log_mel, chroma, SR, 4).unwrap();
         let rest: Vec<usize> = downbeats.iter().copied().filter(|&b| b != 42 * fpb).collect();
         assert_eq!(found, rest);
@@ -795,24 +798,34 @@ mod tests {
     fn beats_are_numbered_on_one_grid_only_when_they_hold_it() {
         let grid = |lost: usize| (0..100).filter(move |&i| i != lost).map(|i| 7 + i * 20).collect::<Vec<_>>();
         let want: Vec<usize> = (0..100).filter(|&i| i != 50).collect();
-        assert_eq!(beat_numbers(&grid(50), 20.0), want);
+        assert_eq!(beat_numbers(&grid(50), 20.0, false), want);
         let in_order = |n: usize| (0..n).collect::<Vec<_>>();
         // A tempo that drifts from 20 to 30 frames a beat holds no single grid.
         let drifting: Vec<usize> = (0..100).map(|i| i * 20 + i * i / 20).collect();
-        assert_eq!(beat_numbers(&drifting, 25.0), in_order(100));
+        assert_eq!(beat_numbers(&drifting, 25.0, false), in_order(100));
         // 1000 beats at 128 BPM, then 280 at 130: no beat is lost or added.
         let frames = |bpm: f64| 60.0 * SR as f64 / HOP as f64 / bpm;
         let changing: Vec<usize> = (0..1280_usize)
             .map(|i| i.min(1000) as f64 * frames(128.0) + i.saturating_sub(1000) as f64 * frames(130.0))
             .map(|frame| frame.round() as usize)
             .collect();
-        assert_eq!(beat_numbers(&changing, frames(128.0)), in_order(1280));
+        assert_eq!(beat_numbers(&changing, frames(128.0), false), in_order(1280));
+        // A breakdown puts the beats half a period off for more than a quarter of
+        // the track and loses one of them. The strong beats around it show a steady
+        // tempo, so the count goes on; without that knowledge it is in order.
+        let breakdown: Vec<usize> = (0..400)
+            .filter(|&i| i != 150)
+            .map(|i| if (100..220).contains(&i) { i * 20 + 9 } else { i * 20 })
+            .collect();
+        let numbers = beat_numbers(&breakdown, 20.0, true);
+        assert_eq!((numbers[0], numbers[398]), (0, 399));
+        assert_eq!(beat_numbers(&breakdown, 20.0, false), in_order(399));
         // Half the tempo level, and input that is no grid at all.
-        assert_eq!(beat_numbers(&grid(100), 10.0), in_order(100));
+        assert_eq!(beat_numbers(&grid(100), 10.0, false), in_order(100));
         for frames_per_beat in [0.0, -20.0, f64::NAN, f64::INFINITY, 1e-310] {
-            assert_eq!(beat_numbers(&[3, 9, 15], frames_per_beat), [0, 1, 2]);
+            assert_eq!(beat_numbers(&[3, 9, 15], frames_per_beat, false), [0, 1, 2]);
         }
-        assert!(beat_numbers(&[], 20.0).is_empty());
-        assert_eq!(beat_numbers(&[3], 20.0), [0]);
+        assert!(beat_numbers(&[], 20.0, false).is_empty());
+        assert_eq!(beat_numbers(&[3], 20.0, false), [0]);
     }
 }
