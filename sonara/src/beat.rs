@@ -308,7 +308,7 @@ pub(crate) struct BeatPositions {
 /// set, the beats a call without a BPM range would return (bit-identical to
 /// one). `tempo_raw` is that call's tempo. The aggression lane reads both, so
 /// its rhythm component does not move with the caller's display range.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn beat_track_with_range_free_beats(
     y: Option<ArrayView1<Float>>,
     onset_envelope: Option<ArrayView1<Float>>,

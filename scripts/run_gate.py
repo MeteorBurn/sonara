@@ -2,8 +2,8 @@
 
     .\\.venv\\Scripts\\python.exe scripts/run_gate.py
 
-Runs, from the repo root and with the interpreter that launched it: the core
-tests, the bindings build and the Python suites. Prints one
+Runs, from the repo root and with the interpreter that launched it: clippy,
+the core tests, the bindings build and the Python suites. Prints one
 line per step and a verdict; on the first failure it prints the tail of that
 step's output and exits 1.
 """
@@ -20,6 +20,7 @@ SCRIPTS = Path(sys.executable).parent
 def steps():
     python = sys.executable
     return [
+        ("clippy", [python, "scripts/check_clippy.py"]),
         ("core tests", ["cargo", "test", "-p", "sonara"]),
         ("bindings build", [str(SCRIPTS / "maturin"), "develop", "--release", "--locked"]),
         ("python suites", [python, "scripts/run_python_tests.py"]),

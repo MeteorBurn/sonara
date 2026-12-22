@@ -810,7 +810,7 @@ mod tests {
         // White noise should have high flatness
         let y_noise = Array1::from_shape_fn(11025, |i| {
             // Simple deterministic "noise"
-            ((i as Float * 1.618033).sin() + (i as Float * std::f64::consts::E as Float).cos()) * 0.5
+            ((i as Float * 1.7).sin() + (i as Float * std::f64::consts::E as Float).cos()) * 0.5
         });
         let flat_noise =
             spectral_flatness(Some(y_noise.view()), None, 2048, 512, 1e-10, 2.0).unwrap();
