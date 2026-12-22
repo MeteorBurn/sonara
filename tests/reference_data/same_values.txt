@@ -4095,16 +4095,21 @@ TrackAnalysis {
                 start_sec: 0.0,
                 end_sec: 2.9953742,
                 energy: 0.20313527,
+                strength: None,
             },
             SegmentEvent {
                 start_sec: 2.9953742,
                 end_sec: 18.459864,
                 energy: 0.29152152,
+                strength: None,
             },
             SegmentEvent {
                 start_sec: 18.459864,
                 end_sec: 34.0,
                 energy: 0.30369207,
+                strength: Some(
+                    1.0,
+                ),
             },
         ],
     ),

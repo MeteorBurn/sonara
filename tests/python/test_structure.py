@@ -105,6 +105,11 @@ test("segments is a list of dicts with the right keys",
                       and all(set(s) >= {"start_sec", "end_sec", "energy"} for s in segs))
      else (_ for _ in ()).throw(AssertionError("bad segment dicts")))
 
+test("segment strength is None at the start, else None or in [0, 1]",
+     lambda: None if segs[0]["strength"] is None
+     and all(s["strength"] is None or 0.0 <= s["strength"] <= 1.0 for s in segs)
+     else (_ for _ in ()).throw(AssertionError(f"{[s['strength'] for s in segs]}")))
+
 test("first segment starts at ~0",
      lambda: None if abs(segs[0]["start_sec"]) < 0.5
      else (_ for _ in ()).throw(AssertionError(f"first start={segs[0]['start_sec']}")))

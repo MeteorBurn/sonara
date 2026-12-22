@@ -316,6 +316,7 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
             sd.set_item("start_sec", s.start_sec)?;
             sd.set_item("end_sec", s.end_sec)?;
             sd.set_item("energy", s.energy)?;
+            sd.set_item("strength", s.strength)?;
             list.append(sd)?;
         }
         d.set_item("segments", list)?;
@@ -549,7 +550,7 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         None => None,
         Some(v) if v.is_none() => None,
         Some(v) => {
-            let expected = "a list of {start_sec, end_sec, energy} dicts";
+            let expected = "a list of {start_sec, end_sec, energy, strength} dicts";
             let items = v
                 .extract::<Vec<Bound<'_, PyAny>>>()
                 .map_err(|_| bad_field("segments", expected))?;
@@ -561,11 +562,17 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
                     .and_then(|x| x.extract().ok());
                 let end = item.get_item("end_sec").ok().and_then(|x| x.extract().ok());
                 let energy = item.get_item("energy").ok().and_then(|x| x.extract().ok());
+                // Absent in records older than the field.
+                let strength = match item.get_item("strength") {
+                    Ok(x) => x.extract().map_err(|_| bad_field("segments", expected))?,
+                    Err(_) => None,
+                };
                 match (start, end, energy) {
                     (Some(start_sec), Some(end_sec), Some(energy)) => segs.push(rs::SegmentEvent {
                         start_sec,
                         end_sec,
                         energy,
+                        strength,
                     }),
                     _ => return Err(bad_field("segments", expected)),
                 }

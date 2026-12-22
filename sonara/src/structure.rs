@@ -46,6 +46,11 @@
 //! 5. **Segmentation** — dynamic programming finds the segments of at most
 //!    `MAX_SEGMENT_BARS` = 32 bars with the largest total score. On a tie the
 //!    longest segment wins.
+//! 6. **Boundary strength** — the segmentation cuts a uniform stretch as well as a
+//!    real change, so each boundary carries the checkerboard novelty (Foote 2000)
+//!    of the similarities of step 3 over the `NOVELTY_HALF_BARS` = 4 bars on either
+//!    side (the 8-bar kernel of Zehren, Alunno & Bientinesi 2020), divided by the
+//!    track's largest. It moves no boundary.
 //!
 //! The input differs from the paper, which takes an 80-band log mel at hop 32:
 //! here it is the 128-band mel of the pass at its own hop.
@@ -122,6 +127,8 @@ const KERNEL_BANDS: usize = 7;
 const MAX_SEGMENT_BARS: usize = 32;
 /// Weight of the segment length penalty.
 const PENALTY_WEIGHT: f64 = 0.04;
+/// Bars on either side of a boundary that its strength compares.
+const NOVELTY_HALF_BARS: usize = 4;
 /// Bars per block of the distance matrix; bounds the memory of one thread.
 const DISTANCE_BLOCK: usize = 64;
 
@@ -156,6 +163,10 @@ pub struct SegmentEvent {
     pub end_sec: Float,
     /// Mean perceptual energy (0-1) over the span.
     pub energy: Float,
+    /// How much the music changes where the section starts, from 0 to 1, the
+    /// track's largest change. `None` at the start of the track, within 4 bars of
+    /// its ends, and with fewer than 16 bars.
+    pub strength: Option<Float>,
 }
 
 /// Result of structural analysis.
@@ -287,7 +298,7 @@ pub fn analyze_structure(
     let energy_level = energy_level_from_energy(mean_energy);
 
     // ---- Segment boundaries: block matching on bars, else Foote novelty ----
-    let boundaries: Vec<Float> = if !has_variation(&descriptors) {
+    let boundaries: Vec<(Float, Option<Float>)> = if !has_variation(&descriptors) {
         Vec::new()
     } else if let Some(bar_starts) = bar_boundaries(log_mel, downbeats, fps, duration_sec) {
         bar_starts
@@ -301,20 +312,20 @@ pub fn analyze_structure(
             Vec::new()
         };
         picked.retain(|&b| b > MIN_SEGMENT_SEC * 0.5 && b < duration_sec - MIN_SEGMENT_SEC * 0.5);
-        picked
+        picked.into_iter().map(|b| (b, None)).collect()
     };
 
     // ---- Assemble contiguous segments ----
-    let mut cuts: Vec<Float> = Vec::with_capacity(boundaries.len() + 2);
-    cuts.push(0.0);
+    let mut cuts: Vec<(Float, Option<Float>)> = Vec::with_capacity(boundaries.len() + 2);
+    cuts.push((0.0, None));
     cuts.extend(boundaries);
-    cuts.push(duration_sec);
-    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
+    cuts.push((duration_sec, None));
+    cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    cuts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
 
     let mut segments: Vec<SegmentEvent> = Vec::new();
     for w in cuts.windows(2) {
-        let (start, end) = (w[0], w[1]);
+        let ((start, strength), (end, _)) = (w[0], w[1]);
         if end - start < 1e-3 {
             continue;
         }
@@ -323,6 +334,7 @@ pub fn analyze_structure(
             start_sec: start,
             end_sec: end,
             energy: me,
+            strength,
         });
     }
     if segments.is_empty() {
@@ -330,6 +342,7 @@ pub fn analyze_structure(
             start_sec: 0.0,
             end_sec: duration_sec.max(0.0),
             energy: mean_energy,
+            strength: None,
         });
     }
 
@@ -352,23 +365,55 @@ pub fn analyze_structure(
     }
 }
 
-/// Interior section boundaries (seconds) from the block matching on bars, each
-/// of them a bar start. `None` with fewer than `MIN_BARS` bars or when every
+/// Interior section boundaries (seconds, strength) from the block matching on
+/// bars, each of them a bar start. `None` with fewer than `MIN_BARS` bars or when every
 /// pair of bars is equally far apart.
 fn bar_boundaries(
     log_mel: ArrayView2<Float>,
     downbeats: &[usize],
     fps: Float,
     duration_sec: Float,
-) -> Option<Vec<Float>> {
+) -> Option<Vec<(Float, Option<Float>)>> {
     let edges = bar_edges(downbeats, fps as f64, duration_sec as f64);
     if edges.len() <= MIN_BARS {
         return None;
     }
     let similarity = bar_similarity(log_mel, &edges, fps as f64)?;
     let starts = block_matching(&similarity);
+    let strength = boundary_strength(&similarity);
     // The first section starts with the track, not with its first bar.
-    Some(starts[1..].iter().map(|&bar| edges[bar] as Float).collect())
+    Some(starts[1..].iter().map(|&bar| (edges[bar] as Float, strength[bar])).collect())
+}
+
+/// Checkerboard novelty at the start of every bar over the track's largest,
+/// clamped to 0 from below. `None` where the kernel of [`NOVELTY_HALF_BARS`] bars
+/// on either side leaves the track, and everywhere without any novelty.
+/// `similarity` is that of [`bar_similarity`].
+fn boundary_strength(similarity: &[[f64; KERNEL_BANDS]]) -> Vec<Option<Float>> {
+    const WIDTH: usize = 2 * NOVELTY_HALF_BARS;
+    // The kernel reaches WIDTH - 1 bars from the diagonal.
+    const { assert!(WIDTH - 1 <= KERNEL_BANDS) };
+    // Gaussian taper of σ = half the half-width, negative before the boundary.
+    let taper: [f64; WIDTH] = std::array::from_fn(|k| {
+        let x = k as f64 + 0.5 - NOVELTY_HALF_BARS as f64;
+        x.signum() * (-0.5 * (x / (NOVELTY_HALF_BARS as f64 / 2.0)).powi(2)).exp()
+    });
+    let novelty: Vec<Option<f64>> = (0..similarity.len())
+        .map(|bar| {
+            let first = bar.checked_sub(NOVELTY_HALF_BARS)?;
+            let rows = similarity.get(first..first + WIDTH)?;
+            // A bar's similarity to itself is 1; every other pair counts twice.
+            Some(rows.iter().enumerate().map(|(a, row)| {
+                let after: f64 = taper[a + 1..].iter().zip(row).map(|(t, s)| t * s).sum();
+                taper[a] * (taper[a] + 2.0 * after)
+            }).sum())
+        })
+        .collect();
+    let largest = novelty.iter().flatten().copied().fold(0.0, f64::max);
+    novelty
+        .into_iter()
+        .map(|v| v.filter(|_| largest > 0.0).map(|v| (v / largest).max(0.0) as Float))
+        .collect()
 }
 
 /// Edges of the bars in seconds: bar `i` runs from edge `i` to edge `i + 1`.
@@ -920,6 +965,28 @@ mod tests {
         assert_eq!(block_matching(&[[0.0; KERNEL_BANDS]; 40]), [0, 8]);
     }
 
+    // A uniform stretch of 16 bars is cut in the middle, but only the change after
+    // it is strong.
+    #[test]
+    fn test_strength_tells_a_change_from_a_cut_in_a_uniform_stretch() {
+        let label = |bar: usize| usize::from(bar >= 16);
+        let similarity: Vec<[f64; KERNEL_BANDS]> = (0..32)
+            .map(|i| {
+                std::array::from_fn(|k| {
+                    let j = i + k + 1;
+                    if j < 32 && label(i) == label(j) { 1.0 } else { 0.0 }
+                })
+            })
+            .collect();
+        assert_eq!(block_matching(&similarity), [0, 8, 16, 24]);
+        let strength = boundary_strength(&similarity);
+        assert_eq!(strength[16], Some(1.0));
+        assert!(strength[8].unwrap() < 1e-6 && strength[24].unwrap() < 1e-6);
+        // The kernel needs 4 bars on either side.
+        assert!(strength[3].is_none() && strength[4].is_some());
+        assert!(strength[28].is_some() && strength[29].is_none());
+    }
+
     // Sections of 8, 6 and 8 bars with the first downbeat late enough for a bar
     // of its own before it: the boundaries are downbeats, although the last one
     // is too close to its neighbour for the novelty fallback's spacing.
@@ -965,6 +1032,8 @@ mod tests {
         assert_eq!(starts[0], 0.0);
         assert!((starts[1] - sec(8)).abs() < 1e-5 && (starts[2] - sec(14)).abs() < 1e-5);
         assert_eq!(r.segments[2].end_sec, dur);
+        assert!(r.segments[0].strength.is_none());
+        assert!(r.segments[1..].iter().all(|seg| seg.strength.is_some_and(|v| v > 0.5)));
         for w in r.segments.windows(2) {
             assert_eq!(w[0].end_sec, w[1].start_sec);
         }

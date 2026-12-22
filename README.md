@@ -523,6 +523,7 @@ r['outro_start_sec']       # Start of the outro / final fade
 for seg in r['segments']:  # Contiguous sections covering the whole track
     print(f"{seg['start_sec']:6.1f} - {seg['end_sec']:6.1f}s  "
           f"energy {seg['energy']:.2f}")
+    seg['strength']        # How much the music changes at its start, 0-1, or None
 
 # Map the energy curve to a timeline:
 hop = r['energy_curve_hop_sec']
@@ -553,7 +554,13 @@ ones `downbeats` reports (the grid is computed for them but returned only with
 spectrum, a section scores by how similar its bars are to their neighbours up to
 7 bars away, lengths other than 8 bars cost a small penalty, and dynamic
 programming picks the best split into sections of at most 32 bars. The sections
-are phrase-sized, and a uniform stretch is cut too, typically every 8 bars. With
+are phrase-sized, and a uniform stretch is cut too, typically every 8 bars;
+`strength` tells such a cut from a real change. It compares the 4 bars on either
+side of the boundary (Foote checkerboard novelty of the same bar similarities)
+and reads 1 at the track's largest change; it is `None` for the first section,
+within 4 bars of the track's ends, and with fewer than 16 bars. It separates
+boundaries well on electronic music with a steady beat and hardly at all on pop
+songs, where most of them read high. With
 fewer than 16 bars the boundaries use classical self-similarity novelty (Foote)
 instead: a per-window timbral descriptor (mean MFCC)
 builds a cosine self-similarity matrix, a Gaussian-tapered checkerboard kernel

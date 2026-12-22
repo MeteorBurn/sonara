@@ -330,10 +330,11 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 # playlist. When present, the result dict additionally contains:
 #   energy_curve:         List[float]  # per-window perceptual energy (0-1)
 #   energy_curve_hop_sec: float        # seconds between curve samples
-#   segments:             List[Dict[str, float]]
+#   segments:             List[Dict[str, Optional[float]]]
 #                                      # {"start_sec", "end_sec", "energy"}, contiguous, covering
 #                                      # the track; cut on bar starts (with
-#                                      # fewer than 16 bars, on timbre changes)
+#                                      # fewer than 16 bars, on timbre changes);
+#                                      # "strength": change at its start, 0-1 or None
 #   intro_end_sec:        float        # end of intro / pre-first-drop region
 #   outro_start_sec:      float        # start of outro / final fade
 #   energy_level:         int          # coarse 1-10 level

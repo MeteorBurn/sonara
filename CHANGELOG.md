@@ -101,6 +101,9 @@ All notable changes to sonara are documented in this file.
 
 ### Added
 
+- `strength` in every entry of `segments`: how much the music changes at the
+  section's start, from 0 to 1 at the track's largest change, or `None` where it
+  cannot be measured. No boundary moves. Weak on pop songs so far.
 - `four_bar_starts` in `beatgrid`: the downbeats that start a 4-bar block, from
   the vote that places the bars; `None` with fewer than 8 bars of beats. For
   electronic music with a steady beat; weak on pop songs so far. In Rust,
