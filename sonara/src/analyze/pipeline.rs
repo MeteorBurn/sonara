@@ -197,7 +197,7 @@ pub(crate) fn analyze_signal_inner(
     let want_range_free_beats = wants_aggression && config.bpm_min.is_some();
     // `beat_positions`: the beats at sub-frame precision, for the tempo curve and
     // the grid stability (whole frames quantize both).
-    let (tempo_estimate, beats, range_free_beats, beat_positions) =
+    let (tempo_estimate, mut beats, range_free_beats, mut beat_positions) =
         crate::beat::beat_track_with_range_free_beats(
             None,
             Some(oenv_padded.view()),
@@ -214,6 +214,14 @@ pub(crate) fn analyze_signal_inner(
     let bpm = tempo_estimate.tempo;
     let bpm_raw = tempo_estimate.tempo_raw;
     let bpm_candidates = tempo_estimate.candidates;
+
+    // The beats of an ending are carried on by the grid, not heard: the meter, the
+    // bar phase, the tempo confidence and the aggression read the first `n_tracked`.
+    let n_tracked = beats.len();
+    let (leading_silence, trailing_silence) =
+        silence_offsets(rms_frames.as_slice().unwrap(), sr, hop_length, -60.0);
+    let silent_frames = (trailing_silence * sr_f / hop_length as Float).round() as usize;
+    beat_positions.carry_grid_to(n_frames - silent_frames, &mut beats);
 
     let onset_frames = crate::onset::onset_detect(
         None,
@@ -317,7 +325,7 @@ pub(crate) fn analyze_signal_inner(
     let onset_density = onset_frames.len() as Float / duration_sec;
 
     let bpm_confidence =
-        crate::beat::bpm_confidence(&bpm_candidates, &beats, bpm, duration_sec, onset_density);
+        crate::beat::bpm_confidence(&bpm_candidates, &beats[..n_tracked], bpm, duration_sec, onset_density);
 
     let spectral_bandwidth_mean = if extended {
         Some(bandwidths.iter().sum::<Float>() / bandwidths.len().max(1) as Float)
@@ -434,7 +442,7 @@ pub(crate) fn analyze_signal_inner(
     // The grid takes its bar length from the meter, requested or not, so that
     // `downbeats` and `segments` do not depend on what else was asked for.
     let meter = if extended && (config.wants("time_signature") || wants_bars) {
-        let beat_times: Vec<f64> = beats
+        let beat_times: Vec<f64> = beats[..n_tracked]
             .iter()
             .map(|&frame| frame as f64 * hop_length as f64 / sr as f64)
             .collect();
@@ -473,9 +481,10 @@ pub(crate) fn analyze_signal_inner(
         });
         // Too few beats for a phrase period: the kick decides.
         let frames_per_beat = 60.0 * sr as f64 / hop_length as f64 / bpm as f64;
+        let tracked = &beats[..n_tracked];
         crate::beatgrid::detect_downbeats_phrase(
-            &beats,
-            &crate::beatgrid::beat_numbers(&beats, frames_per_beat),
+            tracked,
+            &crate::beatgrid::beat_numbers(tracked, frames_per_beat),
             log_mel.view(),
             chroma.view(),
             sr,
@@ -483,7 +492,7 @@ pub(crate) fn analyze_signal_inner(
         )
         .unwrap_or_else(|| crate::beatgrid::BarStarts {
             downbeats: crate::beatgrid::detect_downbeats_low_mid(
-                &beats,
+                tracked,
                 low_env_padded.view(),
                 mid_env_padded.view(),
                 beats_per_bar,
@@ -643,7 +652,8 @@ pub(crate) fn analyze_signal_inner(
             duration_sec,
             &AggressionRhythm {
                 beats: &beats,
-                range_free_beats: range_free_beats.as_deref(),
+                // As in the canonical lane, without the beats carried on by the grid.
+                range_free_beats: Some(range_free_beats.as_deref().unwrap_or(&beats[..n_tracked])),
                 bpm_raw,
                 onset_density,
                 danceability,
@@ -710,7 +720,12 @@ pub(crate) fn analyze_signal_inner(
         _ => None,
     };
     let (downbeats, four_bar_starts) = match bar_starts {
-        Some(starts) if wants_grid => (Some(starts.downbeats), starts.four_bar_starts),
+        Some(mut starts) if wants_grid => {
+            if beats.len() > n_tracked {
+                starts.carry_over(&beats, beats_per_bar);
+            }
+            (Some(starts.downbeats), starts.four_bar_starts)
+        }
         _ => (None, None),
     };
 
@@ -720,15 +735,10 @@ pub(crate) fn analyze_signal_inner(
     // ================================================================
 
     // --- silence ---
-    // Nearly free: pure arithmetic over the RMS frames already computed above.
-    // Kept opt-in per the performance-first policy so Compact and Playlist are unchanged.
-    let (leading_silence_sec, trailing_silence_sec) = if config.wants("silence") {
-        let rms_slice = rms_frames.as_slice().unwrap();
-        let (lead, trail) = silence_offsets(rms_slice, sr, hop_length, -60.0);
-        (Some(lead), Some(trail))
-    } else {
-        (None, None)
-    };
+    // Measured for the beat grid in every mode; reported on request only.
+    let wants_silence = config.wants("silence");
+    let leading_silence_sec = wants_silence.then_some(leading_silence);
+    let trailing_silence_sec = wants_silence.then_some(trailing_silence);
 
     // --- key candidates ---
     // Requires chroma (resolved as an extended-pass dependency).

@@ -341,6 +341,23 @@ pub struct BarStarts {
     pub four_bar_starts: Option<Vec<usize>>,
 }
 
+impl BarStarts {
+    /// Count the bars and blocks on over the beats after the last start. `beats`
+    /// have to lie on one grid, without a gap.
+    pub(crate) fn carry_over(&mut self, beats: &[usize], beats_per_bar: usize) {
+        let carry = |starts: &mut Vec<usize>, step: usize| {
+            let last = starts.last().and_then(|start| beats.binary_search(start).ok());
+            if let Some(last) = last {
+                starts.extend(beats[last..].iter().step_by(step).skip(1));
+            }
+        };
+        carry(&mut self.downbeats, beats_per_bar);
+        if let Some(blocks) = &mut self.four_bar_starts {
+            carry(blocks, PHRASE_BARS * beats_per_bar);
+        }
+    }
+}
+
 /// Detect downbeats where the music's sections change.
 ///
 /// In club music a new section starts on the downbeat of a 4-bar period
@@ -768,6 +785,24 @@ mod tests {
         assert_eq!(grid.beats_per_bar, 3);
         assert_eq!(grid.downbeats.len(), 4);
         assert_eq!(grid.downbeats[0], 0);
+    }
+
+    #[test]
+    fn bars_and_blocks_are_counted_on_over_the_carried_beats() {
+        let beats: Vec<usize> = (0..40).map(|i| 5 + 20 * i).collect();
+        let every = |first: usize, step: usize, end: usize| -> Vec<usize> {
+            (first..end).step_by(step).map(|i| beats[i]).collect()
+        };
+        for bpb in [3, 4] {
+            // Chosen on the first 20 beats: bars from beat 1, blocks from beat 1.
+            let mut starts = BarStarts {
+                downbeats: every(1, bpb, 20),
+                four_bar_starts: Some(every(1, 4 * bpb, 20)),
+            };
+            starts.carry_over(&beats, bpb);
+            assert_eq!(starts.downbeats, every(1, bpb, 40));
+            assert_eq!(starts.four_bar_starts, Some(every(1, 4 * bpb, 40)));
+        }
     }
 
     #[test]

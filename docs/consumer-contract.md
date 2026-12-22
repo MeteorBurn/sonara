@@ -133,9 +133,9 @@ schema-7 values differ from a fresh run:
   `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012). The tempo envelope and
   `bpm_candidates` are unchanged. On a track at a constant integer tempo `beats`
   are the points of one grid at `bpm`, from the start of the signal (leading
-  silence included) to the last tracked beat, so a breakdown no longer moves
-  them; `tempo_curve` then reads `bpm` at every
-  beat and `tempo_variability` about 0. `grid_stability` is still measured on
+  silence included) to the end of the sound (-60 dBFS, as `trailing_silence_sec`),
+  so a breakdown no longer moves them and a weak ending no longer cuts them off;
+  `tempo_curve` then reads `bpm` at every beat and `tempo_variability` about 0. `grid_stability` is still measured on
   the beats as tracked.
 - `downbeats`. The bar phase is chosen where the music's sections change
   (novelty of beat-synchronous spectra over 4-bar periods) instead of by the

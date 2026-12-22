@@ -302,6 +302,26 @@ pub(crate) struct BeatPositions {
     /// The beats as tracked, before a steady track's beats are laid on one grid:
     /// how evenly a track keeps time is measured on them. Their number can differ.
     pub tracked: Vec<f64>,
+    /// Frames per beat of the constant grid `reported` lies on; `None` without one.
+    pub grid_period: Option<f64>,
+}
+
+impl BeatPositions {
+    /// Carry the constant grid on from the last beat up to frame `end`: the tracker
+    /// trims the weak beats of an ending. Appends to `beats` and `reported`; nothing
+    /// happens without a constant grid.
+    pub fn carry_grid_to(&mut self, end: usize, beats: &mut Vec<usize>) {
+        let (Some(period), Some(&last)) = (self.grid_period, self.reported.last()) else {
+            return;
+        };
+        let tail = (1..)
+            .map(|n| last + n as f64 * period)
+            .take_while(|t| t.round() < end as f64);
+        for t in tail {
+            beats.push(t.round() as usize);
+            self.reported.push(t);
+        }
+    }
 }
 
 /// [`beat_track_detailed_with_dp_envelope`], plus, when `range_free_beats` is
@@ -422,7 +442,7 @@ pub(crate) fn beat_track_with_range_free_beats(
         }
         // Tracked at start_bpm whatever the range: the range-free beats are these.
         let range_free = range_free_beats.then(|| beats.clone());
-        let positions = BeatPositions { reported: times.clone(), tracked: times };
+        let positions = BeatPositions { reported: times.clone(), tracked: times, grid_period: None };
         return Ok((estimate, beats, range_free, positions));
     };
     let candidates = acf.ranked();
@@ -546,15 +566,16 @@ pub(crate) fn beat_track_with_range_free_beats(
         };
         let local_score = beat_local_score(track_norm.view(), frames_per_beat);
         let (beats, times) = respace_carried_beats(beats, times, local_score.view());
+        let period = 60.0 * frame_rate as f64 / tempo as f64;
         let on_grid = steady
-            .then(|| one_grid(&times, 60.0 * frame_rate as f64 / tempo as f64, local_score.len()))
+            .then(|| one_grid(&times, period, local_score.len()))
             .flatten();
         match on_grid {
             Some(grid) => {
                 let frames = grid.iter().map(|&t| t.round() as usize).collect();
-                (frames, BeatPositions { reported: grid, tracked: times })
+                (frames, BeatPositions { reported: grid, tracked: times, grid_period: Some(period) })
             }
-            None => (beats, BeatPositions { reported: times.clone(), tracked: times }),
+            None => (beats, BeatPositions { reported: times.clone(), tracked: times, grid_period: None }),
         }
     };
     let frames_per_beat = frames_per_beat_of(acf_tempo);
@@ -1849,6 +1870,22 @@ mod tests {
         assert!(one_grid(&tracked, 20.5, 8000).unwrap().iter().all(|&b| b.round() < 8000.0));
         assert_eq!(one_grid(&tracked, 10.25, 10_000), None);
         assert_eq!(one_grid(&[5.0], 20.5, 10_000), None);
+    }
+
+    #[test]
+    fn the_grid_is_carried_to_the_end_of_the_sound() {
+        let mut beats = vec![10, 31];
+        let mut positions = BeatPositions {
+            reported: vec![10.0, 30.5],
+            tracked: vec![],
+            grid_period: Some(20.5),
+        };
+        positions.carry_grid_to(92, &mut beats);
+        assert_eq!(beats, [10, 31, 51, 72]);
+        assert_eq!(positions.reported, [10.0, 30.5, 51.0, 71.5]);
+        positions.grid_period = None;
+        positions.carry_grid_to(1000, &mut beats);
+        assert_eq!(beats.len(), 4, "no constant grid, no beats of our own");
     }
 
     #[test]
