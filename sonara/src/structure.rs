@@ -393,7 +393,8 @@ fn boundary_strength(similarity: &[[f64; KERNEL_BANDS]]) -> Vec<Option<Float>> {
     const WIDTH: usize = 2 * NOVELTY_HALF_BARS;
     // The kernel reaches WIDTH - 1 bars from the diagonal.
     const { assert!(WIDTH - 1 <= KERNEL_BANDS) };
-    // Gaussian taper of σ = half the half-width, negative before the boundary.
+    // Gaussian taper of σ = half the half-width, as in the code of Vande Veire &
+    // De Bie 2018 (`gaussian(2*N, std=N/2)`), negative before the boundary.
     let taper: [f64; WIDTH] = std::array::from_fn(|k| {
         let x = k as f64 + 0.5 - NOVELTY_HALF_BARS as f64;
         x.signum() * (-0.5 * (x / (NOVELTY_HALF_BARS as f64 / 2.0)).powi(2)).exp()

@@ -310,11 +310,14 @@ test("stereo_field is opt-in (full or on request), exact on synthetic stereo", _
 
 
 def _roundtrip_optin():
+    # 70 s: four_bar_starts needs 8 bars and a segment strength 16.
     rec = sonara.analyze_signal(
-        _y, sr=SR,
+        np.tile(_y, 14), sr=SR,
         features=["bpm", "beats", "chroma", "structure", "beatgrid", "silence",
                   "key_candidates", "chords", "fingerprint", "embedding"],
     )
+    assert rec["four_bar_starts"], "the signal must yield 4-bar blocks"
+    assert any(s["strength"] is not None for s in rec["segments"]), rec["segments"]
     aug = sonara.augment_analysis(rec, [])
     assert aug == rec, "opt-in fields (events, fingerprint, embedding) must survive"
 

@@ -627,6 +627,21 @@ for them alone) and do not depend on `bpm_min`/`bpm_max`. The feature does
 when it ran. They travel with `aggression`, `augment_analysis` refills them
 from the audio path (class `A`), and they are not embedding evidence.
 
+4-bar blocks and boundary strength (2026-12-22, MeteorBurn fork, no schema
+bump: additive keys, existing values unchanged). `beatgrid` adds
+`four_bar_starts`: the frame indices of the `downbeats` that start a 4-bar
+block, counted in one block grid over the whole track. It is `None` when the
+track has fewer than 8 bars of beats or nothing in it changes. `structure` adds `strength` to every
+entry of `segments` (`SegmentEvent { start_sec, end_sec, energy, strength }`):
+how much the music changes where the section starts, from 0 to 1 at the
+track's largest change. It is `None` for the first section, within 4 bars of
+the track's ends, with fewer than 16 bars and when no change can be measured.
+In a record as analyzed, `None` means "measured, could not tell"; a record made
+before these keys existed lacks them. `augment_analysis` writes them as `None`
+into such a record unless it recomputes the feature, so check for the keys
+before augmenting. Both are meant for electronic music with a steady beat and
+are weak on pop songs.
+
 `mood_aggressive` no longer depends on the rest of the request (2026-10-03, no
 schema bump): a `mood` request computes `dissonance` for its `0.20·dissonance`
 term even when `dissonance` was not requested, and emits it only when it was.
