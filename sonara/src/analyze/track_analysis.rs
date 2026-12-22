@@ -445,9 +445,8 @@ pub struct TrackAnalysis {
     /// beats' sub-frame positions, not between the whole frames in `beats`,
     /// so the curve is not `60 / (beats[i+1] - beats[i])`.
     pub tempo_curve: Option<Vec<Float>>,
-    /// Coefficient of variation (std / mean) of `tempo_curve`. A sequenced
-    /// track with one tempo still reads about 0.01: the beat positions carry
-    /// an error of a fraction of a frame.
+    /// Coefficient of variation (std / mean) of `tempo_curve`. About 0
+    /// when the beats lie on one grid (a constant integer tempo).
     pub tempo_variability: Option<Float>,
     /// "4/4", "3/4" or "N/A": whether the beats group in twos or in threes
     /// (`feature::rhythm::meter_from_beats`). "4/4" stands for every duple and

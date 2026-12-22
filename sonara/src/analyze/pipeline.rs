@@ -195,9 +195,8 @@ pub(crate) fn analyze_signal_inner(
     // The aggression components must not see the caller's range fold (the canonical
     // lane tracks without one), so with a range they also get the range-free beats.
     let want_range_free_beats = wants_aggression && config.bpm_min.is_some();
-    // `beat_positions`: the beats as tracked, at sub-frame precision, for the
-    // tempo curve and the grid stability (whole frames quantize both, and the
-    // beats of a steady track lie on one grid).
+    // `beat_positions`: the beats at sub-frame precision, for the tempo curve and
+    // the grid stability (whole frames quantize both).
     let (tempo_estimate, beats, range_free_beats, beat_positions) =
         crate::beat::beat_track_with_range_free_beats(
             None,
@@ -425,7 +424,7 @@ pub(crate) fn analyze_signal_inner(
     // ================================================================
 
     let (tempo_curve, tempo_variability) = if extended && config.wants("tempo_curve") {
-        let tc = crate::beat::tempo_curve_at(&beat_positions, sr, hop_length, Some(5));
+        let tc = crate::beat::tempo_curve_at(&beat_positions.reported, sr, hop_length, Some(5));
         let tv = crate::beat::tempo_variability(&tc);
         (Some(tc), Some(tv))
     } else {
@@ -495,7 +494,7 @@ pub(crate) fn analyze_signal_inner(
     let (grid_offset_sec, grid_stability) = if wants_grid {
         (
             Some(crate::beatgrid::grid_offset(&beats, sr, hop_length)),
-            Some(crate::beatgrid::grid_stability_at(&beat_positions)),
+            Some(crate::beatgrid::grid_stability_at(&beat_positions.tracked)),
         )
     } else {
         (None, None)

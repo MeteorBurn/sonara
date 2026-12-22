@@ -133,8 +133,9 @@ schema-7 values differ from a fresh run:
   `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012). The tempo envelope and
   `bpm_candidates` are unchanged. On a track at a constant integer tempo `beats`
   are the points of one grid at `bpm`, from the first tracked beat to the last,
-  so a breakdown no longer moves them; `tempo_curve`, `tempo_variability` and
-  `grid_stability` are still measured on the beats as tracked.
+  so a breakdown no longer moves them; `tempo_curve` then reads `bpm` at every
+  beat and `tempo_variability` about 0. `grid_stability` is still measured on
+  the beats as tracked.
 - `downbeats`. The bar phase is chosen where the music's sections change
   (novelty of beat-synchronous spectra over 4-bar periods) instead of by the
   kick, and the bar is 3 beats long where the meter reads `"3/4"`, whether or not
@@ -185,11 +186,10 @@ schema-7 values differ from a fresh run:
   vertex of a parabola through the tracker's score, within half a frame), not
   between the whole frames stored in `beats`: at 22050 Hz and hop 512 whole
   frames allow only 123.05 or 129.2 BPM around 128. A sequenced track with one
-  tempo reads a `tempo_variability` of about 0.01 and a `grid_stability` of
-  about 0.99, not 0 and 1. A record does not keep the sub-frame positions, so
-  `tempo_curve` is a `frame_curves` feature: `augment_analysis` recomputes it
-  only with the audio. `bpm`, `beats`, `downbeats` and `grid_offset_sec` are
-  unchanged.
+  tempo reads a `grid_stability` of about 0.99, not 1. A record does not keep
+  the sub-frame positions, so `tempo_curve` is a `frame_curves` feature:
+  `augment_analysis` recomputes it only with the audio. `bpm`, `beats`,
+  `downbeats` and `grid_offset_sec` are unchanged.
 - The scores in `bpm_candidates` and `bpm_confidence`. A candidate's score is
   the mean lagged
   product of the onset envelope (its autocorrelation divided by the number of
