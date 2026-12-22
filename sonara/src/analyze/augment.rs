@@ -424,6 +424,7 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
         "beatgrid" => {
             out.grid_offset_sec = fresh.grid_offset_sec;
             out.downbeats = fresh.downbeats.clone();
+            out.four_bar_starts = fresh.four_bar_starts.clone();
             out.grid_stability = fresh.grid_stability;
         }
         "hpss" => out.hpss_percussive_ratio = fresh.hpss_percussive_ratio,

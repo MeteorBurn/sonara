@@ -101,6 +101,10 @@ All notable changes to sonara are documented in this file.
 
 ### Added
 
+- `four_bar_starts` in `beatgrid`: the downbeats that start a 4-bar block, from
+  the vote that places the bars; `None` with fewer than 8 bars of beats. For
+  electronic music with a steady beat; weak on pop songs so far. In Rust,
+  `beatgrid::detect_downbeats_phrase` returns `BarStarts` with both lists.
 - **EBU R128 loudness on the channels**, in the `loudness` group (`full` mode
   or `features=["loudness"]`): integrated loudness (`loudness_lufs`), true peak
   (`true_peak_db`), momentary and short-term maxima

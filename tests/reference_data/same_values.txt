@@ -358,6 +358,7 @@ TrackAnalysis {
     instrumentalness: None,
     grid_offset_sec: None,
     downbeats: None,
+    four_bar_starts: None,
     grid_stability: None,
     rhythm_level_double_ratio: None,
     rhythm_level_one_and_half_ratio: None,
@@ -1323,6 +1324,7 @@ TrackAnalysis {
     instrumentalness: None,
     grid_offset_sec: None,
     downbeats: None,
+    four_bar_starts: None,
     grid_stability: None,
     rhythm_level_double_ratio: Some(
         0.3464465,
@@ -3990,6 +3992,15 @@ TrackAnalysis {
             1212,
             1295,
             1379,
+            1462,
+        ],
+    ),
+    four_bar_starts: Some(
+        [
+            129,
+            462,
+            795,
+            1129,
             1462,
         ],
     ),

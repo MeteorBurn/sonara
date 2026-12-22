@@ -320,6 +320,8 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 # result dict additionally contains:
 #   grid_offset_sec: float        — time (sec) of the first beat (grid anchor)
 #   downbeats:       List[int]    — frame indices of bar-starting beats
+#   four_bar_starts: Optional[List[int]] — the downbeats that start a 4-bar block; None
+#                                   with too few beats to tell
 #   grid_stability:  float        — 0..1, how rigidly beats fit a constant grid
 
 # --- structure ---

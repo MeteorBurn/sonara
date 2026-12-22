@@ -51,7 +51,7 @@ while pos < len(y):
     pos += interval
     beat_idx += 1
 
-GRID_KEYS = ("grid_offset_sec", "downbeats", "grid_stability")
+GRID_KEYS = ("grid_offset_sec", "downbeats", "four_bar_starts", "grid_stability")
 
 print("=" * 70)
 print("  Testing sonara beat grid (opt-in)")
@@ -126,6 +126,11 @@ test("regular click train has high stability",
 test("downbeats are a subset of beats",
      lambda: (None if set(downbeats).issubset(set(beats))
               else (_ for _ in ()).throw(AssertionError("downbeats not a subset of beats"))))
+
+# This signal has fewer than 8 bars of beats: the kick chose the bars.
+test("four_bar_starts abstains with too few beats",
+     lambda: (None if r["four_bar_starts"] is None
+              else (_ for _ in ()).throw(AssertionError(f"got {r['four_bar_starts']}"))))
 
 test("downbeats non-empty",
      lambda: (None if len(downbeats) > 0

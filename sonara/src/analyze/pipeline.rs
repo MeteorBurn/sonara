@@ -481,13 +481,14 @@ pub(crate) fn analyze_signal_inner(
             sr,
             beats_per_bar,
         )
-        .unwrap_or_else(|| {
-            crate::beatgrid::detect_downbeats_low_mid(
+        .unwrap_or_else(|| crate::beatgrid::BarStarts {
+            downbeats: crate::beatgrid::detect_downbeats_low_mid(
                 &beats,
                 low_env_padded.view(),
                 mid_env_padded.view(),
                 beats_per_bar,
-            )
+            ),
+            four_bar_starts: None,
         })
     });
     let (grid_offset_sec, grid_stability) = if wants_grid {
@@ -695,13 +696,17 @@ pub(crate) fn analyze_signal_inner(
                 s_db.view(),
                 tables.dct_matrix.view(),
                 log_mel.view(),
-                bar_starts,
+                &bar_starts.downbeats,
                 &onset_frames,
                 fps,
                 duration_sec,
             ))
         }
         _ => None,
+    };
+    let (downbeats, four_bar_starts) = match bar_starts {
+        Some(starts) if wants_grid => (Some(starts.downbeats), starts.four_bar_starts),
+        _ => (None, None),
     };
 
     // ================================================================
@@ -890,7 +895,8 @@ pub(crate) fn analyze_signal_inner(
 
         // --- beat grid ---
         grid_offset_sec,
-        downbeats: bar_starts.filter(|_| wants_grid),
+        downbeats,
+        four_bar_starts,
         grid_stability,
         // --- rhythm levels ---
         rhythm_level_double_ratio,

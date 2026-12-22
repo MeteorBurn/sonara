@@ -237,7 +237,7 @@ result = sonara.analyze_file("track.mp3", features=features)
 | `acousticness` | `acousticness` | Playlist | S |
 | `tempo_curve` | `tempo_curve`, `tempo_variability` | Full | C |
 | `time_signature` | `time_signature`, `time_signature_confidence` | Full | C |
-| `beatgrid` | `grid_offset_sec`, `downbeats`, `grid_stability` | Opt-in | C |
+| `beatgrid` | `grid_offset_sec`, `downbeats`, `four_bar_starts`, `grid_stability` | Opt-in | C |
 | `hpss` | `hpss_percussive_ratio` | Opt-in | C |
 | `rhythm_levels` | `rhythm_level_double_ratio`, `rhythm_level_one_and_half_ratio`, `rhythm_level_confidence` | Playlist | C |
 | `structure` | `energy_curve`, `energy_curve_hop_sec`, `segments`, `intro_end_sec`, `outro_start_sec`, `energy_level` | Opt-in | C |
@@ -294,7 +294,7 @@ onset envelope, алгоритм темпа и DP-трекер находят у
 
 | Данные | Представление и смысл |
 |---|---|
-| `beats`, `onset_frames`, `downbeats` | Индексы кадров, **не секунды и не отсчёты аудио** |
+| `beats`, `onset_frames`, `downbeats`, `four_bar_starts` | Индексы кадров, **не секунды и не отсчёты аудио** |
 | `duration_sec`, границы событий/тишины | Секунды |
 | `bpm`, `bpm_raw`, `tempo_curve` | Удары в минуту |
 | `onset_density`, `chord_change_rate` | События в секунду |

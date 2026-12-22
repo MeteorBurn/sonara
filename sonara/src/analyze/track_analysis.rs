@@ -518,6 +518,9 @@ pub struct TrackAnalysis {
     pub grid_offset_sec: Option<Float>,
     /// Frame indices of bar-starting beats (subset of `beats`).
     pub downbeats: Option<Vec<usize>>,
+    /// Frame indices of the downbeats that start a 4-bar block (subset of
+    /// `downbeats`); `None` when the track has too few beats to tell.
+    pub four_bar_starts: Option<Vec<usize>>,
     /// How rigidly beats fit a constant-tempo grid, in `[0, 1]`:
     /// `1 - MAD / median` of the intervals between the beats' sub-frame
     /// positions. A sequenced track reads about 0.99, not exactly 1.

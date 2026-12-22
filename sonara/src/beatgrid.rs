@@ -333,6 +333,16 @@ pub fn beat_numbers(beats: &[usize], frames_per_beat: f64, steady: bool) -> Vec<
     beats.iter().map(|&b| number(b) - number(*first)).collect()
 }
 
+/// Where the bars and the 4-bar blocks of a track start, as beat frames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarStarts {
+    /// Beats that start a bar.
+    pub downbeats: Vec<usize>,
+    /// The downbeats that start a 4-bar block; `None` when the kick chose the
+    /// bars, which says nothing about blocks.
+    pub four_bar_starts: Option<Vec<usize>>,
+}
+
 /// Detect downbeats where the music's sections change.
 ///
 /// In club music a new section starts on the downbeat of a 4-bar period
@@ -354,14 +364,14 @@ pub fn beat_numbers(beats: &[usize], frames_per_beat: f64, steady: bool) -> Vec<
 /// The offset with most votes wins, ties going to the larger summed score
 /// (Automix, the code of Zehren et al., `Periodicity.getPhase`
 /// "quantitative"), then to the lower offset; the bar phase is that offset
-/// modulo `beats_per_bar`.
+/// modulo `beats_per_bar`, and the 4-bar blocks start at the offset itself.
 ///
 /// `log_mel` is `ln(1 + mel power)` `(n_mels, n_frames)` of the analysis pass
 /// with Slaney mel bands from 0 Hz to `sr / 2`; `chroma` is `(12, n_frames)`;
 /// both share the frame space of `beats`. `numbers` counts the beats: their
 /// order, or their place on one grid ([`beat_numbers`]), which never decreases.
 /// Returns `None` when no block has two phrase periods of beats (or no rows);
-/// otherwise a subset of `beats`.
+/// otherwise the starts of the bars and of the blocks.
 pub fn detect_downbeats_phrase(
     beats: &[usize],
     numbers: &[usize],
@@ -369,7 +379,7 @@ pub fn detect_downbeats_phrase(
     chroma: ArrayView2<Float>,
     sr: u32,
     beats_per_bar: usize,
-) -> Option<Vec<usize>> {
+) -> Option<BarStarts> {
     let bpb = beats_per_bar.max(1);
     let period = PHRASE_BARS * bpb;
     let n_mels = log_mel.nrows();
@@ -421,7 +431,11 @@ pub fn detect_downbeats_phrase(
         .collect();
     // An extra beat shares its number with a neighbour: one bar start each.
     downbeats.dedup_by_key(|&mut (n, _)| n);
-    Some(downbeats.into_iter().map(|(_, b)| b).collect())
+    let blocks = downbeats.iter().filter(|&&(n, _)| n % period == winner);
+    Some(BarStarts {
+        four_bar_starts: Some(blocks.map(|&(_, b)| b).collect()),
+        downbeats: downbeats.into_iter().map(|(_, b)| b).collect(),
+    })
 }
 
 /// One block's score per offset in `0..period` (see [`detect_downbeats_phrase`]),
@@ -772,9 +786,11 @@ mod tests {
         };
         let log_mel = ndarray::Array2::from_shape_fn((128, n_frames), |(r, f)| value(r, f));
         let chroma = ndarray::Array2::from_shape_fn((12, n_frames), |(r, f)| value(r + 128, f));
-        let downbeats =
+        let BarStarts { downbeats, four_bar_starts } =
             detect_downbeats_phrase(&beats, &order, log_mel.view(), chroma.view(), SR, 4).unwrap();
         assert_eq!(downbeats, beats.iter().skip(start).step_by(4).copied().collect::<Vec<_>>());
+        // The features change every four bars, on the first beat of a block.
+        assert_eq!(four_bar_starts, Some([2, 18, 34, 50, 66].map(|beat| beat * fpb).to_vec()));
 
         // Fewer than two 4-bar periods of beats: no phrase phase.
         let (few, log_mel, chroma) = (&beats[..20], log_mel.view(), chroma.view());
@@ -785,13 +801,14 @@ mod tests {
         let lost: Vec<usize> = beats.iter().copied().filter(|&b| b != 41 * fpb).collect();
         let numbers = beat_numbers(&lost, fpb as f64, false);
         let found = detect_downbeats_phrase(&lost, &numbers, log_mel, chroma, SR, 4).unwrap();
-        assert_eq!(found, downbeats);
+        assert_eq!(found.downbeats, downbeats);
+        assert_eq!(found.four_bar_starts, four_bar_starts);
         // Losing the start of a bar leaves that bar without one.
         let lost: Vec<usize> = beats.iter().copied().filter(|&b| b != 42 * fpb).collect();
         let numbers = beat_numbers(&lost, fpb as f64, false);
         let found = detect_downbeats_phrase(&lost, &numbers, log_mel, chroma, SR, 4).unwrap();
         let rest: Vec<usize> = downbeats.iter().copied().filter(|&b| b != 42 * fpb).collect();
-        assert_eq!(found, rest);
+        assert_eq!(found.downbeats, rest);
     }
 
     #[test]

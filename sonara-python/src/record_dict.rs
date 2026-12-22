@@ -283,6 +283,8 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
     }
     if let Some(ref v) = r.downbeats {
         d.set_item("downbeats", v.clone())?;
+        // None when the track has too few beats to tell its 4-bar blocks.
+        d.set_item("four_bar_starts", r.four_bar_starts.clone())?;
     }
     if let Some(v) = r.grid_stability {
         d.set_item("grid_stability", v)?;
@@ -810,6 +812,12 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         instrumentalness: opt_field!(cached, "instrumentalness", f32, "a float"),
         grid_offset_sec: opt_field!(cached, "grid_offset_sec", f32, "a float"),
         downbeats: opt_field!(cached, "downbeats", Vec<usize>, "a list of ints"),
+        four_bar_starts: opt_field!(
+            cached,
+            "four_bar_starts",
+            Vec<usize>,
+            "a list of ints or None"
+        ),
         grid_stability: opt_field!(cached, "grid_stability", f32, "a float"),
         // Emitted together, keyed on a present confidence; the two ratios may
         // be a stored None (abstain), which reads back as None.
