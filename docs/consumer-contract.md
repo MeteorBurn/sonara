@@ -643,7 +643,9 @@ In a record as analyzed, `None` means "measured, could not tell"; a record made
 before these keys existed lacks them. `augment_analysis` writes them as `None`
 into such a record unless it recomputes the feature, so check for the keys
 before augmenting. Both are meant for electronic music with a steady beat and
-are weak on pop songs.
+are weak on pop songs. A `strength` of 0.3 or more is a guide to the large
+sections of an electronic track (README, "Structure & energy"); SONARA drops no section
+by it, and `None` does not mean that nothing changes there.
 
 `mood_aggressive` no longer depends on the rest of the request (2026-10-03, no
 schema bump): a `mood` request computes `dissonance` for its `0.20·dissonance`

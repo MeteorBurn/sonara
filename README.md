@@ -560,7 +560,11 @@ side of the boundary (Foote checkerboard novelty of the same bar similarities)
 and reads 1 at the track's largest change; it is `None` for the first section,
 within 4 bars of the track's ends, and with fewer than 16 bars. It separates
 boundaries well on electronic music with a steady beat and hardly at all on pop
-songs, where most of them read high. With
+songs, where most of them read high. For the large sections of an electronic
+track, keep the cuts with a `strength` of 0.3 or more (the peak threshold of
+Automix, the code of Zehren et al.) and join the others to the section before
+them. It is a guide, not a rule: one listener heard a change at 9 of 10 such cuts
+and at 2 of 10 weaker ones. With
 fewer than 16 bars the boundaries use classical self-similarity novelty (Foote)
 instead: a per-window timbral descriptor (mean MFCC)
 builds a cosine self-similarity matrix, a Gaussian-tapered checkerboard kernel
