@@ -288,6 +288,7 @@ pub fn beat_track_detailed_with_dp_envelope(
         bpm_min,
         bpm_max,
         dp_envelope,
+        None,
         false,
     )?;
     Ok((estimate, beats))
@@ -302,7 +303,7 @@ pub(crate) struct BeatPositions {
     /// The beats as tracked, before a steady track's beats are laid on one grid:
     /// how evenly a track keeps time is measured on them. Their number can differ.
     pub tracked: Vec<f64>,
-    /// Frames per beat of the constant grid `reported` lies on; `None` without one.
+    /// Period in frames of the constant grid, including a resolved half-beat split.
     pub grid_period: Option<f64>,
 }
 
@@ -324,7 +325,8 @@ impl BeatPositions {
     }
 }
 
-/// [`beat_track_detailed_with_dp_envelope`], plus, when `range_free_beats` is
+/// The fused analyzer can also supply its low-frequency envelope to
+/// resolve sustained half-beat switches. When `range_free_beats` is
 /// set, the beats a call without a BPM range would return (bit-identical to
 /// one). `tempo_raw` is that call's tempo. The aggression lane reads both, so
 /// its rhythm component does not move with the caller's display range.
@@ -340,6 +342,7 @@ pub(crate) fn beat_track_with_range_free_beats(
     bpm_min: Option<Float>,
     bpm_max: Option<Float>,
     dp_envelope: Option<ArrayView1<Float>>,
+    low_envelope: Option<ArrayView1<Float>>,
     range_free_beats: bool,
 ) -> Result<(TempoEstimate, Vec<usize>, Option<Vec<usize>>, BeatPositions)> {
     let sr_f = sr as Float;
@@ -451,7 +454,8 @@ pub(crate) fn beat_track_with_range_free_beats(
     // MAX_ALTERNATIVE_LEVELS further ACF peaks, one level per beat period.
     let mut levels: Vec<TempoLevel> = Vec::with_capacity(MAX_ALTERNATIVE_LEVELS + 1);
     let mut seen_periods = Vec::with_capacity(MAX_ALTERNATIVE_LEVELS + 1);
-    for lag in std::iter::once(acf.selected_lag()).chain(acf.peak_lags()) {
+    let peak_lags = acf.peak_lags();
+    for lag in std::iter::once(acf.selected_lag()).chain(peak_lags.iter().copied()) {
         if levels.len() > MAX_ALTERNATIVE_LEVELS {
             break;
         }
@@ -565,11 +569,28 @@ pub(crate) fn beat_track_with_range_free_beats(
             (beats, times)
         };
         let local_score = beat_local_score(track_norm.view(), frames_per_beat);
-        let (beats, times) = respace_carried_beats(beats, times, local_score.view());
         let period = 60.0 * frame_rate as f64 / tempo as f64;
-        let on_grid = steady
-            .then(|| one_grid(&times, period, local_score.len()))
-            .flatten();
+        let mut split = None;
+        let (beats, times) = if let Some((pulse, _)) = beat_period_consensus(&times) {
+            let held = held_beats(&beats, pulse, local_score.view());
+            if (0.5..1.5).contains(&(pulse / period)) {
+                if let Some(low) = low_envelope.as_ref() {
+                    let double_pulse = peak_lags.contains(&((period / 2.0).round() as usize));
+                    split = split_grid_phase(
+                        &times, &held, period, frame_rate, low.view(), double_pulse, steady,
+                    );
+                }
+            }
+            respace_carried_beats(beats, times, local_score.view(), &held, pulse)
+        } else {
+            (beats, times)
+        };
+        let on_grid = if steady {
+            one_grid(&times, period, local_score.view(), split)
+        } else {
+            split.zip(times.last())
+                .map(|(phase, &last)| grid_at_phase(last, period, phase, local_score.len()))
+        };
         match on_grid {
             Some(grid) => {
                 let frames = grid.iter().map(|&t| t.round() as usize).collect();
@@ -584,7 +605,7 @@ pub(crate) fn beat_track_with_range_free_beats(
     // `acf_tempo` unfolded); the level choice itself never depends on the range.
     let range_free_beats = range_free_beats.then(|| {
         let raw_frames_per_beat = frames_per_beat_of(raw);
-        if raw_frames_per_beat == frames_per_beat {
+        if raw_frames_per_beat == frames_per_beat && tempo == tempo_raw {
             beats.clone()
         } else {
             beats_at(raw_frames_per_beat, tempo_raw).0
@@ -603,14 +624,27 @@ pub(crate) fn beat_track_with_range_free_beats(
     ))
 }
 
+/// Above-average local maxima within half a beat of a tracked beat.
+fn held_beats(beats: &[usize], period: f64, local_score: ArrayView1<Float>) -> Vec<usize> {
+    let n_frames = local_score.len();
+    let half = (period / 2.0) as usize;
+    (0..beats.len())
+        .filter(|&i| {
+            let b = beats[i];
+            b < n_frames && local_score[b] > 0.0 && {
+                let window = ndarray::s![b.saturating_sub(half)..(b + half + 1).min(n_frames)];
+                local_score.slice(window).iter().all(|&v| v <= local_score[b])
+            }
+        })
+        .collect()
+}
+
 /// Re-space the beats the tracker carried through stretches without onsets.
 ///
 /// The DP steps a whole number of frames, so where no onset holds it (a
 /// breakdown) the beats drift by up to half a frame per beat and can lose or
-/// gain a beat over the stretch. A beat is held by an onset when its local
-/// score is above the track's mean (the envelope is z-scored: above 0) and the
-/// largest within half a beat period on either side. Between two consecutive
-/// held beats the number of beats is `round(span / period)`, `period` being
+/// gain a beat over the stretch. Between two consecutive `held` beats (see
+/// [`held_beats`]) the number of beats is `round(span / period)`, `period` being
 /// the beat-pair consensus of the track; where the DP tracked a different
 /// number, the beats between them are spaced evenly. Elsewhere the beats stay.
 /// `local_score` is the DP's local score, in the frame space of `beats`.
@@ -623,21 +657,10 @@ fn respace_carried_beats(
     beats: Vec<usize>,
     times: Vec<f64>,
     local_score: ArrayView1<Float>,
+    held: &[usize],
+    period: f64,
 ) -> (Vec<usize>, Vec<f64>) {
     let n_frames = local_score.len();
-    let Some((period, _)) = beat_period_consensus(&times) else {
-        return (beats, times);
-    };
-    let half = (period / 2.0) as usize;
-    let held: Vec<usize> = (0..beats.len())
-        .filter(|&i| {
-            let b = beats[i];
-            b < n_frames && local_score[b] > 0.0 && {
-                let window = ndarray::s![b.saturating_sub(half)..(b + half + 1).min(n_frames)];
-                local_score.slice(window).iter().all(|&v| v <= local_score[b])
-            }
-        })
-        .collect();
     let (Some(&first), Some(&last)) = (held.first(), held.last()) else {
         return (beats, times);
     };
@@ -670,9 +693,14 @@ fn respace_carried_beats(
 ///
 /// Through a breakdown the tracker can stay off the beat for many bars. When the
 /// tempo is known to be constant, the grid says where those beats are; its phase
-/// is the circular mean of all the tracked `positions`. `None` for beats on
+/// starts at the circular mean of the `positions`. `None` for beats on
 /// another tempo level than `period`.
-fn one_grid(positions: &[f64], period: f64, n_frames: usize) -> Option<Vec<f64>> {
+fn one_grid(
+    positions: &[f64],
+    period: f64,
+    local_score: ArrayView1<Float>,
+    split: Option<f64>,
+) -> Option<Vec<f64>> {
     let [first, .., last] = positions else {
         return None;
     };
@@ -685,14 +713,164 @@ fn one_grid(positions: &[f64], period: f64, n_frames: usize) -> Option<Vec<f64>>
         let (ts, tc) = (turn * t / period).sin_cos();
         (s + ts, c + tc)
     });
-    let phase = sin.atan2(cos) / turn;
-    let number = |t: f64| (t / period - phase).round() as i64;
-    Some(
-        (0..=number(*last))
-            .map(|n| (n as f64 + phase) * period)
-            .filter(|t| (0.0..n_frames as f64).contains(&t.round()))
-            .collect(),
-    )
+    let n_frames = local_score.len();
+    // Opposite runs of the tracker can put the circular mean between attacks.
+    // If the grid has no positive evidence above the z-score baseline, solve
+    // Ellis's objective at fixed period: only the sum of local scores varies.
+    let mut phase = sin.atan2(cos) / turn;
+    let evidence = (0..=(n_frames as f64 / period).ceil() as usize)
+        .map(|n| ((n as f64 + phase) * period).round())
+        .filter(|&t| (0.0..n_frames as f64).contains(&t))
+        .map(|t| local_score[t as usize] as f64)
+        .sum::<f64>();
+    if evidence <= 0.0 {
+        phase = strongest_grid_phase(local_score, period, phase, evidence);
+    }
+    if let Some(alternative) = split {
+        // Keep the original sub-frame fit if it is on the same side of the beat.
+        let d = phase - alternative;
+        if (d - d.round()).abs() > 0.25 {
+            phase = alternative;
+        }
+    }
+    Some(grid_at_phase(*last, period, phase, n_frames))
+}
+
+fn grid_at_phase(last: f64, period: f64, phase: f64, n_frames: usize) -> Vec<f64> {
+    let end = (last / period - phase).round() as i64;
+    (0..=end)
+        .map(|n| (n as f64 + phase) * period)
+        .filter(|t| (0.0..n_frames as f64).contains(&t.round()))
+        .collect()
+}
+
+/// Recover the grid phase only when the tracker has sustained
+/// runs on both sides of the pulse. Check individual attacks: opposite
+/// errors can cancel in the mean even when the tempo is drifting.
+fn split_grid_phase(
+    times: &[f64],
+    held: &[usize],
+    period: f64,
+    frame_rate: Float,
+    low: ArrayView1<Float>,
+    double_pulse: bool,
+    steady: bool,
+) -> Option<f64> {
+    // Mixxx beatutils: 16 beats per region, 25 ms tolerance, one outlier.
+    const REGION: usize = 16;
+    let tolerance = 0.025 * frame_rate as f64;
+    let half = period / 2.0;
+    if steady && !double_pulse {
+        return None;
+    }
+    if held.len() < REGION || times.len() < 2 * REGION || half <= 2.0 * tolerance {
+        return None;
+    }
+    let omega = std::f64::consts::TAU / half;
+    let (sin, cos) = held.iter().fold((0.0, 0.0), |(s, c), &i| {
+        let (x, y) = (times[i] * omega).sin_cos();
+        (s + x, c + y)
+    });
+    let origin = sin.atan2(cos) / omega;
+    let distance = |t: f64, p: f64| (t - origin - ((t - origin) / p).round() * p).abs();
+    let mut last_outlier = None;
+    for (j, &i) in held.iter().enumerate() {
+        if distance(times[i], half) > tolerance {
+            if last_outlier.is_some_and(|prev| j - prev < REGION) {
+                return None;
+            }
+            last_outlier = Some(j);
+        }
+    }
+    let offsets: Vec<_> = times.iter().map(|&t| distance(t, period)).collect();
+    for phase in [0.0, half] {
+        let supported = held.iter().any(|&i| {
+            if (offsets[i] - phase).abs() > tolerance {
+                return false;
+            }
+            let first = i.saturating_sub(REGION - 1);
+            let end = (i + REGION).min(times.len());
+            offsets[first..end].windows(REGION).any(|w| {
+                w.iter().filter(|&&d| (d - phase).abs() > tolerance).take(2).count() <= 1
+            })
+        });
+        if !supported {
+            return None;
+        }
+    }
+
+    // Hockman et al. (2012), §§2.4–2.5: low onsets within ±2 samples
+    // at 11.6 ms, weighted 1..1.3 by beat support. The tracker is split,
+    // so require the winner to survive even the opposite weighting.
+    let radius = (2.0 * 0.0116 * frame_rate as f64).round() as usize;
+    let mut accents = [0.0; 2];
+    let mut pairs = [[0.0; 2]; 2];
+    for cycle in 0..=(low.len() as f64 / period) as usize {
+        let start = origin + cycle as f64 * period;
+        if start < 0.0 || (start + half).round() >= low.len() as f64 {
+            continue;
+        }
+        for (side, t) in [start, start + half].into_iter().enumerate() {
+            let i = t.round() as usize;
+            let range = ndarray::s![i.saturating_sub(radius)..(i + radius + 1).min(low.len())];
+            let accent = low.slice(range).iter().copied().fold(0.0, Float::max);
+            accents[side] += accent;
+            pairs[side][cycle % 2] += accent;
+        }
+    }
+    let side = usize::from(accents[1] > accents[0]);
+    const BEAT_WEIGHT: Float = 1.3;
+    if accents[side] <= BEAT_WEIGHT * accents[1 - side] {
+        return None;
+    }
+    // On a fixed grid even the weaker kick must beat the stronger offbeat.
+    let [a, b] = pairs[side];
+    let [c, d] = pairs[1 - side];
+    if steady && a.min(b) <= BEAT_WEIGHT * c.max(d) {
+        return None;
+    }
+    // A syncopated bass alone must not overturn the majority of the
+    // tracker unless the onset autocorrelation also peaks at half a beat.
+    let chosen = side as f64 * half;
+    let votes = offsets.iter().filter(|&&d| (d - chosen).abs() < half / 2.0).count();
+    if !double_pulse && votes * 2 <= times.len() {
+        return None;
+    }
+    Some((origin + chosen) / period)
+}
+
+/// Sweep all distinct rounded grids, including sub-frame shifts at fractional
+/// periods. Start just after -0.5 frames, so beat n is in floor(n * period).
+/// Crossing frame boundary i changes the sum by score[i] - score[i - 1].
+fn strongest_grid_phase(scores: ArrayView1<Float>, period: f64, mut phase: f64, mut best: f64) -> f64 {
+    let mut sum = (0usize..)
+        .map(|n| (n as f64 * period) as usize)
+        .take_while(|&i| i < scores.len())
+        .map(|i| scores[i] as f64)
+        .sum::<f64>();
+    let mut boundaries: Vec<_> = (1..=scores.len())
+        .map(|i| {
+            let delta = scores.get(i).copied().unwrap_or_default() as f64 - scores[i - 1] as f64;
+            // Use the same rounded product as the initial sum. A direct
+            // remainder can count a boundary twice when n * period rounds to i.
+            let frame = i as f64;
+            let nearest = (frame / period).round() * period;
+            ((frame - nearest).rem_euclid(period), delta)
+        })
+        .filter(|&(offset, _)| offset > 0.0)
+        .collect();
+    boundaries.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut start = 0.0;
+    for (end, delta) in boundaries.into_iter().chain([(period, 0.0)]) {
+        if end > start && sum > best {
+            phase = ((start + end) / 2.0 - 0.5) / period;
+            best = sum;
+        }
+        sum += delta;
+        start = end;
+    }
+    phase
 }
 
 /// One tempo level: an ACF lag, its tempo and the beats the DP tracks at that
@@ -1862,14 +2040,49 @@ mod tests {
             .filter(|&i| i != 0 && i != 150)
             .map(|i| if (100..220).contains(&i) { on_beat(i) + 10.0 } else { on_beat(i) })
             .collect();
-        let beats = one_grid(&tracked, 20.5, 10_000).unwrap();
+        let score = Array1::ones(10_000);
+        let beats = one_grid(&tracked, 20.5, score.view(), None).unwrap();
         assert_eq!(beats.len(), 400);
         // The beats off the grid pull its phase a little, never to the next beat.
         assert!(beats.iter().enumerate().all(|(i, &b)| (b - on_beat(i)).abs() < 2.0));
         // Nothing past the end of the track; no grid at another tempo level.
-        assert!(one_grid(&tracked, 20.5, 8000).unwrap().iter().all(|&b| b.round() < 8000.0));
-        assert_eq!(one_grid(&tracked, 10.25, 10_000), None);
-        assert_eq!(one_grid(&[5.0], 20.5, 10_000), None);
+        let clipped = one_grid(&tracked, 20.5, score.slice(ndarray::s![..8000]), None).unwrap();
+        assert!(clipped.iter().all(|&b| b.round() < 8000.0));
+        assert_eq!(one_grid(&tracked, 10.25, score.view(), None), None);
+        assert_eq!(one_grid(&[5.0], 20.5, score.view(), None), None);
+    }
+
+    #[test]
+    fn one_grid_recovers_when_the_tracker_splits_between_two_phases() {
+        let tracked = [2.0, 22.0, 42.0, 71.0, 91.0, 111.0];
+        let mut score = Array1::from_elem(120, -1.0);
+        for t in [2, 22, 42, 82, 102] {
+            score[t] = 4.0;
+        }
+        let grid = one_grid(&tracked, 20.0, score.view(), None).unwrap();
+        assert_eq!(grid.iter().map(|t| t.round() as usize).collect::<Vec<_>>(), [2, 22, 42, 62, 82, 102]);
+    }
+
+    #[test]
+    fn one_grid_finds_a_subframe_maximum_even_when_all_sums_are_negative() {
+        let mut score = Array1::from_elem(82, -2.0);
+        for t in [1, 22, 42, 63] {
+            score[t] = -1.0;
+        }
+        let grid = one_grid(&[4.0, 24.5, 45.0, 65.5], 20.5, score.view(), None).unwrap();
+        assert_eq!(grid.iter().map(|t| t.round() as usize).collect::<Vec<_>>(), [1, 22, 42, 63]);
+    }
+
+    #[test]
+    fn one_grid_counts_an_exact_frame_boundary_only_once() {
+        let period = 60.0 * 22050.0 / 512.0 / 165.0;
+        let mut score = Array1::zeros(11027);
+        score[11024] = -2.0;
+        score[11025] = -1.0;
+        // Beat 704 lands right at frame 11025. A zero-score grid already
+        // wins and must not move to a spurious positive maximum.
+        let phase = strongest_grid_phase(score.view(), period, 0.25, 0.0);
+        assert!((phase - 0.25).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -1901,7 +2114,7 @@ mod tests {
             envelope[at.floor() as usize + 1] += at.fract() as Float;
         }
         let (estimate, beats, _, positions) = beat_track_with_range_free_beats(
-            None, Some(envelope.view()), 22050, 512, 120.0, 100.0, true, None, None, None, false,
+            None, Some(envelope.view()), 22050, 512, 120.0, 100.0, true, None, None, None, None, false,
         )
         .unwrap();
         assert_eq!(estimate.tempo, 128.0);
@@ -1926,11 +2139,56 @@ mod tests {
         }
         let beats: Vec<usize> = times.iter().map(|t| t.round() as usize).collect();
 
-        let (beats, times) = respace_carried_beats(beats, times, local_score.view());
+        let period = beat_period_consensus(&times).unwrap().0;
+        let held = held_beats(&beats, period, local_score.view());
+        let (beats, times) = respace_carried_beats(beats, times, local_score.view(), &held, period);
         assert_eq!(beats.len(), truth.len(), "the lost beat is restored");
         for (t, want) in times.iter().zip(&truth) {
             assert!((t - want).abs() < 0.5, "beat at {t}, expected {want}");
         }
+    }
+
+    #[test]
+    fn split_grid_requires_two_sustained_phases_and_a_stable_clock() {
+        let mut times: Vec<_> = (0..64)
+            .map(|i| 3.0 + 20.5 * i as f64 + if i >= 20 { 10.25 } else { 0.0 })
+            .collect();
+        let held: Vec<_> = (0..times.len()).collect();
+        let mut low = Array1::zeros(1320);
+        for i in 0..64 {
+            low[(3.0 + 20.5 * i as f64).round() as usize] = 1.0;
+        }
+        // Without a separate double-time peak, don't overturn the majority.
+        assert!(split_grid_phase(&times, &held, 20.5, 40.0, low.view(), false, false).is_none());
+        let phase = split_grid_phase(&times, &held, 20.5, 40.0, low.view(), true, false).unwrap();
+        assert!((phase * 20.5 - 3.0).abs() < 1e-6);
+        assert!(split_grid_phase(&times, &held[20..], 20.5, 40.0, low.view(), true, false).is_none());
+        times[30] += 3.0;
+        times[31] -= 3.0;
+        assert!(split_grid_phase(&times, &held, 20.5, 40.0, low.view(), true, false).is_none());
+    }
+
+    #[test]
+    fn fixed_grid_requires_kicks_on_both_beat_parities() {
+        let times: Vec<_> = (0..64)
+            .map(|i| 3.0 + 20.0 * i as f64 + if i >= 20 { 10.0 } else { 0.0 })
+            .collect();
+        let held: Vec<_> = (0..times.len()).collect();
+        let mut low = Array1::zeros(1280);
+        for i in 0..64 {
+            low[3 + i * 20] = if i % 2 == 0 { 4.0 } else { 1.0 };
+            low[13 + i * 20] = 1.0;
+        }
+        // Stronger in total, but only on alternate beats.
+        assert!(split_grid_phase(&times, &held, 20.0, 40.0, low.view(), true, true).is_none());
+        for i in (1..64).step_by(2) {
+            low[3 + i * 20] = 4.0;
+        }
+        assert!(split_grid_phase(&times, &held, 20.0, 40.0, low.view(), false, true).is_none());
+        let phase = split_grid_phase(&times, &held, 20.0, 40.0, low.view(), true, true);
+        let score = Array1::ones(1280);
+        let grid = one_grid(&times, 20.0, score.view(), phase).unwrap();
+        assert!((grid[0] - 3.0).abs() < 1e-6);
     }
 
     #[test]

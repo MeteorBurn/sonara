@@ -360,7 +360,7 @@ pub(crate) fn aggression_canonical_lane(y: ArrayView1<'_, Float>) -> Result<Aggr
     );
     let (padded_onset, padded_beat_onset) = (rhythm.onset, rhythm.beat);
 
-    let (tempo, beats) = crate::beat::beat_track_detailed_with_dp_envelope(
+    let (tempo, beats, _, _) = crate::beat::beat_track_with_range_free_beats(
         None,
         Some(padded_onset.view()),
         sample_rate,
@@ -371,6 +371,8 @@ pub(crate) fn aggression_canonical_lane(y: ArrayView1<'_, Float>) -> Result<Aggr
         None,
         None,
         Some(padded_beat_onset.view()),
+        Some(rhythm.low.view()),
+        false,
     )?;
     let bpm = tempo.tempo;
     let onset_frames = crate::onset::onset_detect(

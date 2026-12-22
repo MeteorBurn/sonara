@@ -209,6 +209,7 @@ pub(crate) fn analyze_signal_inner(
             config.bpm_min,
             config.bpm_max,
             Some(beat_env_padded.view()),
+            Some(low_env_padded.view()),
             want_range_free_beats,
         )?;
     let bpm = tempo_estimate.tempo;
@@ -442,9 +443,18 @@ pub(crate) fn analyze_signal_inner(
     // The grid takes its bar length from the meter, requested or not, so that
     // `downbeats` and `segments` do not depend on what else was asked for.
     let meter = if extended && (config.wants("time_signature") || wants_bars) {
+        // Frame rounding can make the same drum sound recur every third beat.
         let beat_times: Vec<f64> = beats[..n_tracked]
             .iter()
-            .map(|&frame| frame as f64 * hop_length as f64 / sr as f64)
+            .enumerate()
+            .map(|(i, &frame)| {
+                let time = if beat_positions.grid_period.is_some() {
+                    beat_positions.reported[i]
+                } else {
+                    frame as f64
+                };
+                time * hop_length as f64 / sr as f64
+            })
             .collect();
         crate::feature::rhythm::meter_from_beats(y, sr, &beat_times)
     } else {
