@@ -54,6 +54,14 @@ files = [str(p) for p in Path("~/Music").expanduser().rglob("*.mp3")]
 results = sonara.analyze_batch(files, mode="playlist")
 ```
 
+An analysis has two settings: `mode` picks which features are computed, `grid_mode` which algorithm finds the tempo and the beats. For house, techno and other club music, choose `grid_mode="high_precision"` (in the source tree, not yet in the release wheel):
+
+```python
+r = sonara.analyze_file("track.mp3", mode="playlist", grid_mode="high_precision")
+```
+
+See [Two kinds of presets](#two-kinds-of-presets).
+
 This fork release provides a Windows x64 wheel. Requires Python 3.10+.
 
 The package is based on SONARA 0.3.7 with Symphonia 0.6.1, patched Hound 3.5.1, WAV fallback, and reduced metadata probing when tags are not requested. This release measures tempo and beats precisely (analysis schema `7`): `bpm` is the tempo of the tracked beats, steady tracks report their exact integer tempo, and the tempo level is chosen by how well each candidate level's beats fit the onsets. Every field keeps its meaning and units, but stored schema-6 `bpm`, `beats` and `downbeats` differ from a fresh run — see [CHANGELOG.md](CHANGELOG.md).
@@ -64,7 +72,23 @@ Installing `sonara` from PyPI retrieves the upstream package. Upstream also prov
 
 ## Analysis Pipeline
 
-sonara includes a fused analysis pipeline that extracts all features in a single optimized pass. Three modes control the depth of analysis:
+sonara includes a fused analysis pipeline that extracts all features in a single optimized pass.
+
+### Two kinds of presets
+
+| Setting | What it picks | Values | Default |
+|---|---|---|---|
+| `mode` | Which features are computed | `compact`, `playlist`, `full` | `compact` |
+| `grid_mode` | Which algorithm finds the beat grid | `sonara`, `normal`, `dynamic`, `high_precision`, `high_precision_dynamic`, `high_precision_auto` | `sonara` |
+
+The two are independent: any `mode` goes with any `grid_mode`. `grid_mode` adds no feature; it changes the values of those that rest on the beats: `bpm`, `beats`, downbeats, meter, tempo curve, sections, chords by beat, danceability, mood and the similarity vector. Loudness, spectrum, timbre, key and fingerprint are the same in every `grid_mode`. Results of different grid presets are not comparable, so use one for a whole library; `provenance` records both settings.
+
+- Club music at a steady tempo: `grid_mode="high_precision"`.
+- Pop music or music in 3/4: `grid_mode="sonara"`.
+- A tempo that changes: `"dynamic"` or `"high_precision_dynamic"`.
+- Commercial use: any but the three `high_precision` ones, whose network weights forbid it.
+
+[Modes](#modes) lists the features, [Grid presets](#grid-presets) the algorithms, their accuracy and limits.
 
 ### Modes
 
@@ -115,7 +139,8 @@ r['zero_crossing_rate']     # Percussiveness proxy
 r['duration_sec']           # Track length
 r['provenance']             # How the result was produced: {"schema_version",
                             # "sample_rate" (effective Hz), "hop_length",
-                            # "mode", "requested_features" (when features=[...])}
+                            # "mode", "grid_mode",
+                            # "requested_features" (when features=[...])}
                             # Frame indices convert to seconds as
                             # frame * hop_length / sample_rate.
 ```
@@ -243,7 +268,7 @@ tempo, beats = sonara.beat_track(y=y, sr=sr, bpm_min=79.0, bpm_max=192.0)
 
 ### Grid presets
 
-Two presets steer an analysis. `mode` picks which descriptors are computed; `grid_mode` picks the algorithm behind the beat grid: `bpm`, `beats` and everything counted on them (bars, tempo curve, sections, chords, danceability, the similarity vector). They combine freely:
+`grid_mode` picks the algorithm behind `bpm`, `beats` and everything counted on them. It combines freely with `mode` ([Two kinds of presets](#two-kinds-of-presets)):
 
 ```python
 r = sonara.analyze_file("track.flac", mode="playlist", grid_mode="high_precision")
@@ -1121,7 +1146,7 @@ sonara provides 100+ audio analysis functions:
 
 sonara is a two-crate Rust workspace:
 
-- **`sonara`** — Pure Rust core library (~18,000 LOC)
+- **`sonara`** — Pure Rust core library (~44,000 LOC)
 - **`sonara-python`** — PyO3 bindings (~1,200 LOC)
 
 ```text
@@ -1143,6 +1168,8 @@ sonara/src/
   tonal.rs        — HPCP, chord detection, dissonance (Sethares 1998)
   beat.rs         — Beat tracking (Ellis 2007 DP algorithm), tempo candidates, BPM range
   beatgrid.rs     — Beat grid: first-beat offset, downbeats, grid stability
+  rekordbox.rs    — The other grid presets (`grid_mode`): entry point, tempo range
+  rekordbox/      — Their stages; high_precision/ holds madmom's downbeat network
   onset.rs        — Onset detection (spectral flux + peak picking)
   decompose.rs    — HPSS, NMF
   effects.rs      — Time stretch, pitch shift, trim, split

@@ -30,6 +30,37 @@ SONARA — библиотека анализа музыки на Rust с Python-
 параметры и ограничения: название известного метода не означает, что здесь
 реализованы все варианты этого метода из научной литературы.
 
+## Два вида пресетов
+
+Анализ задают две независимые настройки. Любое значение одной сочетается с любым
+значением другой.
+
+| Настройка | Что выбирает | Значения | По умолчанию |
+|---|---|---|---|
+| `mode` | какие признаки считать | `compact`, `playlist`, `full` | `compact` |
+| `grid_mode` | каким алгоритмом искать темп и доли | `sonara`, `normal`, `dynamic`, `high_precision`, `high_precision_dynamic`, `high_precision_auto` | `sonara` |
+
+```python
+r = sonara.analyze_file("track.flac", mode="playlist", grid_mode="high_precision")
+```
+
+`grid_mode` не добавляет признаков. Он меняет значения тех, что стоят на долях:
+BPM, доли, начала тактов, размер, кривая темпа, части, аккорды по долям,
+танцевальность, настроение, вектор сходства. Громкость, спектр, тембр,
+тональность и отпечаток от него не зависят. Результаты с разными пресетами сетки
+между собой не сравнивать: на одну библиотеку — один пресет. Обе настройки
+записываются в `provenance`.
+
+- Клубная музыка с ровным темпом — `high_precision`.
+- Поп-музыка или размер 3/4 — `sonara`.
+- Меняющийся темп — `dynamic` или `high_precision_dynamic`.
+- Коммерческое использование — любой, кроме трёх `high_precision`: веса их сети это
+  запрещают.
+
+Набор признаков каждого режима: [Режимы](api.md#режимы-и-явный-выбор-признаков).
+Алгоритмы сетки: [Пресет сетки](api.md#пресет-сетки-grid_mode) и
+[их устройство](rhythm-tonality.md#пресеты-сетки-rekordboxrs).
+
 ## Архитектура и путь сигнала
 
 ```text
@@ -38,7 +69,7 @@ SONARA — библиотека анализа музыки на Rust с Python-
 Массив f32 (моно или каналы) + его sr ──┘
     │
     ├─ по каналам на их частоте: громкость BS.1770 / R128, пик, крест-фактор,
-    │  огибающая, стерео
+    │  огибающая, стерео; сетка, если `grid_mode` не `sonara`
     ├─ сведение в моно → ресэмплинг до частоты анализа
     ├─ кадровый проход: Hann → FFT → модуль / мощность
     │     ├─ mel → log-mel → MFCC и атаки → темп / удары
@@ -103,6 +134,7 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [onset.rs](../../sonara/src/onset.rs) | Сила атак, выбор пиков | [Ритм](rhythm-tonality.md) |
 | [beat.rs](../../sonara/src/beat.rs) | Кандидаты темпа, ACF, DP beat tracking, кривая темпа и PLP | [Ритм](rhythm-tonality.md) |
 | [beatgrid.rs](../../sonara/src/beatgrid.rs) | Якорь сетки, начала тактов и устойчивость междолевых интервалов | [Ритм](rhythm-tonality.md) |
+| [rekordbox.rs](../../sonara/src/rekordbox.rs), [rekordbox/](../../sonara/src/rekordbox/) | Остальные пресеты сетки (`grid_mode`): ступени анализа, в `high_precision/` — нейросеть madmom | [Ритм](rhythm-tonality.md#пресеты-сетки-rekordboxrs) |
 | [tonal.rs](../../sonara/src/tonal.rs) | HPCP, распознавание аккордов и сенсорный диссонанс | [Гармония](rhythm-tonality.md) |
 | [perceptual.rs](../../sonara/src/perceptual.rs) | Энергия, danceability, key/Camelot, valence, acousticness | [Признаки](descriptors-models.md) и [гармония](rhythm-tonality.md) |
 | [native_dynamics.rs](../../sonara/src/native_dynamics.rs) | Громкость по BS.1770 / EBU R128 по каналам, пик по отсчётам, крест-фактор, огибающая | [Признаки](descriptors-models.md) |
