@@ -54,7 +54,7 @@ files = [str(p) for p in Path("~/Music").expanduser().rglob("*.mp3")]
 results = sonara.analyze_batch(files, mode="playlist")
 ```
 
-An analysis has two settings: `mode` picks which features are computed, `grid_mode` which algorithm finds the tempo and the beats. For house, techno and other club music, choose `grid_mode="high_precision"` (in the source tree, not yet in the release wheel):
+An analysis has two settings: `mode` picks which features are computed, `grid_mode` which algorithm finds the tempo and the beats (in the source tree, not yet in the release wheel):
 
 ```python
 r = sonara.analyze_file("track.mp3", mode="playlist", grid_mode="high_precision")
@@ -82,11 +82,6 @@ sonara includes a fused analysis pipeline that extracts all features in a single
 | `grid_mode` | Which algorithm finds the beat grid | `sonara`, `normal`, `dynamic`, `high_precision`, `high_precision_dynamic`, `high_precision_auto` | `sonara` |
 
 The two are independent: any `mode` goes with any `grid_mode`. `grid_mode` adds no feature; it changes the values of those that rest on the beats: `bpm`, `beats`, downbeats, meter, tempo curve, sections, chords by beat, danceability, mood and the similarity vector. Loudness, spectrum, timbre, key and fingerprint are the same in every `grid_mode`. Results of different grid presets are not comparable, so use one for a whole library; `provenance` records both settings.
-
-- Club music at a steady tempo: `grid_mode="high_precision"`.
-- Pop music or music in 3/4: `grid_mode="sonara"`.
-- A tempo that changes: `"dynamic"` or `"high_precision_dynamic"`.
-- Commercial use: any but the three `high_precision` ones, whose network weights forbid it.
 
 [Modes](#modes) lists the features, [Grid presets](#grid-presets) the algorithms, their accuracy and limits.
 
@@ -287,7 +282,7 @@ sonara.GRID_MODES              # every preset, the default first
 
 `analyze_file`, `analyze_signal` and `analyze_batch` all take `grid_mode`, one per call; an unknown name raises `ValueError`. The presets other than `"sonara"` reproduce the analysis of Rekordbox 7, without needing it ([THIRD-PARTY.md](THIRD-PARTY.md)); what follows is about them.
 
-- **Which one.** For club tracks at a constant tempo, `"high_precision"`. Against the grids of Mixed In Key on 700 house, techno and minimal tracks (agreement, not truth) it was on the beat on 667 and half a beat off on 14; `"sonara"` on 655 and 18. On 100 pop songs with hand-made labels it found the beats better (F 0.90 against 0.87) and the bar starts worse (0.63 against 0.72). It is not always right: like `"normal"`, it can sit half a beat off on some tracks. `"high_precision_auto"` can take a steady track for one that changes; the tempo of the changing path is the median over beats on frames of about 10 ms, so it can read 136.36 for a steady 136.
+- **Accuracy.** Against the grids of Mixed In Key on 700 tracks (agreement, not truth) `"high_precision"` was on the beat on 667 and half a beat off on 14; `"sonara"` on 655 and 18. On the 100 hand-labelled songs of RWC Popular it found the beats better (F 0.90 against 0.87) and the bar starts worse (0.63 against 0.72). It is not always right: like `"normal"`, it can sit half a beat off on some tracks. `"high_precision_auto"` can take a steady track for one that changes; the tempo of the changing path is the median over beats on frames of about 10 ms, so it can read 136.36 for a steady 136.
 - **Exact times.** Request `beatgrid` for `beat_times_sec`; `beats` are the same beats rounded to frames.
 - **BPM range.** `bpm_min` / `bpm_max` fold these grids too. Without a range they are folded into 70–180, except the high precision beats of a changing tempo, which keep their octave. The range is taken to the hundredth of a BPM: 180.01 is halved. The network finds beats between 70 and 180 BPM only (76–198 in audio analysed at 48 kHz).
 - **Bars.** They count bars of four. Where the meter reads `"3/4"`, the bars come from SONARA's own method on their beats.
