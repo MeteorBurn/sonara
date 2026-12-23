@@ -241,28 +241,31 @@ parameters are available on the lower-level beat tracker:
 tempo, beats = sonara.beat_track(y=y, sr=sr, bpm_min=79.0, bpm_max=192.0)
 ```
 
-### Rekordbox grids
+### Grid presets
 
-`grid_mode` picks the algorithm behind `bpm`, `beats` and everything counted on them (bars, tempo curve, sections, chords, danceability, the similarity vector). The default, `"sonara"`, is SONARA's own tracker. The others lay the grid as Rekordbox 7 does; Rekordbox itself is not needed.
+Two presets steer an analysis. `mode` picks which descriptors are computed; `grid_mode` picks the algorithm behind the beat grid: `bpm`, `beats` and everything counted on them (bars, tempo curve, sections, chords, danceability, the similarity vector). They combine freely:
 
 ```python
 r = sonara.analyze_file("track.flac", mode="playlist", grid_mode="high_precision")
 r['provenance']['grid_mode']   # "high_precision"
+sonara.GRID_MODES              # every preset, the default first
 ```
 
-| `grid_mode` | Rekordbox setting | Tempo |
+| `grid_mode` | Algorithm | Tempo |
 |---|---|---|
-| `"sonara"` | — | SONARA's own |
-| `"normal"` | Normal | one for the track |
-| `"dynamic"` | Dynamic | follows a tempo that changes |
-| `"high_precision"` | high precision, Normal | one for the track |
-| `"high_precision_dynamic"` | high precision, Dynamic | follows a tempo that changes |
-| `"high_precision_auto"` | high precision, Auto | chooses between the two |
+| `"sonara"` (default) | SONARA's own tracker | chosen by the tracker |
+| `"normal"` | band envelopes and drum patterns | one for the track |
+| `"dynamic"` | the same | follows a tempo that changes |
+| `"high_precision"` | the same, with a neural network | one for the track |
+| `"high_precision_dynamic"` | the same, with a neural network | follows a tempo that changes |
+| `"high_precision_auto"` | the same, with a neural network | chooses between the two |
 
-- **Which one.** For club tracks at a constant tempo, `"high_precision"`. It is not always right: like `"normal"`, it can sit half a beat off on some tracks. `"high_precision_auto"` can take a steady track for one that changes; the tempo of the changing path is the median over beats on frames of about 10 ms, so it can read 136.36 for a steady 136.
+`analyze_file`, `analyze_signal` and `analyze_batch` all take `grid_mode`, one per call; an unknown name raises `ValueError`. The presets other than `"sonara"` reproduce the analysis of Rekordbox 7, without needing it ([THIRD-PARTY.md](THIRD-PARTY.md)); what follows is about them.
+
+- **Which one.** For club tracks at a constant tempo, `"high_precision"`. Against the grids of Mixed In Key on 700 house, techno and minimal tracks (agreement, not truth) it was on the beat on 667 and half a beat off on 14; `"sonara"` on 655 and 18. On 100 pop songs with hand-made labels it found the beats better (F 0.90 against 0.87) and the bar starts worse (0.63 against 0.72). It is not always right: like `"normal"`, it can sit half a beat off on some tracks. `"high_precision_auto"` can take a steady track for one that changes; the tempo of the changing path is the median over beats on frames of about 10 ms, so it can read 136.36 for a steady 136.
 - **Exact times.** Request `beatgrid` for `beat_times_sec`; `beats` are the same beats rounded to frames.
-- **BPM range.** `bpm_min` / `bpm_max` fold these grids too. Without a range they are folded into 70–180, Rekordbox's usual range, except the high precision beats of a changing tempo, which keep their octave. The range is taken to the hundredth of a BPM: 180.01 is halved. The network finds beats between 70 and 180 BPM only (76–198 in audio analysed at 48 kHz).
-- **Bars.** Rekordbox counts bars of four. Where the meter reads `"3/4"`, the bars come from SONARA's own method on the Rekordbox beats.
+- **BPM range.** `bpm_min` / `bpm_max` fold these grids too. Without a range they are folded into 70–180, except the high precision beats of a changing tempo, which keep their octave. The range is taken to the hundredth of a BPM: 180.01 is halved. The network finds beats between 70 and 180 BPM only (76–198 in audio analysed at 48 kHz).
+- **Bars.** They count bars of four. Where the meter reads `"3/4"`, the bars come from SONARA's own method on their beats.
 - **Input.** These grids are made from the input's own channels, not from the resampled mono mix: give `analyze_signal` the signal at its own rate and set `target_sr`. A mono signal at 22 050 Hz works too, with a few more misses. Sample rates other than 44.1 and 48 kHz are converted first; rates that are not a multiple of 50 Hz (11 025) or lie outside 8–200 kHz are an error for the whole file.
 - **Time.** SONARA leaves out the silence an encoder puts in front of an MP3, Rekordbox keeps it: the same beat reads about 25 or 51 ms later in Rekordbox. In WAV, AIFF and FLAC the times are equal.
 - **No beats found.** `beats` is then empty and `bpm` is SONARA's own estimate.

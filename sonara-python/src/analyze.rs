@@ -1,7 +1,7 @@
 use crate::array::AudioIn;
 use numpy::ndarray::Axis;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyTuple};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -366,6 +366,8 @@ pub fn py_feature_dependencies(py: Python<'_>) -> PyResult<Vec<Bound<'_, PyDict>
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Record versions a consumer compares stored results against.
     m.add("ANALYSIS_SCHEMA_VERSION", rs::ANALYSIS_SCHEMA_VERSION)?;
+    // The values `grid_mode` takes, the default first.
+    m.add("GRID_MODES", PyTuple::new(m.py(), rs::GridMode::ALL.iter().map(|mode| mode.as_str()))?)?;
     m.add(
         "FINGERPRINT_VERSION",
         sonara::fingerprint::FINGERPRINT_VERSION,

@@ -162,7 +162,8 @@ def _check_grid_modes():
     assert own["provenance"]["grid_mode"] == "sonara"
     # 24 s give every analyser something to work on.
     long = np.tile(y, 3)
-    for mode in ("normal", "dynamic", "high_precision", "high_precision_dynamic", "high_precision_auto"):
+    assert sonara.GRID_MODES[0] == "sonara" and "high_precision" in sonara.GRID_MODES
+    for mode in sonara.GRID_MODES[1:]:
         r = sonara.analyze_signal(long, sr=sr, features=["beatgrid"], grid_mode=mode)
         assert r["provenance"]["grid_mode"] == mode
         assert abs(r["bpm"] - bpm) < 1.5, f"{mode}: {r['bpm']} BPM"

@@ -9,10 +9,11 @@ use super::registry::{
 use crate::error::{Result, SonaraError};
 use crate::types::Float;
 
-/// Which algorithm lays the beat grid: `bpm`, `beats` and everything counted on them.
+/// The grid preset: which algorithm lays `bpm`, `beats` and everything counted on them, as
+/// [`AnalysisMode`] picks the descriptors.
 ///
-/// The Rekordbox grids follow Rekordbox 7 (see `rekordbox.rs`). They hear the input's own
-/// channels, so give them the file, or the signal at its own rate. Their bars have four
+/// All but [`Sonara`](Self::Sonara) reproduce the analysis of Rekordbox 7. They hear the
+/// input's own channels, so give them the file, or the signal at its own rate. Their bars have four
 /// beats; where the meter is found to be triple, the bars come from SONARA's own method on
 /// their beats. High precision runs madmom's downbeat network, whose weights may not be
 /// used commercially (`sonara/models/madmom`).
@@ -22,11 +23,11 @@ pub enum GridMode {
     /// SONARA's own beat tracker.
     #[default]
     Sonara,
-    /// Rekordbox without the network, one tempo for the track.
+    /// Band envelopes and drum patterns, one tempo for the track.
     Normal,
-    /// Rekordbox without the network, following a tempo that changes.
+    /// The same, following a tempo that changes.
     Dynamic,
-    /// Rekordbox's high precision analysis, one tempo for the track.
+    /// With madmom's downbeat network, one tempo for the track.
     HighPrecision,
     /// High precision, following a tempo that changes.
     HighPrecisionDynamic,
@@ -35,7 +36,8 @@ pub enum GridMode {
 }
 
 impl GridMode {
-    const ALL: [GridMode; 6] = [
+    /// Every mode, the default first.
+    pub const ALL: &'static [GridMode] = &[
         GridMode::Sonara,
         GridMode::Normal,
         GridMode::Dynamic,
@@ -61,12 +63,13 @@ impl std::str::FromStr for GridMode {
     type Err = SonaraError;
 
     fn from_str(name: &str) -> Result<Self> {
-        Self::ALL.into_iter().find(|mode| mode.as_str() == name).ok_or_else(|| {
+        Self::ALL.iter().copied().find(|mode| mode.as_str() == name).ok_or_else(|| {
+            let names: Vec<&str> = Self::ALL.iter().map(|mode| mode.as_str()).collect();
             SonaraError::InvalidParameter {
                 param: "grid_mode",
                 reason: format!(
                     "unknown grid mode '{name}'; valid modes: {}",
-                    Self::ALL.map(GridMode::as_str).join(", ")
+                    names.join(", ")
                 ),
             }
         })

@@ -368,20 +368,40 @@ Rekordbox вида 68–135 допустимы); края включительн
 ближайшей границы и не доказательство, что музыкально правильна именно эта
 октава. Оба значения диапазона сохраняются в provenance.
 
-## Чья сетка: `grid_mode`
+## Пресет сетки: `grid_mode`
 
-Параметр выбирает алгоритм для `bpm`, `beats` и всего, что на них считается:
-`"sonara"` (по умолчанию), `"normal"`, `"dynamic"`, `"high_precision"`,
-`"high_precision_dynamic"`, `"high_precision_auto"`. Последние пять — сетки
-Rekordbox 7; сам Rekordbox не нужен. В Rust это `AnalysisConfig::grid_mode` типа
-`GridMode`. Значение сохраняется в `provenance.grid_mode`; записи с разными
+Анализ задают два независимых пресета. `mode` выбирает, какие дескрипторы
+считать, `grid_mode` — каким алгоритмом строить сетку: `bpm`, `beats` и всё, что
+на них считается.
+
+| `grid_mode` | Rust, `GridMode` | Алгоритм | Темп |
+|---|---|---|---|
+| `"sonara"` (по умолчанию) | `Sonara` | следилка SONARA | выбирает следилка |
+| `"normal"` | `Normal` | огибающие полос и рисунок ударных | один на трек |
+| `"dynamic"` | `Dynamic` | то же | следует за меняющимся темпом |
+| `"high_precision"` | `HighPrecision` | то же и нейросеть | один на трек |
+| `"high_precision_dynamic"` | `HighPrecisionDynamic` | то же и нейросеть | следует за меняющимся темпом |
+| `"high_precision_auto"` | `HighPrecisionAuto` | то же и нейросеть | выбирает из двух |
+
+```python
+r = sonara.analyze_file("track.flac", mode="playlist", grid_mode="high_precision")
+sonara.GRID_MODES   # все пресеты, первым — по умолчанию
+```
+
+```rust
+let config = AnalysisConfig { grid_mode: GridMode::HighPrecision, ..playlist() };
+let result = analyze_file(path, 22050, &config)?;   // весь список — GridMode::ALL
+```
+
+Параметр принимают `analyze_file`, `analyze_signal` и `analyze_batch` (один на все
+файлы вызова). Значение сохраняется в `provenance.grid_mode`; записи с разными
 сетками между собой не сравнивать. `augment_analysis` берёт сетку из записи.
 
-Сетки Rekordbox считаются по каналам входа на их частоте, поэтому массив лучше
-передавать на исходной частоте и задавать `target_sr`. Веса сети в режимах
+Все пресеты, кроме `"sonara"`, считаются по каналам входа на их частоте, поэтому
+массив лучше передавать на исходной частоте и задавать `target_sr`. Веса сети в
 `high_precision*` нельзя использовать коммерчески
 ([THIRD-PARTY.md](../../THIRD-PARTY.md)). Как это устроено:
-[Сетки Rekordbox](rhythm-tonality.md#сетки-rekordbox-rekordboxrs).
+[Пресеты сетки](rhythm-tonality.md#пресеты-сетки-rekordboxrs).
 
 ## Пакетная обработка и ошибки
 

@@ -63,7 +63,7 @@ fn beat_grid_follows_the_detected_meter() {
         assert_eq!(r.time_signature.as_deref(), Some("3/4"));
         assert_eq!(r.downbeats, alone.downbeats);
     }
-    // A Rekordbox grid counts in fours, but not against a triple meter.
+    // The other grids count in fours, but not against a triple meter.
     let config = AnalysisConfig { grid_mode: GridMode::Normal, ..feature_config(&["beatgrid"]) };
     let other = analyze_signal(y.view(), 22050, &config).unwrap();
     let bars = other.downbeats.as_ref().unwrap();

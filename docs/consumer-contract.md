@@ -653,12 +653,12 @@ by it, and `None` does not mean that nothing changes there.
 
 Grid modes and exact beat times (2026-12-23, MeteorBurn fork, no schema bump:
 additive keys, existing values unchanged at the default). `provenance` adds
-`grid_mode`, the algorithm behind `bpm` and `beats` (README, "Rekordbox grids");
+`grid_mode`, the algorithm behind `bpm` and `beats` (README, "Grid presets");
 a record without it was made by SONARA's own tracker, `"sonara"`. Records of
 different grid modes differ in every field counted on the beats, the embedding
 included: keep one mode per library, and re-analyze after changing it. A
-re-analysis inside `augment_analysis` uses the record's mode. A Rekordbox mode
-that finds no beats leaves `beats` empty; a sample rate it cannot convert
+re-analysis inside `augment_analysis` uses the record's mode. A mode other than
+`"sonara"` that finds no beats leaves `beats` empty; a sample rate it cannot convert
 (README) fails the file. `beatgrid` adds
 `beat_times_sec`, one time in seconds for each entry of `beats`, not rounded to
 frames.

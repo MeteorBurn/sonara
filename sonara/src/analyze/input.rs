@@ -49,7 +49,7 @@ pub(crate) struct ChannelMeasures {
     pub(crate) loudness: crate::native_dynamics::Ebur128,
     pub(crate) dynamics: Option<crate::native_dynamics::NativeDynamics>,
     pub(crate) stereo: Option<StereoField>,
-    /// The beat grid of a Rekordbox [`GridMode`](super::config::GridMode).
+    /// The beat grid of a [`GridMode`](super::config::GridMode) other than SONARA's own.
     pub(crate) grid: Option<crate::rekordbox::Grid>,
 }
 
@@ -109,8 +109,8 @@ fn analyze_file_unguarded(path: &Path, sr: u32, config: &AnalysisConfig) -> Resu
         audio::decode_interleaved(path, config.wants("tags"))?;
     // The decoder's interleaved frames, seen as (n_channels, n_samples): the
     // channels are measured in place and then mixed down inside the same
-    // buffer, so the file is held once; a Rekordbox grid holds a second copy for a while
-    // when the file is not stereo at 44.1 or 48 kHz.
+    // buffer, so the file is held once; another grid mode holds a second copy for a
+    // while when the file is not stereo at 44.1 or 48 kHz.
     let frames = (samples.len() / n_channels, n_channels);
     let measured = measure_channels(
         ArrayView2::from_shape(frames, &samples[..frames.0 * frames.1])

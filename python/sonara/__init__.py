@@ -68,8 +68,8 @@ def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None,
     See the README for what each one returns.
 
     ``grid_mode`` picks the algorithm behind ``bpm``, ``beats`` and everything
-    counted on them: ``"sonara"`` (the default), or a grid as Rekordbox 7 lays
-    it: ``"normal"``, ``"dynamic"`` (follows a tempo that changes),
+    counted on them, as ``mode`` picks the descriptors: ``"sonara"`` (the
+    default), ``"normal"``, ``"dynamic"`` (follows a tempo that changes),
     ``"high_precision"`` (with madmom's downbeat network),
     ``"high_precision_dynamic"`` or ``"high_precision_auto"``.
     """
@@ -95,7 +95,7 @@ def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None
     ``target_sr``. The result carries ``native_sample_rate`` (``sr``) and
     ``native_channels``.
 
-    The Rekordbox grids (``grid_mode``, see ``analyze_file``) are made from the
+    The grids other than ``"sonara"`` (``grid_mode``, see ``analyze_file``) are made from the
     channels of ``y`` at ``sr``: pass the signal at its own rate and let
     ``target_sr`` lower it.
     """

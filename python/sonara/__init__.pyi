@@ -216,6 +216,7 @@ AnalysisResult = Dict[str, Union[float, int, str, List[int], List[float], List[L
 # the "fingerprint_version" field.
 ANALYSIS_SCHEMA_VERSION: int
 FINGERPRINT_VERSION: int
+GRID_MODES: Tuple[str, ...]  # what `grid_mode` takes, the default first
 
 class TrackAnalysis(Dict[str, Any]):
     """dict subclass returned by analyze_file / analyze_signal / analyze_batch / augment_analysis."""

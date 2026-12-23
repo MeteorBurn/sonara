@@ -117,13 +117,14 @@ All notable changes to sonara are documented in this file.
 
 ### Added
 
-- **Rekordbox grids.** `grid_mode` on `analyze_file`, `analyze_signal` and
+- **Grid presets.** `grid_mode` on `analyze_file`, `analyze_signal` and
   `analyze_batch` (`AnalysisConfig::grid_mode` in Rust) lays `bpm`, `beats` and
-  everything counted on them as Rekordbox 7 does: `"normal"`, `"dynamic"`,
+  everything counted on them by another algorithm: `"normal"`, `"dynamic"`,
   `"high_precision"`, `"high_precision_dynamic"` or `"high_precision_auto"`.
-  Rekordbox is not needed. The default, `"sonara"`, changes no value.
-  `provenance` records the mode. Ported from recordbox (MIT); the high
-  precision modes contain madmom's downbeat networks, licensed CC BY-NC-SA 4.0,
+  They reproduce the analysis of Rekordbox 7, which is not needed. The default,
+  `"sonara"`, changes no value.
+  `sonara.GRID_MODES` lists the modes and `provenance` records the one used.
+  Ported from recordbox (MIT); the high precision modes contain madmom's downbeat networks, licensed CC BY-NC-SA 4.0,
   so builds of the library may not be used commercially (`THIRD-PARTY.md`).
 - `beat_times_sec` in `beatgrid`: the time of every beat in seconds, not
   rounded to frames.
