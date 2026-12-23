@@ -64,7 +64,7 @@ pub use crate::structure::SegmentEvent;
 pub use crate::tonal::ChordEvent;
 
 pub use self::augment::{augment_analysis, augment_blocker, can_augment, AugmentBlocker};
-pub use self::config::{compact, full, playlist, AnalysisConfig};
+pub use self::config::{compact, full, playlist, AnalysisConfig, GridMode};
 #[cfg(feature = "bench-internals")]
 pub use self::input::analyze_file_with_rhythm_envelopes;
 pub use self::input::{

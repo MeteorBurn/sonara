@@ -1,5 +1,6 @@
 //! The analysis result: every field of `TrackAnalysis`, how it was produced and the schema version.
 
+use super::config::GridMode;
 use super::registry::AnalysisMode;
 use crate::core::audio::TrackTags;
 use crate::structure::SegmentEvent;
@@ -117,6 +118,9 @@ pub struct AnalysisProvenance {
     /// The octave-folding upper tempo bound (`AnalysisConfig::bpm_max`) in
     /// effect at analysis time; see [`bpm_min`](Self::bpm_min).
     pub bpm_max: Option<Float>,
+    /// The algorithm behind `bpm` and `beats`. Records of different grid modes differ in
+    /// everything counted on the beats, the embedding included.
+    pub grid_mode: GridMode,
 }
 
 /// Complete analysis result for a single track.
@@ -515,6 +519,8 @@ pub struct TrackAnalysis {
     // --- beat grid ---
     // Opt-in (Full mode or features=["beatgrid"]); `None` in the compact
     // and playlist modes.
+    /// The times of `beats` in seconds, one each, before rounding to frames.
+    pub beat_times_sec: Option<Vec<f64>>,
     /// Time (seconds) of the first beat — the grid anchor.
     pub grid_offset_sec: Option<Float>,
     /// Frame indices of bar-starting beats (subset of `beats`).

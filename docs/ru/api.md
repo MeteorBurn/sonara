@@ -129,7 +129,7 @@ assert result["native_channels"] == 2
 | Проверка дозаполнения | `can_augment(cached, name)`; `augment_blocker(cached, name)` | Одноимённые функции; типизированный `AugmentBlocker` |
 | Зависимости признаков | `feature_dependencies()` | `feature_dependencies()`; `feature_dependency(name)` |
 
-Параметры общего анализатора также включают `bpm_min` и `bpm_max`.
+Параметры общего анализатора также включают `bpm_min`, `bpm_max` и `grid_mode`.
 
 Файл и массив идут одним путём, `analyze_channels`: файл сначала декодируется,
 моно-массив считается сигналом из одного канала. Громкость, динамика и стерео
@@ -238,7 +238,7 @@ result = sonara.analyze_file("track.mp3", features=features)
 | `acousticness` | `acousticness` | Playlist | S |
 | `tempo_curve` | `tempo_curve`, `tempo_variability` | Full | C |
 | `time_signature` | `time_signature`, `time_signature_confidence` | Full | C |
-| `beatgrid` | `grid_offset_sec`, `downbeats`, `four_bar_starts`, `grid_stability` | Opt-in | C |
+| `beatgrid` | `beat_times_sec`, `grid_offset_sec`, `downbeats`, `four_bar_starts`, `grid_stability` | Opt-in | C |
 | `hpss` | `hpss_percussive_ratio` | Opt-in | C |
 | `rhythm_levels` | `rhythm_level_double_ratio`, `rhythm_level_one_and_half_ratio`, `rhythm_level_confidence` | Playlist | C |
 | `structure` | `energy_curve`, `energy_curve_hop_sec`, `segments`, `intro_end_sec`, `outro_start_sec`, `energy_level` | Opt-in | C |
@@ -368,6 +368,21 @@ Rekordbox вида 68–135 допустимы); края включительн
 ближайшей границы и не доказательство, что музыкально правильна именно эта
 октава. Оба значения диапазона сохраняются в provenance.
 
+## Чья сетка: `grid_mode`
+
+Параметр выбирает алгоритм для `bpm`, `beats` и всего, что на них считается:
+`"sonara"` (по умолчанию), `"normal"`, `"dynamic"`, `"high_precision"`,
+`"high_precision_dynamic"`, `"high_precision_auto"`. Последние пять — сетки
+Rekordbox 7; сам Rekordbox не нужен. В Rust это `AnalysisConfig::grid_mode` типа
+`GridMode`. Значение сохраняется в `provenance.grid_mode`; записи с разными
+сетками между собой не сравнивать. `augment_analysis` берёт сетку из записи.
+
+Сетки Rekordbox считаются по каналам входа на их частоте, поэтому массив лучше
+передавать на исходной частоте и задавать `target_sr`. Веса сети в режимах
+`high_precision*` нельзя использовать коммерчески
+([THIRD-PARTY.md](../../THIRD-PARTY.md)). Как это устроено:
+[Сетки Rekordbox](rhythm-tonality.md#сетки-rekordbox-rekordboxrs).
+
 ## Пакетная обработка и ошибки
 
 ```python
@@ -385,7 +400,7 @@ for item in results:
 Порядок результатов совпадает с порядком входных путей; каждая запись batch
 содержит `path`. Ошибка отдельного файла даёт запись с `error` и `error_kind`,
 не отменяя остальные. Настройки всего вызова проверяются до чтения файлов и
-дают `ValueError`: неизвестный режим или имя признака, `bpm_min` без `bpm_max`
+дают `ValueError`: неизвестный `mode`, `grid_mode` или имя признака, `bpm_min` без `bpm_max`
 (или неверный диапазон).
 
 Категории из [адаптера ошибок](../../sonara-python/src/error.rs): `io`, `decode`,

@@ -63,6 +63,47 @@ fn beat_grid_follows_the_detected_meter() {
         assert_eq!(r.time_signature.as_deref(), Some("3/4"));
         assert_eq!(r.downbeats, alone.downbeats);
     }
+    // A Rekordbox grid counts in fours, but not against a triple meter.
+    let config = AnalysisConfig { grid_mode: GridMode::Normal, ..feature_config(&["beatgrid"]) };
+    let other = analyze_signal(y.view(), 22050, &config).unwrap();
+    let bars = other.downbeats.as_ref().unwrap();
+    assert!(bars.len() >= 2);
+    for bar in bars.windows(2) {
+        assert_eq!(other.beats.iter().filter(|b| (bar[0]..bar[1]).contains(*b)).count(), 3);
+    }
+}
+
+#[test]
+fn another_grid_replaces_the_beats_but_not_the_aggression() {
+    let y = four_on_the_floor(22050, 128.0, 16);
+    let features = feature_config(&["beatgrid", "aggression"]);
+    let own = analyze_signal(y.view(), 22050, &features).unwrap();
+    let config = AnalysisConfig { grid_mode: GridMode::Normal, ..features };
+    let r = analyze_signal(y.view(), 22050, &config).unwrap();
+    assert_eq!(r.provenance.grid_mode, GridMode::Normal);
+    let times = r.beat_times_sec.as_ref().unwrap();
+    assert_ne!(Some(times), own.beat_times_sec.as_ref());
+    let frames: Vec<usize> = times.iter().map(|t| (t * 22050.0 / 512.0).round() as usize).collect();
+    assert_eq!(frames, r.beats);
+    // Every fourth beat starts a bar.
+    let place = |b: &usize| r.beats.binary_search(b).unwrap();
+    let bars: Vec<usize> = r.downbeats.as_ref().unwrap().iter().map(place).collect();
+    assert!(bars.len() >= 8 && bars.windows(2).all(|pair| pair[1] - pair[0] == 4));
+    // The aggression lane of other rates tracks its own beats, so this one does too.
+    assert_eq!(r.aggression_rhythm, own.aggression_rhythm);
+}
+
+#[test]
+fn a_grid_without_beats_is_not_replaced_by_tracked_ones() {
+    // Two seconds of a click train: enough for the tracker, not for the other analysis.
+    let y = four_on_the_floor(22050, 128.0, 1);
+    let config = AnalysisConfig { grid_mode: GridMode::HighPrecision, ..feature_config(&["beatgrid"]) };
+    let own = analyze_signal(y.view(), 22050, &feature_config(&["beatgrid"])).unwrap();
+    let r = analyze_signal(y.view(), 22050, &config).unwrap();
+    assert!(!own.beats.is_empty() && r.beats.is_empty());
+    assert_eq!(r.beat_times_sec.as_deref(), Some(&[][..]));
+    assert_eq!(r.downbeats.as_deref(), Some(&[][..]));
+    assert_eq!(r.bpm, own.bpm);
 }
 
 #[test]

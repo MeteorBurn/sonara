@@ -395,6 +395,46 @@ pub fn detect_downbeats_phrase(
     sr: u32,
     beats_per_bar: usize,
 ) -> Option<BarStarts> {
+    phrase_starts(beats, numbers, log_mel, chroma, sr, beats_per_bar, None)
+}
+
+/// The beats numbered 1.
+pub(crate) fn first_beats(beats: &[usize], numbers: &[u8]) -> Vec<usize> {
+    beats.iter().zip(numbers).filter(|(_, &n)| n == 1).map(|(&b, _)| b).collect()
+}
+
+/// The bars of `beats` that already carry their place in a bar of four, and the 4-bar blocks
+/// [`detect_downbeats_phrase`] finds on those bars; no blocks where the count of four breaks.
+/// `numbers` can run on past `beats`, over beats that are not heard.
+pub(crate) fn four_bar_blocks(
+    beats: &[usize],
+    numbers: &[u8],
+    log_mel: ArrayView2<Float>,
+    chroma: ArrayView2<Float>,
+    sr: u32,
+) -> BarStarts {
+    let steady = numbers.windows(2).all(|pair| pair[1] == pair[0] % 4 + 1);
+    let phase = numbers.iter().position(|&n| n == 1).filter(|_| steady);
+    let order: Vec<usize> = (0..beats.len()).collect();
+    let starts = phase
+        .and_then(|_| phrase_starts(beats, &order, log_mel, chroma, sr, DEFAULT_BEATS_PER_BAR, phase));
+    BarStarts {
+        downbeats: first_beats(beats, numbers),
+        four_bar_starts: starts.and_then(|starts| starts.four_bar_starts),
+    }
+}
+
+/// [`detect_downbeats_phrase`] over the offsets whose bars start at the beats numbered
+/// `bar_phase` modulo a bar; over every offset without one.
+fn phrase_starts(
+    beats: &[usize],
+    numbers: &[usize],
+    log_mel: ArrayView2<Float>,
+    chroma: ArrayView2<Float>,
+    sr: u32,
+    beats_per_bar: usize,
+    bar_phase: Option<usize>,
+) -> Option<BarStarts> {
     let bpb = beats_per_bar.max(1);
     let period = PHRASE_BARS * bpb;
     let n_mels = log_mel.nrows();
@@ -416,6 +456,13 @@ pub fn detect_downbeats_phrase(
     let scores: Vec<Vec<f64>> = blocks
         .iter()
         .filter_map(|block| phrase_offset_scores(*block, beats, numbers, period))
+        .map(|mut score| {
+            if let Some(phase) = bar_phase {
+                let other_bars = score.iter_mut().enumerate().filter(|(o, _)| o % bpb != phase % bpb);
+                other_bars.for_each(|(_, v)| *v = 0.0);
+            }
+            score
+        })
         .filter(|score| score.iter().any(|&v| v > 0.0))
         .collect();
     if scores.is_empty() {

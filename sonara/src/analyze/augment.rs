@@ -422,6 +422,7 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
             out.time_signature_confidence = fresh.time_signature_confidence;
         }
         "beatgrid" => {
+            out.beat_times_sec = fresh.beat_times_sec.clone();
             out.grid_offset_sec = fresh.grid_offset_sec;
             out.downbeats = fresh.downbeats.clone();
             out.four_bar_starts = fresh.four_bar_starts.clone();
@@ -649,6 +650,8 @@ pub fn augment_analysis(
             // record predates range recording (provenance None).
             bpm_min: cached.provenance.bpm_min.or(config.bpm_min),
             bpm_max: cached.provenance.bpm_max.or(config.bpm_max),
+            // The record's other beat fields were counted on this grid.
+            grid_mode: cached.provenance.grid_mode,
         };
         // The record's sample rate, NOT a caller default: frame-index fields
         // and frame-derived values must stay in the record's rate domain.
@@ -1036,6 +1039,14 @@ mod tests {
         assert_eq!(aug.provenance.sample_rate, 22050);
         assert_eq!(aug.rms_mean, record.rms_mean);
         assert_eq!(aug.duration_sec, record.duration_sec);
+
+        // So does the grid mode.
+        let normal = AnalysisConfig { grid_mode: GridMode::Normal, ..Default::default() };
+        let record = analyze_file(&path, 22050, &normal).unwrap();
+        let aug = augment_analysis(&record, &["beatgrid"], Some(&path), &AnalysisConfig::default());
+        let with_grid = AnalysisConfig { features: Some(HashSet::from(["beatgrid".into()])), ..normal };
+        let direct = analyze_file(&path, 22050, &with_grid).unwrap();
+        assert_eq!(aug.unwrap().beat_times_sec, direct.beat_times_sec);
         std::fs::remove_file(path).unwrap();
     }
 

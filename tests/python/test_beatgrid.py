@@ -2,7 +2,7 @@
 """Tests for the opt-in beat-grid feature.
 
 Verifies that:
-  - the three beat-grid keys are ABSENT in the default modes (opt-in),
+  - the beat-grid keys are ABSENT in the default modes (opt-in),
   - they are PRESENT when requested via features=["beatgrid"],
   - downbeats are a subset of beats, roughly one per bar,
   - grid_offset_sec is non-negative and grid_stability is in [0, 1].
@@ -51,7 +51,7 @@ while pos < len(y):
     pos += interval
     beat_idx += 1
 
-GRID_KEYS = ("grid_offset_sec", "downbeats", "four_bar_starts", "grid_stability")
+GRID_KEYS = ("beat_times_sec", "grid_offset_sec", "downbeats", "four_bar_starts", "grid_stability")
 
 print("=" * 70)
 print("  Testing sonara beat grid (opt-in)")
@@ -123,6 +123,10 @@ test("regular click train has high stability",
      lambda: (None if r["grid_stability"] > 0.8
               else (_ for _ in ()).throw(AssertionError(f"stability {r['grid_stability']} too low for a steady grid"))))
 
+test("beat_times_sec are the beats before rounding to frames",
+     lambda: (None if [round(t * sr / 512) for t in r["beat_times_sec"]] == beats
+              else (_ for _ in ()).throw(AssertionError("times do not round to the beats"))))
+
 test("downbeats are a subset of beats",
      lambda: (None if set(downbeats).issubset(set(beats))
               else (_ for _ in ()).throw(AssertionError("downbeats not a subset of beats"))))
@@ -146,6 +150,49 @@ def _check_downbeat_count():
 
 
 test("len(downbeats) ~= len(beats)/4", _check_downbeat_count)
+
+# ============================================================
+# Grids of another algorithm
+# ============================================================
+print("\n--- grid_mode ---")
+
+
+def _check_grid_modes():
+    own = sonara.analyze_signal(y, sr=sr, features=["beatgrid"])
+    assert own["provenance"]["grid_mode"] == "sonara"
+    # 24 s give every analyser something to work on.
+    long = np.tile(y, 3)
+    for mode in ("normal", "dynamic", "high_precision", "high_precision_dynamic", "high_precision_auto"):
+        r = sonara.analyze_signal(long, sr=sr, features=["beatgrid"], grid_mode=mode)
+        assert r["provenance"]["grid_mode"] == mode
+        assert abs(r["bpm"] - bpm) < 1.5, f"{mode}: {r['bpm']} BPM"
+        assert len(r["beat_times_sec"]) == len(r["beats"]) > 40, mode
+
+
+def _check_unknown_grid_mode():
+    for analyze in (lambda **kw: sonara.analyze_signal(y, sr=sr, **kw),
+                    lambda **kw: sonara.analyze_batch([], **kw)):
+        try:
+            analyze(grid_mode="rekordbox")
+        except ValueError as error:
+            assert "high_precision" in str(error)
+        else:
+            raise AssertionError("an unknown grid mode was accepted")
+
+
+def _check_stored_grid_mode():
+    record = dict(sonara.analyze_signal(y, sr=sr, features=["beatgrid"], grid_mode="normal"))
+    again = sonara.augment_analysis(record, ["danceability"])
+    assert again["provenance"]["grid_mode"] == "normal"
+    assert again["beat_times_sec"] == record["beat_times_sec"]
+    # A record from before the setting is SONARA's own.
+    record["provenance"] = {k: v for k, v in record["provenance"].items() if k != "grid_mode"}
+    assert sonara.augment_analysis(record, [])["provenance"]["grid_mode"] == "sonara"
+
+
+test("every grid mode finds the beats", _check_grid_modes)
+test("an unknown grid mode raises ValueError", _check_unknown_grid_mode)
+test("a stored record keeps its grid mode", _check_stored_grid_mode)
 
 # ============================================================
 # Summary

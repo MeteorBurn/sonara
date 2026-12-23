@@ -55,7 +55,7 @@ def __dir__():
     return [*globals(), "display"]
 
 
-def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None):
+def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, grid_mode="sonara"):
     """Analyze an audio file and return a `TrackAnalysis` (dict subclass with `.print()`).
 
     ``features`` selects features explicitly (overriding ``mode``). The opt-in
@@ -66,13 +66,20 @@ def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None,
     ``amplitude_envelope``, ``stereo_field``, ``silence``, ``key_candidates``,
     ``vocalness``, ``instrumentalness``, ``mood``, and the file-only ``tags``.
     See the README for what each one returns.
+
+    ``grid_mode`` picks the algorithm behind ``bpm``, ``beats`` and everything
+    counted on them: ``"sonara"`` (the default), or a grid as Rekordbox 7 lays
+    it: ``"normal"``, ``"dynamic"`` (follows a tempo that changes),
+    ``"high_precision"`` (with madmom's downbeat network),
+    ``"high_precision_dynamic"`` or ``"high_precision_auto"``.
     """
     return TrackAnalysis(_analyze_file(
         path, sr=sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
+        grid_mode=grid_mode,
     ))
 
 
-def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None):
+def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None, grid_mode="sonara"):
     """Analyze a signal array and return a `TrackAnalysis` (dict subclass with `.print()`).
 
     ``y`` is audio as floating-point samples in ``[-1, 1]``: a 1-D array
@@ -87,13 +94,18 @@ def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None
     computed on the mono mix (the mean of the channels) resampled to
     ``target_sr``. The result carries ``native_sample_rate`` (``sr``) and
     ``native_channels``.
+
+    The Rekordbox grids (``grid_mode``, see ``analyze_file``) are made from the
+    channels of ``y`` at ``sr``: pass the signal at its own rate and let
+    ``target_sr`` lower it.
     """
     return TrackAnalysis(_analyze_signal(
         y, sr=sr, target_sr=target_sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
+        grid_mode=grid_mode,
     ))
 
 
-def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None):
+def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, grid_mode="sonara", progress=None):
     """Analyze a list of audio files in parallel; returns a `list[TrackAnalysis]`.
 
     Errors are isolated per file: the returned list has exactly one entry per
@@ -105,7 +117,7 @@ def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=Non
     ``"unsupported_format"``). Use ``result.failed`` to distinguish them.
 
     Settings that apply to every file are checked before any file is read and
-    raise ``ValueError``: an unknown ``mode`` or feature name, ``bpm_min``
+    raise ``ValueError``: an unknown ``mode``, ``grid_mode`` or feature name, ``bpm_min``
     without ``bpm_max`` (or an invalid range).
 
     ``progress``, if given, must be callable and is invoked as
@@ -120,7 +132,7 @@ def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=Non
         TrackAnalysis(r)
         for r in _analyze_batch(
             paths, sr=sr, mode=mode, features=features, bpm_min=bpm_min, bpm_max=bpm_max,
-            progress=progress,
+            grid_mode=grid_mode, progress=progress,
         )
     ]
 

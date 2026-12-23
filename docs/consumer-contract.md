@@ -651,6 +651,18 @@ are weak on pop songs. A `strength` of 0.3 or more is a guide to the large
 sections of an electronic track (README, "Structure & energy"); SONARA drops no section
 by it, and `None` does not mean that nothing changes there.
 
+Grid modes and exact beat times (2026-12-23, MeteorBurn fork, no schema bump:
+additive keys, existing values unchanged at the default). `provenance` adds
+`grid_mode`, the algorithm behind `bpm` and `beats` (README, "Rekordbox grids");
+a record without it was made by SONARA's own tracker, `"sonara"`. Records of
+different grid modes differ in every field counted on the beats, the embedding
+included: keep one mode per library, and re-analyze after changing it. A
+re-analysis inside `augment_analysis` uses the record's mode. A Rekordbox mode
+that finds no beats leaves `beats` empty; a sample rate it cannot convert
+(README) fails the file. `beatgrid` adds
+`beat_times_sec`, one time in seconds for each entry of `beats`, not rounded to
+frames.
+
 `mood_aggressive` no longer depends on the rest of the request (2026-10-03, no
 schema bump): a `mood` request computes `dissonance` for its `0.20·dissonance`
 term even when `dissonance` was not requested, and emits it only when it was.

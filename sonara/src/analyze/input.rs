@@ -49,6 +49,8 @@ pub(crate) struct ChannelMeasures {
     pub(crate) loudness: crate::native_dynamics::Ebur128,
     pub(crate) dynamics: Option<crate::native_dynamics::NativeDynamics>,
     pub(crate) stereo: Option<StereoField>,
+    /// The beat grid of a Rekordbox [`GridMode`](super::config::GridMode).
+    pub(crate) grid: Option<crate::rekordbox::Grid>,
 }
 
 /// Validate `channels` (n_channels, n_samples) at `sr` and measure what the
@@ -89,6 +91,7 @@ pub(crate) fn measure_channels(
         stereo: config
             .wants("stereo_field")
             .then(|| stereo_field(channels, sr)),
+        grid: crate::rekordbox::beat_grid(channels, sr, config.grid_mode, config.bpm_range())?,
     })
 }
 
@@ -106,7 +109,8 @@ fn analyze_file_unguarded(path: &Path, sr: u32, config: &AnalysisConfig) -> Resu
         audio::decode_interleaved(path, config.wants("tags"))?;
     // The decoder's interleaved frames, seen as (n_channels, n_samples): the
     // channels are measured in place and then mixed down inside the same
-    // buffer, so the file is never held twice.
+    // buffer, so the file is held once; a Rekordbox grid holds a second copy for a while
+    // when the file is not stereo at 44.1 or 48 kHz.
     let frames = (samples.len() / n_channels, n_channels);
     let measured = measure_channels(
         ArrayView2::from_shape(frames, &samples[..frames.0 * frames.1])

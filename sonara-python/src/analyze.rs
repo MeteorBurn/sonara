@@ -14,6 +14,7 @@ fn parse_config(
     features: Option<Vec<String>>,
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
+    grid_mode: &str,
 ) -> PyResult<rs::AnalysisConfig> {
     let mode = rs::AnalysisMode::from_str(mode).ok_or_else(|| {
         pyo3::exceptions::PyValueError::new_err(format!(
@@ -29,6 +30,7 @@ fn parse_config(
         features,
         bpm_min,
         bpm_max,
+        grid_mode: grid_mode.parse::<rs::GridMode>().into_pyresult()?,
     };
     // A bad setting applies to every input: raise once here, before a batch
     // starts, instead of returning it as an error entry per file.
@@ -37,7 +39,7 @@ fn parse_config(
 }
 
 #[pyfunction]
-#[pyo3(name = "analyze_file", signature = (path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None))]
+#[pyo3(name = "analyze_file", signature = (path, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, grid_mode="sonara"))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_file<'py>(
     py: Python<'py>,
@@ -47,8 +49,9 @@ pub fn py_analyze_file<'py>(
     features: Option<Vec<String>>,
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
+    grid_mode: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let config = parse_config(mode, features, bpm_min, bpm_max)?;
+    let config = parse_config(mode, features, bpm_min, bpm_max, grid_mode)?;
     // The analysis never touches Python: release the GIL while it runs.
     let result = py
         .detach(|| rs::analyze_file(&path, sr, &config))
@@ -57,7 +60,7 @@ pub fn py_analyze_file<'py>(
 }
 
 #[pyfunction]
-#[pyo3(name = "analyze_signal", signature = (y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None))]
+#[pyo3(name = "analyze_signal", signature = (y, *, sr=22050, target_sr=None, mode="compact", features=None, bpm_min=None, bpm_max=None, grid_mode="sonara"))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_signal<'py>(
     py: Python<'py>,
@@ -68,8 +71,9 @@ pub fn py_analyze_signal<'py>(
     features: Option<Vec<String>>,
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
+    grid_mode: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let config = parse_config(mode, features, bpm_min, bpm_max)?;
+    let config = parse_config(mode, features, bpm_min, bpm_max, grid_mode)?;
     let channels = match &y {
         AudioIn::Mono(y) => y.as_array().insert_axis(Axis(0)),
         AudioIn::Channels(y) => {
@@ -144,8 +148,8 @@ fn batch_results_to_dicts<'py>(
 /// A single bad file therefore cannot abort analysis of a large library.
 /// `ValueError` is raised only for whole-call configuration errors, which
 /// apply to every path and are checked before any file is read: an invalid
-/// `mode`, an unknown feature name, or an incomplete or invalid `bpm_min` /
-/// `bpm_max` range.
+/// `mode` or `grid_mode`, an unknown feature name, or an incomplete or invalid
+/// `bpm_min` / `bpm_max` range.
 ///
 /// `progress`, if given, must be callable and is invoked as `progress(done,
 /// total)` after **each** file finishes (success or failure), where `done`
@@ -154,7 +158,7 @@ fn batch_results_to_dicts<'py>(
 /// swallowed (per-file isolation). `progress=None` (the default) takes exactly
 /// the original code path with zero overhead.
 #[pyfunction]
-#[pyo3(name = "analyze_batch", signature = (paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, progress=None))]
+#[pyo3(name = "analyze_batch", signature = (paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, grid_mode="sonara", progress=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn py_analyze_batch<'py>(
     py: Python<'py>,
@@ -164,9 +168,10 @@ pub fn py_analyze_batch<'py>(
     features: Option<Vec<String>>,
     bpm_min: Option<f32>,
     bpm_max: Option<f32>,
+    grid_mode: &str,
     progress: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-    let config = parse_config(mode, features, bpm_min, bpm_max)?;
+    let config = parse_config(mode, features, bpm_min, bpm_max, grid_mode)?;
     let path_refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
 
     let results = match progress {
@@ -306,8 +311,9 @@ pub fn py_augment_analysis<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let record = analysis_from_dict(cached)?;
     // The mode is irrelevant here (augment's audio fallback requests an
-    // explicit feature list, which overrides any mode).
-    let config = parse_config("compact", None, bpm_min, bpm_max)?;
+    // explicit feature list, which overrides any mode), and so is the grid mode
+    // (the fallback takes the record's).
+    let config = parse_config("compact", None, bpm_min, bpm_max, "sonara")?;
     let names = features.unwrap_or_default();
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let result = py

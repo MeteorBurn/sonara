@@ -302,7 +302,8 @@ pub(crate) struct BeatPositions {
     /// The beats as tracked, before a steady track's beats are laid on one grid:
     /// how evenly a track keeps time is measured on them. Their number can differ.
     pub tracked: Vec<f64>,
-    /// Frames per beat of the constant grid `reported` lies on; `None` without one.
+    /// Frames per beat of the constant grid `reported` lies on, or of the tempo of another
+    /// algorithm's grid; `None` for beats as tracked.
     pub grid_period: Option<f64>,
 }
 

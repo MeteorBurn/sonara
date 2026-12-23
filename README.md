@@ -241,6 +241,33 @@ parameters are available on the lower-level beat tracker:
 tempo, beats = sonara.beat_track(y=y, sr=sr, bpm_min=79.0, bpm_max=192.0)
 ```
 
+### Rekordbox grids
+
+`grid_mode` picks the algorithm behind `bpm`, `beats` and everything counted on them (bars, tempo curve, sections, chords, danceability, the similarity vector). The default, `"sonara"`, is SONARA's own tracker. The others lay the grid as Rekordbox 7 does; Rekordbox itself is not needed.
+
+```python
+r = sonara.analyze_file("track.flac", mode="playlist", grid_mode="high_precision")
+r['provenance']['grid_mode']   # "high_precision"
+```
+
+| `grid_mode` | Rekordbox setting | Tempo |
+|---|---|---|
+| `"sonara"` | — | SONARA's own |
+| `"normal"` | Normal | one for the track |
+| `"dynamic"` | Dynamic | follows a tempo that changes |
+| `"high_precision"` | high precision, Normal | one for the track |
+| `"high_precision_dynamic"` | high precision, Dynamic | follows a tempo that changes |
+| `"high_precision_auto"` | high precision, Auto | chooses between the two |
+
+- **Which one.** For club tracks at a constant tempo, `"high_precision"`. It is not always right: like `"normal"`, it can sit half a beat off on some tracks. `"high_precision_auto"` can take a steady track for one that changes; the tempo of the changing path is the median over beats on frames of about 10 ms, so it can read 136.36 for a steady 136.
+- **Exact times.** Request `beatgrid` for `beat_times_sec`; `beats` are the same beats rounded to frames.
+- **BPM range.** `bpm_min` / `bpm_max` fold these grids too. Without a range they are folded into 70–180, Rekordbox's usual range, except the high precision beats of a changing tempo, which keep their octave. The range is taken to the hundredth of a BPM: 180.01 is halved. The network finds beats between 70 and 180 BPM only (76–198 in audio analysed at 48 kHz).
+- **Bars.** Rekordbox counts bars of four. Where the meter reads `"3/4"`, the bars come from SONARA's own method on the Rekordbox beats.
+- **Input.** These grids are made from the input's own channels, not from the resampled mono mix: give `analyze_signal` the signal at its own rate and set `target_sr`. A mono signal at 22 050 Hz works too, with a few more misses. Sample rates other than 44.1 and 48 kHz are converted first; rates that are not a multiple of 50 Hz (11 025) or lie outside 8–200 kHz are an error for the whole file.
+- **Time.** SONARA leaves out the silence an encoder puts in front of an MP3, Rekordbox keeps it: the same beat reads about 25 or 51 ms later in Rekordbox. In WAV, AIFF and FLAC the times are equal.
+- **No beats found.** `beats` is then empty and `bpm` is SONARA's own estimate.
+- **Licence.** The high precision modes run madmom's downbeat network. Its weights are licensed CC BY-NC-SA 4.0 and **may not be used commercially**; see [THIRD-PARTY.md](THIRD-PARTY.md).
+
 ### Beat grid (opt-in)
 
 For DJ-style beat matching, sonara can turn the raw beat list into a *grid*: where the first beat falls, which beats begin each bar (downbeats), and how rigidly the beats fit a constant-tempo lattice. This is **opt-in** — it is computed by `full` mode or an explicit request; the `compact` and `playlist` modes do not compute it, so it adds no cost to them. Request it with `features=["beatgrid"]`:
@@ -248,15 +275,17 @@ For DJ-style beat matching, sonara can turn the raw beat list into a *grid*: whe
 ```python
 r = sonara.analyze_file("track.mp3", features=["beatgrid"])
 
+r['beat_times_sec']    # Time (sec) of every beat, not rounded to frames
 r['grid_offset_sec']   # Time (sec) of the first beat — the grid anchor
 r['downbeats']         # Frame indices of bar-starting beats (subset of beats)
 r['four_bar_starts']   # The downbeats that start a 4-bar block, or None
 r['grid_stability']    # 0.0-1.0: how rigidly beats fit a constant grid
 ```
 
-The four keys appear **only** when `beatgrid` is computed (an explicit request or `full` mode); they are absent otherwise. It reuses the beats, the mel spectrogram and the chroma already computed by the pipeline; it needs the chroma, so a `features=["beatgrid"]` request also runs the extended pass:
+The five keys appear **only** when `beatgrid` is computed (an explicit request or `full` mode); they are absent otherwise. It reuses the beats, the mel spectrogram and the chroma already computed by the pipeline; it needs the chroma, so a `features=["beatgrid"]` request also runs the extended pass:
 
-- **`grid_offset_sec`** — the time of the first beat.
+- **`beat_times_sec`** — the times of `beats` before rounding to frames (a frame is 23 ms at the default rate).
+- **`grid_offset_sec`** — the time of the first beat, from its frame.
 - **`downbeats`** — the bar is 3 beats long where the meter reads `"3/4"` (the `time_signature` measurement, taken whether or not that field is requested) and 4 beats otherwise; it starts where the music's sections change. In club music a new section starts on the first beat of a 4-bar period (Zehren, Alunno & Bientinesi 2020), so the bar phase is taken from where the sound changes most between beats. Four features vote: the whole mel spectrum (`ln(1 + power)`), the chroma, and the mel bands below 200 Hz and above 5 kHz (these two bounds are the project's choice, not from the literature). For each, the means between consecutive beats are compared over an 8-bar window (Foote checkerboard novelty); the beat offset within a 4-bar period where the changes are strongest gets the vote. The offset with most votes wins, ties going to the larger summed novelty (the aggregation of Automix, the code of Zehren et al.). The bar phase is chosen once per track. The beats of a track at a constant integer tempo lie on one grid already. Other beats are counted on one grid when they hold it in every quarter of the track, so a beat the tracker lost or added in a breakdown does not shift the bars after it; otherwise (a live tempo, or one that changes) they are counted in order. A track with fewer than 8 bars of beats (32 in 4/4) falls back to the kick: the phase pair with the most low (below 200 Hz) minus low-mid (200–800 Hz) accent, then its phase with the stronger low accent.
 - **`four_bar_starts`** — the downbeats that start a 4-bar block, from the same vote: the winning offset within the 4-bar period. There is one block count per track, so a part whose length is not a multiple of 4 bars moves the music off the blocks after it. The field is meant for electronic music with a steady beat and is weak on pop songs: against hand-made labels of 35 of them only half of the marked 4-bar starts were hit. `None` when the kick chose the bars (fewer than 8 bars of beats).
 - **`grid_stability`** — `clamp(1 - MAD / median, 0, 1)`, where the inter-beat intervals have median `median` and median absolute deviation `MAD`. The intervals are measured between the beats' sub-frame positions, so the score is continuous: a sequenced track reads about `0.99`, a live performance lower; jitter lowers the score monotonically. Useful both as a confidence measure and, in future, for tempo-octave disambiguation via grid regularity.
@@ -1146,4 +1175,4 @@ sonara/src/
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except the network weights in `sonara/models/madmom`: CC BY-NC-SA 4.0, no commercial use. They are compiled into the library. See [THIRD-PARTY.md](THIRD-PARTY.md).
