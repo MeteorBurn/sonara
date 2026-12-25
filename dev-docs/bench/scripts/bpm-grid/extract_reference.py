@@ -60,12 +60,12 @@ PRESET = {
         # full-mode features
         "bpm", "beats", "onsets", "rms", "dynamic_range", "centroid", "zcr",
         "onset_density", "bandwidth", "rolloff", "flatness", "contrast",
-        "mfcc", "chroma", "chords", "dissonance", "energy", "danceability",
-        "key", "valence", "acousticness", "tempo_curve",
+        "mfcc", "chroma", "chords", "dissonance", "key",
+        "tempo_curve",
         # opt-in-only features
         "beatgrid", "structure",
         "embedding", "aggression", "fingerprint", "loudness", "silence",
-        "key_candidates", "vocalness", "mood", "instrumentalness", "tags",
+        "key_candidates", "tags",
     ],
     # Second pass: `time_signature` is requested apart from the main list.
     # beatgrid does not use the detected meter, so the `meter_`-prefixed
