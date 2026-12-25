@@ -65,7 +65,6 @@ AGENTS.md
 !/dev-docs/agent-guides/
 /dev-docs/agent-guides/*
 !/dev-docs/agent-guides/descriptor-workflow.md
-!/dev-docs/decisions/
 !/dev-docs/bench/
 /dev-docs/bench/*
 !/dev-docs/bench/scripts/

@@ -1,7 +1,6 @@
 # Contributing to Sonara
 
-This guide is for people who build Sonara from source or change it. How the code is organized is
-described in [docs/architecture.md](docs/architecture.md). Coding agents follow [AGENTS.md](AGENTS.md).
+This guide is for people who build Sonara from source or change it. Coding agents follow [AGENTS.md](AGENTS.md).
 
 This repository is a hard fork of `kkollsga/sonara` and develops on its own. Send changes for this code
 here; a change does not have to fit the original project's layout.
@@ -181,13 +180,10 @@ A field that is added, renamed or removed has to be changed in all of these plac
 | `python/sonara/__init__.py`, `__init__.pyi`, `_result.py` | documentation, type stubs, printed summary |
 | `sonara/tests`, `sonara/benches`, `sonara/examples`, `tests/python` | code that uses the field |
 | `dev-docs/bench/scripts/bpm-grid/` | code that uses the field |
-| `docs/` | [the field reference](docs/result-fields.md), the method page, the feature table in [the Python API](docs/python-api.md#modes), and the [consumer contract](docs/consumer-contract.md) |
-| `docs/architecture.md` | the module map if a file was added, moved or removed; the diagram of what depends on the beats |
 | `README.md`, `CHANGELOG.md` | where they mention the field; an entry for the change |
 
 A feature that needs a spectrum joins the existing frame pass. Expensive features are opt-in: they run in
-`full` mode or on request, never in `compact` or `playlist`. Before you change the meaning of a stored
-field, read the [consumer contract](docs/consumer-contract.md).
+`full` mode or on request, never in `compact` or `playlist`.
 
 ### Dependencies
 
@@ -205,6 +201,3 @@ of another change.
 - Do not change version numbers: neither the package version nor the schema, similarity and fingerprint
   versions.
 - Do not commit audio files or generated benchmark output.
-
-Decisions that are expensive to reverse are recorded in [dev-docs/decisions](dev-docs/decisions/README.md). Read
-the relevant record before you propose a change to one of them.

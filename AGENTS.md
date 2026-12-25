@@ -34,24 +34,19 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 ## Engineering contracts
 
 - **DSP in `sonara/`:** use `Float = f32` and pass the sample rate explicitly. A feature that needs a spectrum reuses the fused frame pass (`analyze/frame_pass.rs`, called from `analyze_signal_inner`).
-- **Crate boundary:** PyO3 and NumPy stay out of the core crate, ML runtimes out of its default features. Notify the downstream project (DJTS) before proposing to move that boundary.
+- **Crate boundary:** PyO3 and NumPy stay out of the core crate, ML runtimes out of its default features.
 - **Modes:** opt-in families such as `beatgrid` and `hpss` run in `full` mode or through `features=[...]`. `compact` and `playlist` never enable them. A result holds what was requested, without leaked dependencies.
-- **Stored results:** additive fields use per-feature freshness. Before changing stored fields, the schema or the similarity layout, read the [consumer contract](docs/consumer-contract.md).
+- **Stored results:** additive fields use per-feature freshness: `feature_dependencies()` says what a missing feature needs, and `augment_analysis` adds it to a stored record but refuses a record from another schema version.
 - **Packaging:** wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. Symphonia is pinned to `=0.6.1`, Hound is a patched vendored copy. Update `BUILD-METADATA.md` only for a published fork release.
-- **Where files go:** the library description in `README.md`, user docs in `docs/` and nothing else there: usage, API, methods and architecture; decisions that are expensive to reverse in `dev-docs/decisions/` (public, in git; the owner's working record stays `REWORK_DECISIONS_2026-11-29.md`), shipped changes in `CHANGELOG.md`. Change plans made with OpenSpec go to `openspec/`; other plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
+- **Where files go:** the library description in `README.md`, user docs in `docs/` and nothing else there, decisions in `REWORK_DECISIONS_2026-11-29.md`, shipped changes in `CHANGELOG.md`. Plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
 
 ### User documentation
 
-English only. It describes the library as it is now, without history or plans, and changes together with the behavior it describes. Each kind of fact has one main page; the others link to it:
+`docs/` does not exist yet: the documentation is being rewritten from scratch. Create pages only when the owner asks for them.
 
-| Page | Owns |
-| --- | --- |
-| `docs/result-fields.md` | every result key: unit, range, when it is absent, `None` or a fallback. One `##` section per feature, named exactly like the feature |
-| `docs/methods/` | how a value is computed, its limits and its sources |
-| `docs/python-api.md`, `docs/rust-api.md` | calls, parameters, errors. Python lists only what `import sonara` has |
-| `docs/architecture.md` | path of the signal, module map: update it when a file is added, moved or removed |
+English only. It describes the library as it is now, without history or plans, and changes together with the behavior it describes. Each kind of fact has one main page; the others link to it.
 
-Take every statement from the code and run the Python examples you change. Headings are link targets: search for links before renaming one. No speed or accuracy figures without a source in git, no local paths, no DJTS, no advice on which grid preset suits which music.
+Take every statement from the code and run the Python examples you change. Headings are link targets: search for links before renaming one. No speed or accuracy figures without a source in git, no local paths, no names of projects that use Sonara, no advice on which grid preset suits which music.
 
 For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -100,7 +95,6 @@ In the report, give passed mandatory checks in one line; name a check only when 
 
 The next section, `## graphify`, is graphify's own text. Keep it verbatim and in this file: its installer finds it by the heading and refreshes it in place. Local notes belong here:
 
-- **How the code fits together:** read [docs/architecture.md](docs/architecture.md) before the first change in an unfamiliar part. It has the path of the signal, the module map and what depends on the beats.
 - **Read first:** `dev-docs/agent-guides/graphify.md` *(local)*, the guide to this installation, before anything beyond the lookups below and on an explicit `/graphify` request.
 - **How to call it:** `graphify` is not on PATH. Run `& .\.tools\graphify\Scripts\graphify.exe <command>` from the repo root in PowerShell, `.tools/graphify/Scripts/graphify.exe <command>` in Git Bash. If the program or the graph is missing, search the sources directly.
 - **Not in the graph:** `tests/`, `sonara/tests/`, docs, `dev-docs/` and `vendor/`. Search them directly and skip `graphify tests`: it always reports none here.

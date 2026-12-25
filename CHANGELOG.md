@@ -44,7 +44,6 @@ All notable changes to sonara are documented in this file.
   `tempo_curve`, `tempo_variability` and `grid_stability`, measured between
   sub-frame beat positions; the scores in `bpm_candidates` and
   `bpm_confidence`. `augment_analysis` rejects a schema-7 record.
-  [docs/consumer-contract.md](docs/consumer-contract.md) has the details.
 - **Beat envelope on log1p power.** The beat tracker follows the positive
   flux of `ln(1 + P)` of the mel power below 3.2 kHz instead of the flux of
   its dB copy (madmom's `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012).

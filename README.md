@@ -6,8 +6,7 @@ one record. It also compares tracks by sound and recognizes copies of the same r
 
 Every value is computed from the signal with fixed formulas. There is no training step and nothing to
 download. The one neural network in the library, madmom's downbeat network, runs only with the
-`high_precision` values of `grid_mode`, the setting that selects the beat-tracking algorithm
-([Grid presets](docs/python-api.md#grid-presets)).
+`high_precision` values of `grid_mode`, the setting that selects the beat-tracking algorithm.
 
 This repository is an independent fork of [kkollsga/sonara](https://github.com/kkollsga/sonara) with
 its own API and results. The `sonara` packages on PyPI and crates.io are not built from it.
@@ -25,8 +24,7 @@ pip install .
 
 Wheels of published versions are on the
 [releases page](https://github.com/MeteorBurn/sonara/releases). A wheel can be older than this
-documentation. To work on the code, use the setup in [CONTRIBUTING.md](CONTRIBUTING.md). To use the
-crate from Rust, see [Adding the crate](docs/rust-api.md#adding-the-crate).
+documentation. To work on the code, use the setup in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Quick start
 
@@ -80,25 +78,16 @@ print(sonara.fingerprint_match(a, b))  # near 1 for copies of one recording
 - **Tempo** can be read at half or double speed. If you know the octave you want, pass `bpm_min` and
   `bpm_max`.
 - **An undecidable value** is either `None` or a documented fallback. A silent track, for example, reads
-  120 BPM. Each field's fallbacks are listed in the
-  [field reference](docs/result-fields.md#how-to-read-this-reference).
+  120 BPM.
 - **Stored records** carry the version of the analysis that made them. Compare it before you mix old and
-  new results; see [Versions of stored results](docs/architecture.md#versions-of-stored-results).
+  new results.
 - **Descriptors measure sound, not opinion.** There is no genre, mood or danceability.
   Scores without a published formula are left out.
-
-Known weaknesses are described at the end of each method page.
 
 ## Documentation
 
 | Page | Read it to |
 |---|---|
-| [Python API](docs/python-api.md) | call the library from Python |
-| [Rust API](docs/rust-api.md) | use the crate from Rust |
-| [Result fields](docs/result-fields.md) | look up the unit, range and meaning of a value |
-| Methods: [rhythm](docs/methods/rhythm.md), [tonal and spectral](docs/methods/tonal-spectral.md), [loudness, structure and similarity](docs/methods/loudness-structure-similarity.md) | learn how a value is computed and where it fails |
-| [Architecture](docs/architecture.md) | find your way in the code |
-| [Consumer contract](docs/consumer-contract.md) | store records and tell when they are stale |
 | [Contributing](CONTRIBUTING.md) | build, test and change it |
 | [Changelog](CHANGELOG.md) | see what changed |
 

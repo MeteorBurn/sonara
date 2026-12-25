@@ -8,7 +8,7 @@
 
 ## What this build contains
 
-Everything under "Unreleased" in [CHANGELOG.md](CHANGELOG.md), on top of the 0.3.7 release: analysis schema 8, EBU R128 loudness measured on the input's channels, 54 new result fields (frame statistics, `spectral_shape`, `spectral_texture`, `mel_bands`, `tuning`, `rhythm_levels`, `hpss`, `stereo_field`, `native_dynamics`, `amplitude_envelope`, `loudness_short_term_max_db`, `native_sample_rate`, `native_channels`) and the removal of `rhythmic_regularity` and `onset_bands` (6 fields). [docs/consumer-contract.md](docs/consumer-contract.md) defines the fields.
+Everything under "Unreleased" in [CHANGELOG.md](CHANGELOG.md), on top of the 0.3.7 release: analysis schema 8, EBU R128 loudness measured on the input's channels, 54 new result fields (frame statistics, `spectral_shape`, `spectral_texture`, `mel_bands`, `tuning`, `rhythm_levels`, `hpss`, `stereo_field`, `native_dynamics`, `amplitude_envelope`, `loudness_short_term_max_db`, `native_sample_rate`, `native_channels`) and the removal of `rhythmic_regularity` and `onset_bands` (6 fields).
 
 ## Build artifact
 
@@ -98,7 +98,7 @@ The two causes that kept the fork's GitHub Actions on `main` red are fixed in th
 - Stored schema-6 results keep their meaning, but `bpm`, `bpm_raw`, `beats`, `downbeats` and the fields derived from them differ from a fresh run; re-analyse them. `augment_analysis` rejects a schema-6 record (`schema version mismatch`).
 - `SIMILARITY_VERSION` stays `2` and `FINGERPRINT_VERSION` `1`. On tracks whose tempo level changed, `danceability`, `valence`, `mood_*`, `aggression_rhythm` and embedding components 35, 37, 42 and 47 move with the tempo.
 - An explicit `features=[...]` request returns only the named groups plus the core signal scalars; name the spectral summaries (`mfcc`, `chroma`, `contrast`, `bandwidth`, `rolloff`, `flatness`) if you relied on them.
-- `rhythmic_regularity` abstains on silence, ambient and drumless audio: the score, label and candidates are `None` while the confidence is reported. Key cache freshness on the presence of the confidence; see [docs/consumer-contract.md](docs/consumer-contract.md).
+- `rhythmic_regularity` abstains on silence, ambient and drumless audio: the score, label and candidates are `None` while the confidence is reported. Key cache freshness on the presence of the confidence.
 - In an `analyze_*` result, `onset_strength_bands` is a list of lists (JSON-safe); only the standalone `sonara.onset_strength_bands()` returns a `float32` numpy array.
 - Publishing this package does not refresh any database or retrain any classifier.
 
