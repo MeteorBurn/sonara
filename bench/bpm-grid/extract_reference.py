@@ -12,7 +12,7 @@ without its run database, so those names are refused.
 Run (resumable: already analysed tracks are skipped):
 
     & <README machine paths: sonara_python> `
-        "<repo>\\dev-docs\\bench\\scripts\\bpm-grid\\extract_reference.py"
+        "<repo>\\bench\\bpm-grid\\extract_reference.py"
 
 Options: --playlist, --name, --workers, --threads, --limit, --retry-failed,
 --export-json (only rebuild the JSON from the database), --revision (source

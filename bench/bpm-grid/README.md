@@ -3,7 +3,6 @@
 Measures Sonara's tempo, beats and downbeats against external references,
 Beat This! (beats/downbeats), Mixed In Key (BPM) and Rekordbox (BPM, grid), on one test bench: two
 1000-track sets, "broken" and "straight" rhythm.
-Plan and findings: `dev-docs/plans/bpm-grid.md` (local).
 
 Research tooling, not part of the test suite. The enforceable check is
 `sonara/tests/bpm_accuracy.rs`.
@@ -15,7 +14,7 @@ Nothing is written next to these scripts. `bpm_grid_paths.py` (and
 
 | Name | Default |
 | --- | --- |
-| dataset | `<repo>/dev-docs/bench/datasets/bpm-grid-2026-10` (override `SONARA_BPM_GRID_DATA`) |
+| dataset | `<repo>/bench/datasets/bpm-grid-2026-10` (override `SONARA_BPM_GRID_DATA`) |
 | `data/` | one folder per program (`1_sonara`, `2_mixed_in_key`, `3_rekordbox`, `4_beat_this`; per-track JSON in `json_<set>/`), comparison table |
 | `sources/` | `djts-playlist-{broken,straight}.txt`: the bench definition, line number = `idx` |
 | `README.md` | dataset description; its `## Machine paths` JSON block is machine-specific: `ssd_root`, `ffmpeg`, `mik_db`, `beat_this_python`, `sonara_python`, `sonara_wheel`, `rekordbox_xml` |
@@ -38,7 +37,7 @@ set from the `S:` copies; the files are identical. Sonara and Beat This! runs
 are resumable: replacing a track in a playlist slot needs only its old rows and
 per-track JSON removed, then a rerun.
 
-Retired 2026-10-01 (moved to `dev-docs/bin/bpm-grid-old-20261001/`): the numpy
+Retired 2026-10-01: the numpy
 what-if port `estimate/` with its 145-track downstream check and data, the
 broken-only `compare_bpm.py` and the diagnostics that read its table, and the
 synthetic-truth scripts.

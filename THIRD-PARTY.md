@@ -59,6 +59,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Hound
+
+`vendor/hound-3.5.1` is a modified copy of [Hound](https://github.com/ruuda/hound) 3.5.1, the WAV
+reader by Ruud van Asseldonk. One thing is changed: the reader skips the pad byte after an unknown
+RIFF chunk of odd length. It is compiled into the library.
+
+Licence: [Apache License 2.0](vendor/hound-3.5.1/license).
+
 ## madmom's downbeat networks
 
 `sonara/models/madmom` holds folds 7 and 8 of madmom's downbeat networks

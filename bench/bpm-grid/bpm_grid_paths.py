@@ -1,10 +1,10 @@
 """Where the bpm-grid harness reads and writes.
 
-The harness source lives here (tracked, `dev-docs/bench/scripts/bpm-grid/`).
+The harness source lives here (tracked, `bench/bpm-grid/`).
 Everything it reads or produces lives in the dataset directory, never next to
 the scripts:
 
-    <repo>/dev-docs/bench/datasets/bpm-grid-2026-10/     (override: SONARA_BPM_GRID_DATA)
+    <repo>/bench/datasets/bpm-grid-2026-10/     (override: SONARA_BPM_GRID_DATA)
         data/            comparison table and one folder per program: 1_sonara,
                          2_mixed_in_key, 3_rekordbox, 4_beat_this; per-track JSON
                          in <folder>/json_<set>/
@@ -26,9 +26,9 @@ import re
 from pathlib import Path
 
 HARNESS = Path(__file__).resolve().parent
-REPO = HARNESS.parents[3]
+REPO = HARNESS.parents[1]
 DATASET = Path(
-    os.environ.get("SONARA_BPM_GRID_DATA") or REPO / "dev-docs" / "bench" / "datasets" / "bpm-grid-2026-10"
+    os.environ.get("SONARA_BPM_GRID_DATA") or REPO / "bench" / "datasets" / "bpm-grid-2026-10"
 )
 
 DATA = DATASET / "data"

@@ -7,7 +7,7 @@ This file serves every agent, Claude and Codex alike. It is the only instruction
 ## Start of a task
 
 1. Run `git status --short` and read the relevant diff. Preserve work that is not yours.
-2. Before changing code, read the decision record `dev-docs/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions, stage order and current state. If it is missing, stop and ask the owner. A newer decision wins over an older one; record a new one there.
+2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. If it is missing, stop and ask the owner. The file is closed. New plans and decisions are kept by OpenSpec and the Matt Pocock skills, and a newer decision wins over an older one. Until these are set up, ask the owner where to record a new one.
 3. For a code question, use graphify before searching the sources: see [Code navigation](#code-navigation) and [graphify](#graphify).
 4. Before editing `.rs` files, load the `rust-skills` skill.
 
@@ -18,8 +18,8 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Git:** branches, commits, pushes and PRs only on explicit request, even when a skill's steps include them. A task the owner approved as a series of steps may get one local commit per step; pushing always needs its own request. Never force-push `origin` or push to `upstream`.
 - **Publishing:** never publish this fork to crates.io or PyPI.
 - **Versions:** the package version changes only during a release, in `sonara/Cargo.toml`, `sonara-python/Cargo.toml` and `pyproject.toml` together. Leave the schema, embedding and similarity version constants as they are, and do not propose changing them.
-- **Never commit** audio, generated benchmark output, sealed labels, or the untracked scripts under `dev-docs/bench/scripts/`. Those scripts stay untracked; do not add them to `.gitignore`.
-- **Cancelled work:** never follow the layouts in `MODULE_SPLIT_PLAN_2026-11-29.md` and `FUSED_PASS_SPLIT_PLAN_2026-11-29.md`, and never restore commits `fdbe9e5`, `79ae2ba`, `9f8c904` or `e820632`.
+- **Never commit** audio, generated benchmark output, sealed labels, or the untracked scripts under `bench/`. Those scripts stay untracked; do not add them to `.gitignore`.
+- **Cancelled work:** never restore commits `fdbe9e5`, `79ae2ba`, `9f8c904` or `e820632`.
 
 ## Descriptors
 
@@ -27,9 +27,9 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Removed descriptors** are listed in `sonara/src/analyze/registry.rs` under "Removed, waiting for a verified formula". One returns only with a verified formula or the owner's own labels. Do not leave always-`None` fields for them.
 - **`None` means the measurement was undecidable** on this track. On abstention keep the confidence and store `None`.
 - **BPM, key and chords:** a change needs before/after numbers on labeled data. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
-- **New descriptor:** follow the [descriptor workflow](dev-docs/agent-guides/descriptor-workflow.md).
+- **New descriptor:** follow `docs/agent-guides/descriptor-workflow.md` *(local)*.
 
-**Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then update the feature list in `dev-docs/bench/scripts/native-dynamics/snapshot.py` *(local)* and record the outcome in `dev-docs/plans/SONARA_TASKS.md` *(local)*. The change is complete when each row is updated or does not apply.
+**Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then update the feature list in `bench/native-dynamics/snapshot.py` *(local)* and record the outcome in the plan of the change. The change is complete when each row is updated or does not apply.
 
 ## Engineering contracts
 
@@ -38,11 +38,11 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Modes:** opt-in families such as `beatgrid` and `hpss` run in `full` mode or through `features=[...]`. `compact` and `playlist` never enable them. A result holds what was requested, without leaked dependencies.
 - **Stored results:** additive fields use per-feature freshness: `feature_dependencies()` says what a missing feature needs, and `augment_analysis` adds it to a stored record but refuses a record from another schema version.
 - **Packaging:** wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. Symphonia is pinned to `=0.6.1`, Hound is a patched vendored copy. Update `BUILD-METADATA.md` only for a published fork release.
-- **Where files go:** the library description in `README.md`, user docs in `docs/` and nothing else there, decisions in `REWORK_DECISIONS_2026-11-29.md`, shipped changes in `CHANGELOG.md`. Plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
+- **Where files go:** the library description in `README.md`, shipped changes in `CHANGELOG.md`. Plans and decisions go where OpenSpec and the Matt Pocock skills keep them, research to `docs/research/`. `docs/` is not in git: a normal search skips it, use `rg --no-ignore`. Measurement scripts go to `bench/<topic>/`. Never create `locals/`.
 
 ### User documentation
 
-`docs/` does not exist yet: the documentation is being rewritten from scratch. Create pages only when the owner asks for them.
+There is no user documentation yet: it is being rewritten from scratch. Create pages only when the owner asks for them.
 
 English only. It describes the library as it is now, without history or plans, and changes together with the behavior it describes. Each kind of fact has one main page; the others link to it.
 
@@ -56,22 +56,22 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | When | Check |
 | --- | --- |
-| Docs, instructions, local `dev-docs/` files | No build and no tests |
+| Docs and instructions | No build and no tests |
 | Only comments in `.rs` files | `cargo check -p sonara` |
 | Rust, while editing | `cargo check -p sonara`; when a piece of logic is complete, `cargo test -p sonara --lib <filter>` |
 | Finished edits that touch executed code in `sonara/` | Once per group: `cargo test -p sonara --test same_values` |
-| Fields, API or signatures changed | Also `cargo check --workspace --all-targets`, `cargo check -p sonara --all-targets --features bench-internals`, and `cargo check --manifest-path dev-docs/bench/scripts/bpm-grid/runner/Cargo.toml`: the gate does not compile the last two |
+| Fields, API or signatures changed | Also `cargo check --workspace --all-targets`, `cargo check -p sonara --all-targets --features bench-internals`, and `cargo check --manifest-path bench/bpm-grid/runner/Cargo.toml`: the gate does not compile the last two |
 | Python API or bindings, while iterating | The affected file in `tests/python/`, run as a plain script |
 | Python must run changed Rust before the gate | Build the bindings once for the finished group of edits |
 | **The whole task is ready** | **The gate, once:** `.\.venv\Scripts\python.exe scripts/run_gate.py`. It runs clippy, the core tests (`same_values` included), the bindings build and the Python suites |
-| The finished task touches what real tracks pass through: decoding, the signal path, a descriptor's calculation | Once, after the gate: `.\.venv\Scripts\python.exe dev-docs/bench/scripts/native-dynamics/snapshot.py compare` *(local)*, 30 real files |
+| The finished task touches what real tracks pass through: decoding, the signal path, a descriptor's calculation | Once, after the gate: `.\.venv\Scripts\python.exe bench/native-dynamics/snapshot.py compare` *(local)*, 30 real files |
 
 - **One gate per task.** Run it after the last edit of a task that changes computed values, the API, bindings, dependencies or code structure, or when the owner asks for it. Between the steps of a series, check each step with its diff, `cargo check`, the targeted tests and `same_values`; a step commit does not need the gate.
 - **`same_values`** compares one synthetic signal in all three modes with `tests/reference_data/same_values.txt`. A refactor passes unchanged. For an intended change, confirm that only the intended fields moved, then rewrite the reference with `SONARA_BLESS=1`.
 - **`snapshot.py compare`** exits with 1 on any difference, intended ones included: read which fields moved. After an accepted change, `accept <commit>` promotes that run to the new baseline; do not run the tracks again.
 - **Tests:** unit tests sit at the bottom of their module. Files in `tests/python/` run as plain scripts: a pytest-style function without a driver silently runs nothing. `scripts/run_python_tests.py` runs that set alone.
-- **Analysis speed:** benchmark the Rust runner on real files with `dev-docs/bench/scripts/refactor-tools/speed/compare.ps1` *(local)*.
-- **Independent references** on the owner's machine: `audio-python` from `C:\Utils\tools\audio` (librosa, pyloudnorm), both Essentia executables, `ffmpeg` and `ffprobe` on PATH. For native dynamics run `audio-python dev-docs/bench/scripts/native-dynamics/verify.py ebu` with bindings built; `itu` covers BS.2217, `tracks` regenerates the 30-track report.
+- **Analysis speed:** benchmark the Rust runner on real files with `bench/refactor-tools/speed/compare.ps1` *(local)*.
+- **Independent references** on the owner's machine: `audio-python` from `C:\Utils\tools\audio` (librosa, pyloudnorm), both Essentia executables, `ffmpeg` and `ffprobe` on PATH. For native dynamics run `audio-python bench/native-dynamics/verify.py ebu` with bindings built; `itu` covers BS.2217, `tracks` regenerates the 30-track report.
 
 ## Before a commit
 
@@ -93,13 +93,21 @@ In the report, give passed mandatory checks in one line; name a check only when 
 
 ## Code navigation
 
-The next section, `## graphify`, is graphify's own text. Keep it verbatim and in this file: its installer finds it by the heading and refreshes it in place. Local notes belong here:
+The last section, `## graphify`, is graphify's own text. Keep it verbatim and always at the end of this file: its installer finds it by the heading and refreshes it in place. Local notes belong here:
 
-- **Read first:** `dev-docs/agent-guides/graphify.md` *(local)*, the guide to this installation, before anything beyond the lookups below and on an explicit `/graphify` request.
-- **How to call it:** `graphify` is not on PATH. Run `& .\.tools\graphify\Scripts\graphify.exe <command>` from the repo root in PowerShell, `.tools/graphify/Scripts/graphify.exe <command>` in Git Bash. If the program or the graph is missing, search the sources directly.
-- **Not in the graph:** `tests/`, `sonara/tests/`, docs, `dev-docs/` and `vendor/`. Search them directly and skip `graphify tests`: it always reports none here.
+- **How to call it:** run `graphify <command>` from the repo root. The program is shared by several projects and lives in `C:\Utils\tools\graphify`, its `bin` is on PATH. If the program or the graph is missing, search the sources directly.
+- **Not in the graph:** `tests/`, `sonara/tests/`, `bench/`, `docs/` and `vendor/`. Search them directly and skip `graphify tests`: it always reports none here.
 - **Ambiguous name:** exit code 3 lists the candidates; repeat it as `FILE:NAME`.
-- **Installation:** never install graphify globally, and skip the skill's interpreter detection.
+- **Installation:** do not install or upgrade graphify, and skip the skill's interpreter detection. Do not run the skill's full build (`/graphify .`): the graph is code-only, and that build may call a model.
+
+## Research
+
+1. Read the research base `docs/research/` *(local)* before searching the web.
+2. Find sources with Perplexity, sparingly: search to find them, ask for a quick cited answer, reason for trade-offs, the slow research mode only for a deep multi-source question. Never repeat a query that already answered.
+3. Read and check the sources with the Firecrawl research tools for papers and scrape for a known URL.
+4. Record the result in the descriptor's one folder: the reports as delivered, an index of sources that says how far each was read, and the saved texts. Dataset and tool findings go to `datasets-and-tools.md` there.
+
+Put these rules into every research brief. Finished plans and old handoffs are history in `docs/archive/` *(local)*; start with its `README.md`.
 
 ## graphify
 
@@ -114,12 +122,3 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
-
-## Research
-
-1. Read the research base `dev-docs/research/` *(local)* before searching the web.
-2. Find sources with Perplexity, sparingly: search to find them, ask for a quick cited answer, reason for trade-offs, the slow research mode only for a deep multi-source question. Never repeat a query that already answered.
-3. Read and check the sources with the Firecrawl research tools for papers and scrape for a known URL.
-4. Record the result in the descriptor's one folder: the reports as delivered, an index of sources that says how far each was read, and the saved texts. Dataset and tool findings go to `datasets-and-tools.md` there.
-
-Put these rules into every research brief. Finished plans and old handoffs are history in `dev-docs/archive/` *(local)*; start with its `README.md`.

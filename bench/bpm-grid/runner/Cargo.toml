@@ -8,13 +8,13 @@ publish = false
 [workspace]
 
 [dependencies]
-sonara = { path = "../../../../../sonara" }
+sonara = { path = "../../../sonara" }
 # Same major version as Sonara's, so the replay passes Sonara its own array views.
 ndarray = "0.17"
 
 # Same Hound as the Sonara workspace (its [patch] does not apply to path deps).
 [patch.crates-io]
-hound = { path = "../../../../../vendor/hound-3.5.1" }
+hound = { path = "../../../vendor/hound-3.5.1" }
 
 # Fast rebuilds for the iteration loop; no fast-math in Rust, so results match LTO builds.
 [profile.release]

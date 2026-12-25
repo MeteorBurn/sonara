@@ -540,7 +540,7 @@ fn bpm_range_rescues_192_bpm() {
 //
 // `tests/fixtures/rhythm/` holds the analysis pass's broadband and beat-tracker
 // onset envelopes of real tracks (u16-quantized; no audio), written by
-// `dev-docs/bench/scripts/bpm-grid/make_fixtures.py`, and `manifest.tsv` with
+// `bench/bpm-grid/make_fixtures.py`, and `manifest.tsv` with
 // each track's validator values (MIK, Rekordbox, Beat This!) and what the tempo
 // must be: an exact integer, a fraction within a tolerance of the label, or the
 // label's tempo in its own octave. `fractional-known-miss` marks a fractional

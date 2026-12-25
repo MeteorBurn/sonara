@@ -9,7 +9,7 @@ description = "High-performance audio analysis and music information retrieval i
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.23,<3"]
 license = "MIT AND CC-BY-NC-SA-4.0"
-license-files = ["LICENSE", "THIRD-PARTY.md", "sonara/models/madmom/LICENSE"]
+license-files = ["LICENSE", "THIRD-PARTY.md", "sonara/models/madmom/LICENSE", "vendor/hound-3.5.1/license"]
 readme = "README.md"
 keywords = [
     "audio",
@@ -42,10 +42,9 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/kkollsga/sonara"
-Documentation = "https://github.com/kkollsga/sonara#readme"
-Repository = "https://github.com/kkollsga/sonara"
-Issues = "https://github.com/kkollsga/sonara/issues"
+Homepage = "https://github.com/MeteorBurn/sonara"
+Documentation = "https://github.com/MeteorBurn/sonara#readme"
+Repository = "https://github.com/MeteorBurn/sonara"
 
 [tool.maturin]
 manifest-path = "sonara-python/Cargo.toml"

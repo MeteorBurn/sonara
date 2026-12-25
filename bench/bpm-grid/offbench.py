@@ -5,7 +5,7 @@ filtered, stratified selection.
     python offbench.py pool
     python offbench.py select
 
-Everything lives in the dataset folder `dev-docs/bench/datasets/offbench-2026-10/`
+Everything lives in the dataset folder `bench/datasets/offbench-2026-10/`
 (override: SONARA_OFFBENCH_DATA); machine paths come from the "## Machine paths" JSON
 block of its README. `search` needs the DJTS server running on the library named
 there; it posts each label's prompt bank through the `text-music-search` helper
@@ -39,8 +39,8 @@ from collections import defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[3]
-DATASET = Path(os.environ.get("SONARA_OFFBENCH_DATA") or REPO / "dev-docs" / "bench" / "datasets" / "offbench-2026-10")
+REPO = HERE.parents[1]
+DATASET = Path(os.environ.get("SONARA_OFFBENCH_DATA") or REPO / "bench" / "datasets" / "offbench-2026-10")
 _BLOCK = re.compile(r"^## Machine paths\b.*?^```json[ \t]*\r?\n(.*?)^```", re.S | re.M)
 
 # Stratum of each label; rhythm presets get theirs from the tempo (see stratum_of).

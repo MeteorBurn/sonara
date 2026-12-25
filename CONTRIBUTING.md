@@ -74,7 +74,7 @@ A changed signature can break targets that the other checks do not compile:
 ```text
 cargo check --workspace --all-targets
 cargo check -p sonara --all-targets --features bench-internals
-cargo check --manifest-path dev-docs/bench/scripts/bpm-grid/runner/Cargo.toml
+cargo check --manifest-path bench/bpm-grid/runner/Cargo.toml
 ```
 
 ### The gate
@@ -179,7 +179,7 @@ A field that is added, renamed or removed has to be changed in all of these plac
 | `sonara-python/src/record_dict.rs` | writing the key and reading it back |
 | `python/sonara/__init__.py`, `__init__.pyi`, `_result.py` | documentation, type stubs, printed summary |
 | `sonara/tests`, `sonara/benches`, `sonara/examples`, `tests/python` | code that uses the field |
-| `dev-docs/bench/scripts/bpm-grid/` | code that uses the field |
+| `bench/bpm-grid/` | code that uses the field |
 | `README.md`, `CHANGELOG.md` | where they mention the field; an entry for the change |
 
 A feature that needs a spectrum joins the existing frame pass. Expensive features are opt-in: they run in
