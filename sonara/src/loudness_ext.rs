@@ -53,6 +53,7 @@ pub fn replaygain_db(loudness_lufs: Float) -> Float {
 // the oversampled peak is guaranteed >= the raw sample peak.
 const TP_L: usize = 4; // oversampling factor
 const TP_HALF: usize = 6; // taps-per-phase = 2 * TP_HALF = 12; total taps = TP_L * 12 = 48
+const TP_BLOCK: usize = 64; // interior output positions summed side by side
 
 #[inline]
 fn sinc(x: Float) -> Float {
@@ -70,6 +71,20 @@ fn blackman(i: usize, m: usize) -> Float {
     let d = (m - 1) as Float;
     let a = 2.0 * std::f32::consts::PI * i as Float / d;
     0.42 - 0.5 * a.cos() + 0.08 * (2.0 * a).cos()
+}
+
+/// Largest |v| in `v`, ignoring NaN; 0 for an empty slice. Independent lanes
+/// change nothing: a maximum does not depend on the order of comparison.
+#[inline]
+fn max_abs(v: &[Float]) -> Float {
+    let mut lanes = [0.0 as Float; 8];
+    for c in v.chunks(8) {
+        for (m, x) in lanes.iter_mut().zip(c) {
+            let a = x.abs();
+            *m = if a > *m { a } else { *m };
+        }
+    }
+    lanes.into_iter().fold(0.0, Float::max)
 }
 
 /// True peak of the signal in dBTP (decibels relative to full scale, true peak).
@@ -135,26 +150,39 @@ pub fn true_peak_db(y: ArrayView1<Float>) -> Float {
     // so only phases 1..L need reconstruction. The window centered on sample `i`
     // reads x[i+TP_HALF-t] for t in 0..taps, i.e. x[i-(TP_HALF-1)..=i+TP_HALF].
     //
-    // Interior samples (where that range is fully in-bounds) take a tight loop
-    // with no bounds handling; the few edge samples fall back to a clamped path.
+    // Interior samples (where that range is fully in-bounds) are summed in blocks
+    // with no clamping; the few edge samples fall back to a clamped path.
     let lo_edge = TP_HALF.saturating_sub(1); // first fully-interior i
     let hi_edge = n.saturating_sub(TP_HALF); // one past last fully-interior i
     let ni = n as isize;
 
-    // Interior fast path (no clamping).
-    if hi_edge > lo_edge {
-        for i in lo_edge..hi_edge {
-            let base = i + TP_HALF; // x index for t = 0
-            for p in 1..TP_L {
-                let mut acc = 0.0 as Float;
-                for t in 0..taps {
-                    acc += proto[t * TP_L + p] * x[base - t];
-                }
-                let a = acc.abs();
-                if a > peak {
-                    peak = a;
+    // Largest gain of any phase. The 1e-5 margin exceeds all rounding in the sums
+    // and in the bound itself (under 30 roundings of 2^-24 each).
+    let gain = (1..TP_L)
+        .map(|p| (0..taps).map(|t| proto[t * TP_L + p].abs()).sum::<Float>())
+        .fold(0.0, Float::max)
+        * (1.0 + 1e-5);
+
+    // Interior fast path (no clamping). The sums of a block run side by side, each
+    // adding its taps in the order t = 0..taps.
+    for start in (lo_edge..hi_edge).step_by(TP_BLOCK) {
+        let len = TP_BLOCK.min(hi_edge - start);
+        let span = &x[start + TP_HALF + 1 - taps..start + TP_HALF + len];
+        // The bound also covers every partial sum, so none can overflow in a skipped
+        // block. A NaN sum never raises the peak, and an infinite sample has already
+        // made it infinite. Underflow matters only far below the 1e-12 floor.
+        if max_abs(span) * gain <= peak {
+            continue;
+        }
+        for p in 1..TP_L {
+            let mut acc = [0.0 as Float; TP_BLOCK];
+            for t in 0..taps {
+                let h = proto[t * TP_L + p];
+                for (a, &v) in acc[..len].iter_mut().zip(&span[taps - 1 - t..]) {
+                    *a += h * v;
                 }
             }
+            peak = peak.max(max_abs(&acc));
         }
     }
 
