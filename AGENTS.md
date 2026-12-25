@@ -2,12 +2,12 @@
 
 Sonara is the MeteorBurn fork of `kkollsga/sonara`: a Rust MIR library with a fused track analyzer (`sonara/`) and PyO3/Maturin bindings (`sonara-python/`, `python/sonara/`, `import sonara`). It is a hard fork: upstream layout and merges do not constrain it.
 
-This file serves every agent, Claude and Codex alike. It is the only instruction file: `CLAUDE.md` holds just `@AGENTS.md`, and no skill or installer may add nested instruction files or resync the two. The one exception is the `## graphify` section below, which graphify's installer writes. Paths marked *(local)* are not in git and exist only on the owner's machines. If one you need is missing, name the gap and leave the conclusion that depends on it unverified.
+This file serves every agent: Claude Code and Codex both read it directly. It is the only instruction file: do not create a `CLAUDE.md`, because Claude Code would then read that instead, and no skill or installer may add nested instruction files. The one exception is the `## graphify` section below, which graphify's installer writes. Paths marked *(local)* are not in git and exist only on the owner's machines. If one you need is missing, name the gap and leave the conclusion that depends on it unverified.
 
 ## Start of a task
 
 1. Run `git status --short` and read the relevant diff. Preserve work that is not yours.
-2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. If it is missing, stop and ask the owner. The file is closed. New plans and decisions are kept by OpenSpec and the Matt Pocock skills, and a newer decision wins over an older one. Until these are set up, ask the owner where to record a new one.
+2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. If it is missing, stop and ask the owner. The file is closed: new plans and decisions go where [Agent skills](#agent-skills) says, and a newer decision wins over an older one.
 3. For a code question, use graphify before searching the sources: see [Code navigation](#code-navigation) and [graphify](#graphify).
 4. Before editing `.rs` files, load the `rust-skills` skill.
 
@@ -38,7 +38,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Modes:** opt-in families such as `beatgrid` and `hpss` run in `full` mode or through `features=[...]`. `compact` and `playlist` never enable them. A result holds what was requested, without leaked dependencies.
 - **Stored results:** additive fields use per-feature freshness: `feature_dependencies()` says what a missing feature needs, and `augment_analysis` adds it to a stored record but refuses a record from another schema version.
 - **Packaging:** wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. Symphonia is pinned to `=0.6.1`, Hound is a patched vendored copy. Update `BUILD-METADATA.md` only for a published fork release.
-- **Where files go:** the library description in `README.md`, shipped changes in `CHANGELOG.md`. Plans and decisions go where OpenSpec and the Matt Pocock skills keep them, research to `docs/research/`. `docs/` is not in git: a normal search skips it, use `rg --no-ignore`. Measurement scripts go to `bench/<topic>/`. Never create `locals/`.
+- **Where files go:** the library description in `README.md`, shipped changes in `CHANGELOG.md`. Plans and decisions go where [Agent skills](#agent-skills) says, research to `docs/research/`. `docs/` is not in git: a normal search skips it, use `rg --no-ignore`. Measurement scripts go to `bench/<topic>/`. Never create `locals/`.
 
 ### User documentation
 
@@ -108,6 +108,28 @@ The last section, `## graphify`, is graphify's own text. Keep it verbatim and al
 4. Record the result in the descriptor's one folder: the reports as delivered, an index of sources that says how far each was read, and the saved texts. Dataset and tool findings go to `datasets-and-tools.md` there.
 
 Put these rules into every research brief. Finished plans and old handoffs are history in `docs/archive/` *(local)*; start with its `README.md`.
+
+## Agent skills
+
+OpenSpec keeps the plans. The Matt Pocock skills supply the interview, the vocabulary and the review. Use this path for work that needs a plan; make a small clear edit directly.
+
+| Step | Skill | Where the result goes |
+| --- | --- | --- |
+| Settle the idea | `/grill-with-docs`, typed by the owner | terms in `GLOSSARY.md`, lasting decisions in `docs/adr/` *(local)* |
+| Plan | `openspec-propose`, in the same session | `openspec/changes/<name>/`; decisions of this change in its `design.md` |
+| Build, on the owner's request | `openspec-apply-change` | code, ticked boxes in `tasks.md` |
+| Review | `mattpocock-skills:code-review`, with the change folder as the spec | findings resolved |
+| Finish, on the owner's request | `openspec-archive-change` | current behavior in `openspec/specs/` |
+
+The rules for each step are in `openspec/config.yaml`.
+
+### Issue tracker
+
+OpenSpec changes are the tracker. Before a Matt Pocock skill publishes, fetches or closes a spec or ticket, read `docs/agents/issue-tracker.md` *(local)*.
+
+### Domain docs
+
+Single context. Before writing a term or an ADR, read `docs/agents/domain.md` *(local)*.
 
 ## graphify
 
