@@ -51,7 +51,7 @@ descriptors can return when one exists; `registry.rs` lists what each would need
 - The rule is not yet met by every constant of the descriptors that stayed. Thresholds in the choice of
   the tempo level, in the silence measurement and in the fallback segmentation, and the weights of the
   similarity vector, are choices of this project. The method pages name them:
-  [rhythm](../methods/rhythm.md#limits),
-  [loudness, structure and similarity](../methods/loudness-structure-similarity.md#sources).
+  [rhythm](../../docs/methods/rhythm.md#limits),
+  [loudness, structure and similarity](../../docs/methods/loudness-structure-similarity.md#sources).
 - A pull request that adds a descriptor has to name its source. See
   [CONTRIBUTING.md](../../CONTRIBUTING.md).

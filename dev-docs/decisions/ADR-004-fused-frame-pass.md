@@ -39,5 +39,5 @@ memory.
 - The frame parameters of the pass are shared. A method that needs others stays outside it and pays for
   its own transform: the meter, the fingerprint, the aggression components and the grid presets do.
 - A value from the analysis and one from the standalone function of the same name can differ where the
-  two use different parameters. The [method pages](../README.md) say where.
+  two use different parameters. The [method pages](../../docs/README.md) say where.
 - Values are independent of the number of threads because they are added in frame order.

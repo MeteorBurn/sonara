@@ -1,8 +1,7 @@
 # Architecture
 
 This page is for people who read or change the code: what the parts are, how audio becomes a result,
-and which file does what. Decisions and their reasons are recorded separately in
-[docs/decisions](decisions/README.md).
+and which file does what.
 
 ## Workspace
 

@@ -38,7 +38,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Modes:** opt-in families such as `beatgrid` and `hpss` run in `full` mode or through `features=[...]`. `compact` and `playlist` never enable them. A result holds what was requested, without leaked dependencies.
 - **Stored results:** additive fields use per-feature freshness. Before changing stored fields, the schema or the similarity layout, read the [consumer contract](docs/consumer-contract.md).
 - **Packaging:** wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. Symphonia is pinned to `=0.6.1`, Hound is a patched vendored copy. Update `BUILD-METADATA.md` only for a published fork release.
-- **Where files go:** the library description in `README.md`, user docs in `docs/`, decisions that are expensive to reverse in `docs/decisions/`, shipped changes in `CHANGELOG.md`. Change plans made with OpenSpec go to `openspec/`; other plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
+- **Where files go:** the library description in `README.md`, user docs in `docs/` and nothing else there: usage, API, methods and architecture; decisions that are expensive to reverse in `dev-docs/decisions/` (public, in git; the owner's working record stays `REWORK_DECISIONS_2026-11-29.md`), shipped changes in `CHANGELOG.md`. Change plans made with OpenSpec go to `openspec/`; other plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
 
 ### User documentation
 
@@ -50,7 +50,6 @@ English only. It describes the library as it is now, without history or plans, a
 | `docs/methods/` | how a value is computed, its limits and its sources |
 | `docs/python-api.md`, `docs/rust-api.md` | calls, parameters, errors. Python lists only what `import sonara` has |
 | `docs/architecture.md` | path of the signal, module map: update it when a file is added, moved or removed |
-| `docs/decisions/` | decisions for the public. The owner's working record stays `REWORK_DECISIONS_2026-11-29.md` |
 
 Take every statement from the code and run the Python examples you change. Headings are link targets: search for links before renaming one. No speed or accuracy figures without a source in git, no local paths, no DJTS, no advice on which grid preset suits which music.
 

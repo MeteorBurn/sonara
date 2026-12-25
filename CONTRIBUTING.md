@@ -206,5 +206,5 @@ of another change.
   versions.
 - Do not commit audio files or generated benchmark output.
 
-Decisions that are expensive to reverse are recorded in [docs/decisions](docs/decisions/README.md). Read
+Decisions that are expensive to reverse are recorded in [dev-docs/decisions](dev-docs/decisions/README.md). Read
 the relevant record before you propose a change to one of them.

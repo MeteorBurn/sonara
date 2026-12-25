@@ -96,8 +96,7 @@ recomputed. Check for these keys before you augment.
 
 ### Removed fields
 
-Descriptors without a published formula were removed
-([ADR-003](decisions/ADR-003-sourced-descriptors.md)). Requesting one by name is an unknown-feature error.
+Descriptors without a published formula were removed. Requesting one by name is an unknown-feature error.
 
 - Features: `energy`, `danceability`, `valence`, `acousticness`, `vocalness`, `instrumentalness`, `mood`.
 - Keys of features that remain: `energy_curve`, `energy_curve_hop_sec`, `energy_level` and the `energy` of

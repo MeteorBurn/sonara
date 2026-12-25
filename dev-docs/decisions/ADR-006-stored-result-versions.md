@@ -36,4 +36,4 @@ Not done. It would also mark records as stale whose existing values are still co
   ran.
 - `augment_analysis` refuses a record from another schema, so one record never mixes values from two.
 - The full policy, with the exceptions, is in the
-  [consumer contract](../consumer-contract.md#per-feature-freshness).
+  [consumer contract](../../docs/consumer-contract.md#per-feature-freshness).

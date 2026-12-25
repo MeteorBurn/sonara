@@ -85,7 +85,7 @@ print(sonara.fingerprint_match(a, b))  # near 1 for copies of one recording
 - **Stored records** carry the version of the analysis that made them. Compare it before you mix old and
   new results; see [Versions of stored results](docs/architecture.md#versions-of-stored-results).
 - **Descriptors measure sound, not opinion.** There is no genre, mood or danceability.
-  [ADR-003](docs/decisions/ADR-003-sourced-descriptors.md) explains why.
+  Scores without a published formula are left out.
 
 Known weaknesses are described at the end of each method page.
 
@@ -98,7 +98,6 @@ Known weaknesses are described at the end of each method page.
 | [Result fields](docs/result-fields.md) | look up the unit, range and meaning of a value |
 | Methods: [rhythm](docs/methods/rhythm.md), [tonal and spectral](docs/methods/tonal-spectral.md), [loudness, structure and similarity](docs/methods/loudness-structure-similarity.md) | learn how a value is computed and where it fails |
 | [Architecture](docs/architecture.md) | find your way in the code |
-| [Decisions](docs/decisions/README.md) | see why it is built this way |
 | [Consumer contract](docs/consumer-contract.md) | store records and tell when they are stale |
 | [Contributing](CONTRIBUTING.md) | build, test and change it |
 | [Changelog](CHANGELOG.md) | see what changed |

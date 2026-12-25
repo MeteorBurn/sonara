@@ -12,7 +12,6 @@ Start with the [project README](../README.md) for installation and a first analy
 | know how loudness, stereo, sections, similarity, fingerprint and aggression are computed | [Loudness, structure and similarity](methods/loudness-structure-similarity.md) |
 | store results and tell when they are out of date | [Consumer contract](consumer-contract.md) |
 | understand the code | [Architecture](architecture.md) |
-| understand a design decision | [Decisions](decisions/README.md) |
 | change the code | [Contributing](../CONTRIBUTING.md) |
 
 Each kind of fact has one main page. Units, ranges and missing values are in the result fields, calls and errors in
