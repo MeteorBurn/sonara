@@ -9,7 +9,8 @@ See `proposal.md` for the motivation and `specs/instrumentalness/spec.md` for th
 - A classifier on MERT-v2 and CLAP embeddings already answers the question (F1 86.3 % on held-out
   labelled tracks). Its MERT-v2 vectors were computed before an upstream fix, so they are recomputed and
   the classifier is retrained.
-- That classifier finds live instruments in about 7 % of the owner's library.
+- An older classifier, on more embedding sources, scored the owner's whole library in October 2026. It
+  finds live instruments in about 7 % of it. Its scores serve only to choose tracks.
 - Sonara already ships one network, madmom's downbeat network: weights as `.bin` files in
   `sonara/models/`, embedded with `include_bytes!`, and a forward pass written in plain Rust
   (`sonara/src/rekordbox/high_precision/network.rs`).
@@ -57,24 +58,30 @@ shared pass computes for other features.
 
 ### 3. The larger training set is balanced
 
-About 5000 further tracks are chosen with the older classifier's stored scores: roughly half likely to
-contain a live instrument, half not, with uncertain ones included. The library has about 3200 likely
-positives, so the exact split depends on what is available. The retrained teacher gives the training
-labels; the older scores only choose the tracks.
+5000 further tracks are chosen with the older classifier's stored scores: 2000 likely to contain a live
+instrument (score of at least 0.5), 1000 uncertain (0.3 to 0.5) and 2000 unlikely (below 0.3). The
+retrained teacher gives the training labels; the older scores only choose the tracks.
 
 5000 is a starting size. Training on half and on all of it shows whether more data would help.
 
-### 4. The exam has two parts and stays out of training
+### 4. A quick check, then an exam, both kept out of training
+
+The quick check needs no listening: 100 tracks where the older classifier is confident that an instrument
+is present (score of at least 0.9) and 100 where it is confident that there is none (below 0.1). A student
+that fails on such easy tracks is corrected before the owner listens to anything. Passing proves little:
+the tracks are easy, and the older classifier can be wrong too. Only the exam decides.
+
+The exam has two parts:
 
 - **150 random tracks** measure behavior on ordinary music. At about 7 % they hold only around ten
   positives, too few to judge how many instruments the network finds.
 - **100 tracks reserved by the older classifier's stored scores** fill that gap: 50 likely positives and
   50 uncertain ones.
 
-Both parts are fixed before training. The exam tracks are never used for training, not even after a
-failed exam. Other tracks by the same artists are left out of the training set where the artist is known.
-The owner labels them once, after training, without seeing any model's answer. The two parts are reported
-separately, because the second does not represent the library.
+The quick check and both exam parts are fixed before training. Their tracks are never used for training,
+not even after a failed exam. Other tracks by the same artists are left out of the training set where the
+artist is known. The owner labels the exam once, after training, without seeing any model's answer. The
+two parts are reported separately, because the second does not represent the library.
 
 If the exam fails, similar tracks from outside the exam are added to training. Every repeated use of the
 same exam is reported, since each one makes its result less independent.

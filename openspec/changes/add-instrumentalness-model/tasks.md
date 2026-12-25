@@ -11,9 +11,9 @@ Groups 1 to 4 do not touch the library. Group 5 starts only after both decisions
 
 ## 2. Data
 
-- [ ] 2.1 Fix the exam: the existing 150 random tracks plus 100 reserved by the older classifier's stored scores; verify that the list is saved and shares no track with the labelled set
-- [ ] 2.2 Choose about 5000 training tracks with the older scores, without the exam tracks and their known artists; verify the counts per score group and zero overlap with the exam
-- [ ] 2.3 Have the owner analyze the training tracks and the 100 reserved exam tracks, then label only the training tracks with the teacher; verify that every training track has a probability or a recorded reason why not
+- [ ] 2.1 Fix the exam (the existing 150 random tracks plus 100 reserved by the older classifier's stored scores) and the quick check (200 tracks with confident older scores, half of them without an instrument); verify that the lists are saved and share no track with each other or with the labelled set
+- [ ] 2.2 Choose 5000 training tracks with the older scores, without the exam and quick-check tracks and their known artists; verify the counts per score group and zero overlap with both
+- [ ] 2.3 Have the owner analyze the training, quick-check and 100 reserved exam tracks, then label only the training tracks with the teacher; verify that every training track has a probability or a recorded reason why not
 
 ## 3. Student network
 
@@ -22,6 +22,7 @@ Groups 1 to 4 do not touch the library. Group 5 starts only after both decisions
 - [ ] 3.3 Train on the owner's labels only, and on those plus the teacher's; verify with a comparison on the held-out labelled tracks
 - [ ] 3.4 Train on half and on all of the teacher's tracks; verify with a statement of whether more data would help
 - [ ] 3.5 Calibrate the chosen network on labelled tracks outside the exam; verify with a table of predicted confidence against observed share
+- [ ] 3.6 Run the quick check; verify with a report that lists every missed and falsely found instrument
 
 ## 4. Exam and decisions
 
