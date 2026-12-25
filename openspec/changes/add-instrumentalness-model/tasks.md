@@ -49,4 +49,4 @@ Groups 1 to 4 do not touch the library. Group 5 starts only after both decisions
 
 - [ ] 7.1 Compare the integrated library with the trained network on the exam tracks; verify that the values agree within the tolerance from 5.1
 - [ ] 7.2 Run the project gate once, then the real-track snapshot; verify that both pass and that only the new fields differ
-- [ ] 7.3 Update the registry note on removed descriptors, the metric tracker and the decision record; verify with `python dev-docs/tools/check_metrics.py`
+- [ ] 7.3 Update the registry note on removed descriptors, `dev-docs/plans/SONARA_TASKS.md` and the decision record; verify that all three describe the feature the same way

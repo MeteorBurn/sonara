@@ -29,7 +29,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **BPM, key and chords:** a change needs before/after numbers on labeled data. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
 - **New descriptor:** follow the [descriptor workflow](dev-docs/agent-guides/descriptor-workflow.md).
 
-**Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then update the feature list in `dev-docs/bench/scripts/native-dynamics/snapshot.py` *(local)* and the [metric tracker](#metric-tracker). The change is complete when each row is updated or does not apply.
+**Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then update the feature list in `dev-docs/bench/scripts/native-dynamics/snapshot.py` *(local)* and record the outcome in `dev-docs/plans/SONARA_TASKS.md` *(local)*. The change is complete when each row is updated or does not apply.
 
 ## Engineering contracts
 
@@ -62,7 +62,7 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | When | Check |
 | --- | --- |
-| Docs, instructions, the tracker, local `dev-docs/` files | No build and no tests |
+| Docs, instructions, local `dev-docs/` files | No build and no tests |
 | Only comments in `.rs` files | `cargo check -p sonara` |
 | Rust, while editing | `cargo check -p sonara`; when a piece of logic is complete, `cargo test -p sonara --lib <filter>` |
 | Finished edits that touch executed code in `sonara/` | Once per group: `cargo test -p sonara --test same_values` |
@@ -88,15 +88,6 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 In Claude Code the hook `.claude/hooks/commit_guard.py` refuses a commit of Rust code without `rust-skills` and the review. Codex has no such hook: follow the steps yourself.
 
 In the report, give passed mandatory checks in one line; name a check only when it failed or was skipped, and say why.
-
-## Metric tracker
-
-For work on a metric, read its rows in `dev-docs/plans/SONARA_METRICS.html` *(local)* first. After a change, a check or an owner decision, re-read the file and update only the affected rows of the JSON block `id="registry"`. Then run `python dev-docs/tools/check_metrics.py`.
-
-- One row per top-level field of the Full analysis. Proposals and removed fields have an empty `mode`.
-- Set `status`, `note` (in Russian), `source` (relative evidence path or check result) and `date` (YYYY-MM-DD).
-- Statuses: `review` awaits verification, `work` is active, `partial` has incomplete checks, `done` has passing evidence and no open issue, `hold`, `idea` and `out` are deferred, proposed and excluded.
-- An entry never authorizes work.
 
 ## Lead and sub-agents
 

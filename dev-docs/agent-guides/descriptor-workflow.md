@@ -44,7 +44,7 @@ section "Как делается дескриптор") and updated to the curre
    `dev-docs/research/<descriptor>/findings.md`: claim, evidence, who checked it, caveats,
    decision.
 9. **Review, then commit** when the owner asks. Afterwards update the descriptor's row in
-   `dev-docs/plans/MIR_FEATURES.md` and in the metric tracker.
+   `dev-docs/plans/REWORK_DECISIONS_2026-11-29.md` (sections 7 and 9) and in `dev-docs/plans/SONARA_TASKS.md`.
 
 ## Lessons
 
