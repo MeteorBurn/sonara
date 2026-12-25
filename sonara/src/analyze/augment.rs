@@ -83,7 +83,6 @@ fn evidence_present(record: &TrackAnalysis, field: &str) -> bool {
         | "beats"
         | "onset_frames"
         | "onset_density"
-        | "rms_mean"
         | "dynamic_range_db"
         | "loudness_lufs"
         | "spectral_centroid_mean" => true,
@@ -99,9 +98,6 @@ fn evidence_present(record: &TrackAnalysis, field: &str) -> bool {
         "dissonance" => record.dissonance.is_some(),
         "chord_change_rate" => record.chord_change_rate.is_some(),
         "key" => record.key.is_some(),
-        "energy" => record.energy.is_some(),
-        "danceability" => record.danceability.is_some(),
-        "valence" => record.valence.is_some(),
         _ => false,
     }
 }
@@ -179,14 +175,6 @@ pub fn can_augment(cached: &TrackAnalysis, feature: &str) -> bool {
     augment_blocker(cached, feature).is_none()
 }
 
-/// The three key fields exactly as the pipeline formats them.
-fn write_key_fields(out: &mut TrackAnalysis, kr: &perceptual::KeyResult) {
-    let (key, confidence, camelot) = perceptual::key_fields(kr);
-    out.key = Some(key);
-    out.key_confidence = Some(confidence);
-    out.key_camelot = camelot;
-}
-
 /// Decode-free recompute of one feature onto `out` (evidence pre-checked by
 /// the caller). Calls the same pure functions the fused pipeline calls, on
 /// the cached fields, at the record's own rate — so results are bit-identical
@@ -196,46 +184,13 @@ fn recompute_decode_free(out: &mut TrackAnalysis, name: &str) {
         "onset_density" => {
             out.onset_density = out.onset_frames.len() as Float / out.duration_sec;
         }
-        "energy" => {
-            out.energy = Some(perceptual::energy(
-                out.rms_mean,
-                out.spectral_centroid_mean,
-                out.onset_density,
-                out.spectral_bandwidth_mean.expect("evidence checked"),
-            ));
-        }
-        "danceability" => {
-            // Uses the record's range-folded `bpm` directly, so the recorded
-            // bpm_min/bpm_max fold is inherited by construction.
-            out.danceability = Some(perceptual::danceability_heuristic(
-                out.bpm,
-                &out.beats,
-                out.onset_density,
-            ));
-        }
         "key" => {
             let chroma = out.chroma_mean.as_ref().expect("evidence checked");
             let kr = perceptual::detect_key(chroma);
-            write_key_fields(out, &kr);
-        }
-        "valence" => {
-            let chroma = out.chroma_mean.as_ref().expect("evidence checked");
-            let kr = perceptual::detect_key(chroma);
-            out.valence = Some(perceptual::valence(
-                &kr,
-                out.bpm,
-                out.spectral_centroid_mean,
-            ));
-            // A pipeline run emits the key valence is derived from (`emit_key`).
-            write_key_fields(out, &kr);
-        }
-        "acousticness" => {
-            out.acousticness = Some(perceptual::acousticness(
-                out.spectral_flatness_mean.expect("evidence checked"),
-                out.spectral_rolloff_mean.expect("evidence checked"),
-                out.spectral_centroid_mean,
-                out.onset_density,
-            ));
+            let (key, confidence, camelot) = perceptual::key_fields(&kr);
+            out.key = Some(key);
+            out.key_confidence = Some(confidence);
+            out.key_camelot = camelot;
         }
         "key_candidates" => {
             let chroma = out.chroma_mean.as_ref().expect("evidence checked");
@@ -363,21 +318,11 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
             out.predominant_chord = fresh.predominant_chord.clone();
         }
         "dissonance" => out.dissonance = fresh.dissonance,
-        "energy" => out.energy = fresh.energy,
-        "danceability" => out.danceability = fresh.danceability,
         "key" => {
             out.key = fresh.key.clone();
             out.key_confidence = fresh.key_confidence;
             out.key_camelot = fresh.key_camelot.clone();
         }
-        "valence" => {
-            // A fresh valence run also emits the key it is derived from.
-            out.valence = fresh.valence;
-            out.key = fresh.key.clone();
-            out.key_confidence = fresh.key_confidence;
-            out.key_camelot = fresh.key_camelot.clone();
-        }
-        "acousticness" => out.acousticness = fresh.acousticness,
         "tempo_curve" => {
             out.tempo_curve = fresh.tempo_curve.clone();
             out.tempo_variability = fresh.tempo_variability;
@@ -400,12 +345,9 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
             out.rhythm_level_confidence = fresh.rhythm_level_confidence;
         }
         "structure" => {
-            out.energy_curve = fresh.energy_curve.clone();
-            out.energy_curve_hop_sec = fresh.energy_curve_hop_sec;
             out.segments = fresh.segments.clone();
             out.intro_end_sec = fresh.intro_end_sec;
             out.outro_start_sec = fresh.outro_start_sec;
-            out.energy_level = fresh.energy_level;
         }
         "embedding" => {
             out.embedding = fresh.embedding.clone();
@@ -466,7 +408,7 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
 ///   fields, at the record's own `sample_rate`/`hop_length`, reproducing the
 ///   *standalone* meaning of the feature. Features are processed in canonical
 ///   registry order against the progressively augmented clone, so one call
-///   can both recompute `energy` and build the `embedding` that reads it.
+///   can both recompute `key` and build the `embedding` that reads it.
 /// - **Audio fallback**: requested features of `Audio`/`FrameCurves` class,
 ///   or whose evidence is missing on this record, need the audio again. With
 ///   `audio: Some(path)`, one `analyze_file` run at the **record's**
@@ -669,11 +611,7 @@ mod tests {
             "chroma",
             "chords",
             "dissonance",
-            "energy",
-            "danceability",
             "key",
-            "valence",
-            "acousticness",
         ])
     }
 
@@ -690,11 +628,7 @@ mod tests {
         // (feature, direct-run request reproducing its standalone meaning)
         let cases: &[(&str, &[&str])] = &[
             ("onset_density", &["onset_density"]),
-            ("energy", &["energy"]),
-            ("danceability", &["danceability"]),
             ("key", &["key"]),
-            ("valence", &["valence"]),
-            ("acousticness", &["acousticness"]),
             ("key_candidates", &["key_candidates"]),
             ("embedding", &["embedding"]),
         ];
@@ -712,8 +646,6 @@ mod tests {
                 "onset_density" => {
                     check("onset_density", aug.onset_density == direct.onset_density)
                 }
-                "energy" => check("energy", aug.energy == direct.energy),
-                "danceability" => check("danceability", aug.danceability == direct.danceability),
                 "key" => {
                     check("key", aug.key == direct.key);
                     check(
@@ -722,8 +654,6 @@ mod tests {
                     );
                     check("key_camelot", aug.key_camelot == direct.key_camelot);
                 }
-                "valence" => check("valence", aug.valence == direct.valence),
-                "acousticness" => check("acousticness", aug.acousticness == direct.acousticness),
                 "key_candidates" => check(
                     "key_candidates",
                     aug.key_candidates == direct.key_candidates,
@@ -748,17 +678,14 @@ mod tests {
     }
 
     #[test]
-    fn test_augment_valence_writes_the_key_like_a_direct_run() {
-        // A direct ["valence"] run emits the key valence is derived from; augmenting
-        // a record with the evidence (chroma) but no key must emit it too.
+    fn test_augment_key_writes_every_key_field_like_a_direct_run() {
+        // The record holds the evidence (chroma) but no key to start from.
         let y = augment_rich_signal();
         let record = analyze_signal(y.view(), SR, &feature_config(&["chroma"])).unwrap();
-        assert!(record.key.is_none() && can_augment(&record, "valence"));
-        let cfg = AnalysisConfig::default();
-        let aug = augment_analysis(&record, &["valence"], None, &cfg).unwrap();
-        let direct = analyze_signal(y.view(), SR, &feature_config(&["valence"])).unwrap();
+        assert!(record.key.is_none() && can_augment(&record, "key"));
+        let aug = augment_analysis(&record, &["key"], None, &AnalysisConfig::default()).unwrap();
+        let direct = analyze_signal(y.view(), SR, &feature_config(&["key"])).unwrap();
         assert!(direct.key.is_some());
-        assert_eq!(aug.valence, direct.valence);
         assert_eq!(aug.key, direct.key);
         assert_eq!(aug.key_confidence, direct.key_confidence);
         assert_eq!(aug.key_camelot, direct.key_camelot);
@@ -803,11 +730,11 @@ mod tests {
     fn test_augment_schema_version_mismatch_fails_fast() {
         let y = sine(440.0, SR, 2.0);
         let mut stale = analyze_signal(y.view(), SR, &evidence_complete_config()).unwrap();
-        assert!(can_augment(&stale, "energy"));
+        assert!(can_augment(&stale, "key"));
         stale.provenance.schema_version = ANALYSIS_SCHEMA_VERSION - 1;
-        assert!(!can_augment(&stale, "energy"));
+        assert!(!can_augment(&stale, "key"));
         let err =
-            augment_analysis(&stale, &["energy"], None, &AnalysisConfig::default()).unwrap_err();
+            augment_analysis(&stale, &["key"], None, &AnalysisConfig::default()).unwrap_err();
         assert!(err.to_string().contains("schema_version"), "{err}");
     }
 
@@ -818,7 +745,7 @@ mod tests {
         record.embedding_version = Some(crate::similarity::SIMILARITY_VERSION + 1);
         assert!(!can_augment(&record, "embedding"));
         // Non-embedding features are unaffected by the stale embedding marker.
-        assert!(can_augment(&record, "energy"));
+        assert!(can_augment(&record, "key"));
         let err = augment_analysis(&record, &["embedding"], None, &AnalysisConfig::default())
             .unwrap_err();
         assert!(err.to_string().contains("embedding_version"), "{err}");
@@ -838,12 +765,13 @@ mod tests {
     }
 
     #[test]
-    fn test_augment_danceability_reflects_recorded_bpm_range() {
-        // 120-BPM click train; a (130, 260) fold range doubles the reported
-        // bpm to ~240, which danceability's tempo term is sensitive to — so
-        // this test bites if augment fed anything but the record's folded bpm.
-        let n = (4.0 * SR as Float) as usize;
-        let interval = (60.0 / 120.0 * SR as Float) as usize;
+    fn test_augment_embedding_reflects_recorded_bpm_range() {
+        // 80-BPM click train; a (130, 260) fold range doubles the reported bpm
+        // to ~160. Both lie inside the window the embedding's tempo place folds
+        // to, so that place tells them apart — this test bites if augment fed
+        // anything but the record's folded bpm.
+        let n = (12.0 * SR as Float) as usize;
+        let interval = (60.0 / 80.0 * SR as Float) as usize;
         let mut y = Array1::<Float>::zeros(n);
         let mut pos = 0;
         while pos < n {
@@ -855,7 +783,7 @@ mod tests {
         let ranged = AnalysisConfig {
             bpm_min: Some(130.0),
             bpm_max: Some(260.0),
-            ..Default::default()
+            ..evidence_complete_config()
         };
         let record = analyze_signal(y.view(), SR, &ranged).unwrap();
         assert!(
@@ -872,19 +800,21 @@ mod tests {
 
         // The augment config carries NO range — the record's is inherited.
         let aug =
-            augment_analysis(&record, &["danceability"], None, &AnalysisConfig::default()).unwrap();
+            augment_analysis(&record, &["embedding"], None, &AnalysisConfig::default()).unwrap();
         let direct = analyze_signal(
             y.view(),
             SR,
             &AnalysisConfig {
-                features: Some(HashSet::from(["danceability".to_string()])),
+                features: Some(HashSet::from(["embedding".to_string()])),
                 bpm_min: Some(130.0),
                 bpm_max: Some(260.0),
                 ..Default::default()
             },
         )
         .unwrap();
-        assert_eq!(aug.danceability, direct.danceability);
+        assert_eq!(aug.embedding, direct.embedding);
+        let unranged = analyze_signal(y.view(), SR, &feature_config(&["embedding"])).unwrap();
+        assert_ne!(aug.embedding.unwrap()[35], unranged.embedding.unwrap()[35]);
         // The recorded fold range survives augmentation.
         assert_eq!(aug.provenance.bpm_min, Some(130.0));
         assert_eq!(aug.provenance.bpm_max, Some(260.0));
@@ -982,7 +912,7 @@ mod tests {
         let record = analyze_signal(y.view(), SR, &feature_config(&["chroma", "key"])).unwrap();
         let aug = augment_analysis(
             &record,
-            &["valence", "key"],
+            &["onset_density", "key"],
             None,
             &AnalysisConfig::default(),
         )
@@ -993,7 +923,7 @@ mod tests {
                 &[
                     "chroma".to_string(),
                     "key".to_string(),
-                    "valence".to_string()
+                    "onset_density".to_string()
                 ][..]
             )
         );

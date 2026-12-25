@@ -1,27 +1,15 @@
-//! Structural segmentation and energy curve.
+//! Structural segmentation.
 //!
 //! Turns a track from "one number per feature" into "where things happen":
-//! a time-resolved energy curve, section boundaries on bar starts, an
-//! intro/outro estimate, and a coarse 1-10 energy level.
+//! section boundaries on bar starts and an intro/outro estimate.
 //!
-//! Everything here is derived from arrays that the fused analysis pass already
-//! computed (per-frame RMS, spectral centroid, spectral bandwidth, and the mel
-//! spectrogram) and from the bar starts of the beat grid. No second decode or
-//! FFT pass is required.
+//! Everything here is derived from the mel spectrogram that the fused analysis
+//! pass already computed and from the bar starts of the beat grid. No second
+//! decode or FFT pass is required.
 //!
 //! This module is **opt-in**: it runs when the caller requests
 //! `features=["structure"]` or uses the full mode. The compact and playlist
 //! modes never compute it, so it adds zero cost to the default pipelines.
-//!
-//! ## Energy curve
-//!
-//! The track is chopped into overlapping windows (`WIN_SEC` = 1.0 s long,
-//! `HOP_SEC` = 0.5 s apart). For each window we average the per-frame RMS,
-//! centroid, and bandwidth and count the onsets that fall inside it, then feed
-//! those into the same `perceptual::energy` 0-1 model used for the whole-track
-//! energy scalar. The result is `energy_curve` (a `Vec` of 0-1 values), with
-//! `energy_curve_hop_sec` = 0.5 so consumers can map index → time
-//! (`t = i * energy_curve_hop_sec`).
 //!
 //! ## Segment boundaries (correlation block matching)
 //!
@@ -60,7 +48,8 @@
 //! With fewer than `MIN_BARS` = 16 bars the boundaries come from classical
 //! self-similarity novelty segmentation (J. Foote, 2000), which needs no bars:
 //!
-//! 1. **Descriptor** — per window, a 13-dim timbral descriptor: the mean MFCC
+//! 1. **Descriptor** — per overlapping window (`WIN_SEC` = 1.0 s long,
+//!    `HOP_SEC` = 0.5 s apart), a 13-dim timbral descriptor: the mean MFCC
 //!    over the window's frames (MFCC = DCT of the mel dB spectrum). Timbre is a
 //!    good cue for section changes (e.g. a breakdown vs a drop).
 //! 2. **Self-similarity matrix (SSM)** — descriptors are mean-centred per
@@ -97,29 +86,17 @@
 //! with a main part before it that has more low power than the part after.
 //! Without such a boundary, as with fewer than `MIN_BARS` bars, there is no intro
 //! (0) or no outro (the duration). Silence in the file counts as part of them.
-//!
-//! ## Energy level (1-10)
-//!
-//! `energy_level` maps the mean of the energy curve onto an integer 1-10. The
-//! 0-1 `perceptual::energy` model runs through a sigmoid, so real-world music
-//! clusters in a narrow band: measured over a 9,400-track commercial library
-//! (pop/hip-hop/dance), mean track energy spans ~0.25 (quiet ballads) to ~0.62
-//! (peak-time dance), median 0.45. Linearly mapping the raw 0-1 value would
-//! bunch everything around 4-5; instead the observed 0.25-0.60 band is
-//! stretched across the full 1-10 range so tracks actually spread out. The
-//! mapping is monotonic: a louder/brighter track never gets a lower level.
 
 use ndarray::{s, ArrayView2, Axis};
 use rayon::prelude::*;
 
 use crate::feature::mfcc::N_MFCC;
-use crate::perceptual;
 use crate::types::Float;
 
 // ---- Windowing ----
-/// Energy/descriptor window length (seconds).
+/// Descriptor window length (seconds).
 const WIN_SEC: Float = 1.0;
-/// Energy/descriptor hop (seconds). Also `energy_curve_hop_sec`.
+/// Descriptor hop (seconds).
 const HOP_SEC: Float = 0.5;
 
 // ---- Segmentation: correlation block matching on bars ----
@@ -172,8 +149,6 @@ const NOVELTY_THRESH_FLOOR: Float = 0.25;
 pub struct SegmentEvent {
     pub start_sec: Float,
     pub end_sec: Float,
-    /// Mean perceptual energy (0-1) over the span.
-    pub energy: Float,
     /// How much the music changes where the section starts, from 0 to 1, the
     /// track's largest change. `None` at the start of the track, within 4 bars of
     /// its ends, and with fewer than 16 bars.
@@ -182,10 +157,6 @@ pub struct SegmentEvent {
 
 /// Result of structural analysis.
 pub struct StructureResult {
-    /// Time-resolved perceptual energy (0-1), one value per window.
-    pub energy_curve: Vec<Float>,
-    /// Seconds between successive `energy_curve` samples.
-    pub energy_curve_hop_sec: Float,
     /// Contiguous sections covering the track. See [`SegmentEvent`].
     pub segments: Vec<SegmentEvent>,
     /// Where the main part enters, kick and bass in full (seconds); 0 without an
@@ -193,56 +164,30 @@ pub struct StructureResult {
     pub intro_end_sec: Float,
     /// Where the main part ends for good (seconds); the duration without an outro.
     pub outro_start_sec: Float,
-    /// Coarse 1-10 energy level derived from mean energy.
-    pub energy_level: u8,
-}
-
-/// Map a 0-1 perceptual energy value to an integer 1-10 level.
-///
-/// See the module docs: the 0.25-0.60 band of the sigmoid-shaped energy model
-/// (measured over a large real-music library) is stretched across 1-10 so real
-/// music spreads out instead of clustering. Monotonic non-decreasing in `e`.
-pub fn energy_level_from_energy(e: Float) -> u8 {
-    let t = ((e - 0.25) / (0.60 - 0.25)).clamp(0.0, 1.0);
-    1 + (t * 9.0).round() as u8
 }
 
 /// Compute structural features from per-frame pipeline arrays.
 ///
-/// `rms_frames`, `centroids`, `bandwidths` are per-frame (length `n_frames`);
-/// `bandwidths` may be empty if not available (treated as 0). `s_db` is the mel
-/// dB spectrogram `(n_mels, n_frames)`; `dct_matrix` is `(N_MFCC, n_mels)`.
+/// `s_db` is the mel dB spectrogram `(n_mels, n_frames)`; `dct_matrix` is
+/// `(N_MFCC, n_mels)`.
 /// `log_mel` is `ln(1 + P)` of the mel power, shaped like `s_db`, and
 /// `downbeats` are the bar starts in frame units, ascending. The first `low_bands`
-/// mel bands are those below 150 Hz.
-/// `onset_frames` are onset positions in frame units. `fps` is frames/second
-/// (`sr / hop_length`).
-#[allow(clippy::too_many_arguments)]
+/// mel bands are those below 150 Hz. `fps` is frames/second (`sr / hop_length`).
 pub fn analyze_structure(
-    rms_frames: &[Float],
-    centroids: &[Float],
-    bandwidths: &[Float],
     s_db: ArrayView2<Float>,
     dct_matrix: ArrayView2<Float>,
     log_mel: ArrayView2<Float>,
     low_bands: usize,
     downbeats: &[usize],
-    onset_frames: &[usize],
     fps: Float,
     duration_sec: Float,
 ) -> StructureResult {
-    let n_frames = rms_frames.len();
-    let n_mels = s_db.shape()[0];
-    let have_bw = bandwidths.len() == n_frames;
+    let (n_mels, n_frames) = s_db.dim();
 
     let win_frames = ((WIN_SEC * fps).round() as usize).max(1);
     let hop_frames = ((HOP_SEC * fps).round() as usize).max(1);
-    // Actual seconds between window starts (frame-quantized, ≈ HOP_SEC). This is
-    // the true index→time factor: `win_start_sec[i] == i * hop_sec`.
-    let hop_sec = hop_frames as Float / fps;
 
-    // ---- Build per-window energy curve + timbral descriptors ----
-    let mut energy_curve: Vec<Float> = Vec::new();
+    // ---- Build per-window timbral descriptors ----
     let mut win_start_sec: Vec<Float> = Vec::new();
     let mut descriptors: Vec<[Float; N_MFCC]> = Vec::new();
 
@@ -251,31 +196,6 @@ pub fn analyze_structure(
         let end_frame = (start_frame + win_frames).min(n_frames);
         let nf = end_frame.saturating_sub(start_frame).max(1);
 
-        // Aggregate scalar features over the window.
-        let mut sum_rms = 0.0;
-        let mut sum_cent = 0.0;
-        let mut sum_bw = 0.0;
-        for t in start_frame..end_frame {
-            sum_rms += rms_frames[t];
-            sum_cent += centroids[t];
-            if have_bw {
-                sum_bw += bandwidths[t];
-            }
-        }
-        let mean_rms = sum_rms / nf as Float;
-        let mean_cent = sum_cent / nf as Float;
-        let mean_bw = if have_bw { sum_bw / nf as Float } else { 0.0 };
-
-        // Onsets landing in this window → local onset density (onsets/sec).
-        let win_sec = nf as Float / fps;
-        let n_onsets = onset_frames
-            .iter()
-            .filter(|&&f| f >= start_frame && f < end_frame)
-            .count();
-        let onset_density = n_onsets as Float / win_sec.max(1e-6);
-
-        let e = perceptual::energy(mean_rms, mean_cent, onset_density, mean_bw);
-        energy_curve.push(e);
         win_start_sec.push(start_frame as Float / fps);
 
         // Timbral descriptor: mean MFCC over the window.
@@ -303,13 +223,7 @@ pub fn analyze_structure(
         start_frame += hop_frames;
     }
 
-    let n_win = energy_curve.len();
-    let mean_energy = if n_win > 0 {
-        energy_curve.iter().sum::<Float>() / n_win as Float
-    } else {
-        0.0
-    };
-    let energy_level = energy_level_from_energy(mean_energy);
+    let n_win = descriptors.len();
 
     // ---- Segment boundaries: block matching on bars, else Foote novelty ----
     let boundaries: Vec<(Float, Option<Float>)> = if !has_variation(&descriptors) {
@@ -343,11 +257,9 @@ pub fn analyze_structure(
         if end - start < 1e-3 {
             continue;
         }
-        let me = segment_mean_energy(&energy_curve, &win_start_sec, start, end, mean_energy);
         segments.push(SegmentEvent {
             start_sec: start,
             end_sec: end,
-            energy: me,
             strength,
         });
     }
@@ -355,7 +267,6 @@ pub fn analyze_structure(
         segments.push(SegmentEvent {
             start_sec: 0.0,
             end_sec: duration_sec.max(0.0),
-            energy: mean_energy,
             strength: None,
         });
     }
@@ -368,12 +279,9 @@ pub fn analyze_structure(
     let (intro_end_sec, outro_start_sec) = intro_outro(&segments, &low_power, fps, duration_sec);
 
     StructureResult {
-        energy_curve,
-        energy_curve_hop_sec: hop_sec,
         segments,
         intro_end_sec,
         outro_start_sec,
-        energy_level,
     }
 }
 
@@ -767,29 +675,6 @@ fn pick_boundaries(novelty: &[Float], win_start_sec: &[Float], min_gap: usize) -
     chosen.iter().map(|&i| win_start_sec[i]).collect()
 }
 
-/// Mean energy over windows whose start falls in `[start, end)`.
-fn segment_mean_energy(
-    energy_curve: &[Float],
-    win_start_sec: &[Float],
-    start: Float,
-    end: Float,
-    fallback: Float,
-) -> Float {
-    let mut sum = 0.0;
-    let mut count = 0usize;
-    for (w, &t) in win_start_sec.iter().enumerate() {
-        if t >= start && t < end {
-            sum += energy_curve[w];
-            count += 1;
-        }
-    }
-    if count > 0 {
-        sum / count as Float
-    } else {
-        fallback
-    }
-}
-
 /// Where the main part enters and where it ends (seconds): see "Intro / outro" in
 /// the module docs. `low_power` is the power below [`LOW_BAND_MAX_HZ`] per frame.
 fn intro_outro(
@@ -827,14 +712,9 @@ mod tests {
     use ndarray::Array2;
 
     // Build synthetic per-frame arrays with a known low/high/low structure.
-    // Returns (rms, centroid, bandwidth, s_db, dct, onset_frames, fps, duration).
     struct Synth {
-        rms: Vec<Float>,
-        cent: Vec<Float>,
-        bw: Vec<Float>,
         s_db: Array2<Float>,
         dct: Array2<Float>,
-        onsets: Vec<usize>,
         fps: Float,
         dur: Float,
     }
@@ -844,39 +724,21 @@ mod tests {
         let fps = 43.0;
         let n_mels = 16;
         let secs = [(30.0, false), (60.0, true), (30.0, false)];
-        let mut rms = Vec::new();
-        let mut cent = Vec::new();
-        let mut bw = Vec::new();
-        let mut onsets = Vec::new();
         let mut mel_cols: Vec<Vec<Float>> = Vec::new();
-        let mut frame = 0usize;
         for &(dur, loud) in &secs {
             let nf = (dur * fps) as usize;
             for _ in 0..nf {
                 if loud {
-                    rms.push(0.35);
-                    cent.push(3000.0);
-                    bw.push(2500.0);
                     // broadband spectrum
                     mel_cols.push((0..n_mels).map(|m| -10.0 - m as Float).collect());
-                    if frame.is_multiple_of(10) {
-                        onsets.push(frame);
-                    }
                 } else {
-                    rms.push(0.03);
-                    cent.push(500.0);
-                    bw.push(400.0);
                     // low-frequency, narrowband spectrum
                     mel_cols.push(
                         (0..n_mels)
                             .map(|m| if m < 2 { -20.0 } else { -70.0 })
                             .collect(),
                     );
-                    if frame.is_multiple_of(40) {
-                        onsets.push(frame);
-                    }
                 }
-                frame += 1;
             }
         }
         let n_frames = mel_cols.len();
@@ -899,12 +761,8 @@ mod tests {
         });
         let dur = n_frames as Float / fps;
         Synth {
-            rms,
-            cent,
-            bw,
             s_db,
             dct,
-            onsets,
             fps,
             dur,
         }
@@ -912,15 +770,11 @@ mod tests {
 
     fn run(s: &Synth) -> StructureResult {
         analyze_structure(
-            &s.rms,
-            &s.cent,
-            &s.bw,
             s.s_db.view(),
             s.dct.view(),
             s.s_db.view(),
             2,
             &[],
-            &s.onsets,
             s.fps,
             s.dur,
         )
@@ -991,15 +845,11 @@ mod tests {
         let dct = synth_low_high_low().dct;
         let dur = n_frames as Float / fps;
         let r = analyze_structure(
-            &vec![0.2; n_frames],
-            &vec![1500.0; n_frames],
-            &[],
             s_db.view(),
             dct.view(),
             log_mel.view(),
             2,
             &downbeats,
-            &[],
             fps,
             dur,
         );
@@ -1033,32 +883,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_energy_curve_shape_and_length() {
-        let s = synth_low_high_low();
-        let r = run(&s);
-        // Length ≈ duration / hop.
-        let expected = (s.dur / r.energy_curve_hop_sec).round() as usize;
-        assert!(
-            (r.energy_curve.len() as isize - expected as isize).abs() <= 2,
-            "curve len {} vs expected {}",
-            r.energy_curve.len(),
-            expected
-        );
-        // Low-high-low shape: middle window much higher than the ends.
-        let n = r.energy_curve.len();
-        let early = r.energy_curve[n / 10];
-        let mid = r.energy_curve[n / 2];
-        let late = r.energy_curve[n - n / 10 - 1];
-        assert!(
-            mid > early + 0.2,
-            "mid {} should exceed early {}",
-            mid,
-            early
-        );
-        assert!(mid > late + 0.2, "mid {} should exceed late {}", mid, late);
-    }
-
     // Parts of 30 s; the boundaries at 30 s and 120 s are weak.
     #[test]
     fn test_intro_and_outro_are_strong_boundaries_of_the_main_part() {
@@ -1068,7 +892,6 @@ mod tests {
                 .map(|i| SegmentEvent {
                     start_sec: i as Float * 30.0,
                     end_sec: (i + 1) as Float * 30.0,
-                    energy: 0.5,
                     strength: strength[i],
                 })
                 .collect();
@@ -1108,43 +931,11 @@ mod tests {
     }
 
     #[test]
-    fn test_energy_level_monotonic() {
-        // Level never decreases as energy rises.
-        let mut prev = 0u8;
-        let mut e = 0.0;
-        while e <= 1.0 {
-            let lvl = energy_level_from_energy(e);
-            assert!(lvl >= prev, "level dropped at e={}", e);
-            assert!((1..=10).contains(&lvl), "level {} out of range", lvl);
-            prev = lvl;
-            e += 0.01;
-        }
-        assert_eq!(energy_level_from_energy(0.0), 1);
-        assert_eq!(energy_level_from_energy(1.0), 10);
-    }
-
-    #[test]
-    fn test_energy_level_louder_brighter_not_lower() {
-        // Louder + brighter feeds a higher perceptual energy → level must not drop.
-        let quiet = perceptual::energy(0.05, 600.0, 1.0, 500.0);
-        let loud = perceptual::energy(0.35, 3000.0, 5.0, 2500.0);
-        assert!(
-            energy_level_from_energy(loud) >= energy_level_from_energy(quiet),
-            "louder/brighter level {} < quieter level {}",
-            energy_level_from_energy(loud),
-            energy_level_from_energy(quiet)
-        );
-    }
-
-    #[test]
     fn test_constant_signal_no_spurious_boundaries() {
         // Flat features → no interior boundaries (0 or 1 segment).
         let fps = 43.0;
         let n_mels = 16;
         let n_frames = (120.0 * fps) as usize;
-        let rms = vec![0.2_f32; n_frames];
-        let cent = vec![1500.0_f32; n_frames];
-        let bw = vec![1200.0_f32; n_frames];
         let s_db = Array2::<Float>::from_elem((n_mels, n_frames), -20.0);
         let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| {
             let norm = if k == 0 {
@@ -1159,15 +950,11 @@ mod tests {
         let dur = n_frames as Float / fps;
         let downbeats: Vec<usize> = (0..n_frames).step_by(86).collect();
         let r = analyze_structure(
-            &rms,
-            &cent,
-            &bw,
             s_db.view(),
             dct.view(),
             s_db.view(),
             2,
             &downbeats,
-            &[],
             fps,
             dur,
         );
@@ -1180,32 +967,23 @@ mod tests {
 
     #[test]
     fn test_short_track() {
-        // < 10s track: should not panic, single segment, curve non-empty.
+        // < 10s track: should not panic, single segment.
         let fps = 43.0;
         let n_mels = 16;
         let n_frames = (5.0 * fps) as usize;
-        let rms = vec![0.1_f32; n_frames];
-        let cent = vec![1000.0_f32; n_frames];
-        let bw = vec![800.0_f32; n_frames];
         let s_db = Array2::<Float>::from_elem((n_mels, n_frames), -30.0);
         let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| 0.1 * (k + m) as Float);
         let dur = n_frames as Float / fps;
         let r = analyze_structure(
-            &rms,
-            &cent,
-            &bw,
             s_db.view(),
             dct.view(),
             s_db.view(),
             2,
             &[],
-            &[],
             fps,
             dur,
         );
-        assert!(!r.energy_curve.is_empty());
         assert_eq!(r.segments.len(), 1);
-        assert!(r.energy_level >= 1 && r.energy_level <= 10);
     }
 
     #[test]
@@ -1213,27 +991,19 @@ mod tests {
         let fps = 43.0;
         let n_mels = 16;
         let n_frames = (60.0 * fps) as usize;
-        let rms = vec![0.0_f32; n_frames];
-        let cent = vec![0.0_f32; n_frames];
-        let bw = vec![0.0_f32; n_frames];
         let s_db = Array2::<Float>::from_elem((n_mels, n_frames), -80.0);
         let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| 0.1 * (k + m) as Float);
         let dur = n_frames as Float / fps;
         let r = analyze_structure(
-            &rms,
-            &cent,
-            &bw,
             s_db.view(),
             dct.view(),
             s_db.view(),
             2,
             &[],
-            &[],
             fps,
             dur,
         );
         assert!(r.segments.len() <= 1);
-        assert_eq!(r.energy_level, 1, "silence should be level 1");
         assert!(r.intro_end_sec < r.outro_start_sec);
     }
 }

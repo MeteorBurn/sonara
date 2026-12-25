@@ -3,8 +3,9 @@
 //! This is the *classical* (non-ML) similarity layer. It assembles a fixed,
 //! 48-dimensional feature vector from measurements the playlist pipeline already
 //! computes (MFCC timbre, chroma harmony, spectral shape, rhythm, dynamics, and
-//! tonal descriptors), applies **fixed, documented per-dimension normalization**,
-//! and exposes a bounded distance / similarity metric. No ML dependency.
+//! tonal descriptors; three places are free, see below), applies **fixed,
+//! documented per-dimension normalization**, and exposes a bounded distance /
+//! similarity metric. No ML dependency.
 //!
 //! ## Design goals
 //!
@@ -24,6 +25,14 @@
 //!   A learned (e.g. ONNX) embedding can later replace this hand-crafted layer:
 //!   bump the version, keep the same `embedding` / `embedding_version` fields and
 //!   the same [`distance`] / [`similarity`] API.
+//!
+//! ## Free places
+//!
+//! Dimensions 37, 46 and 47 held danceability, energy and valence, which were
+//! removed because their formulas had no source (see the list in
+//! `analyze/registry.rs`). They hold `FREE_PLACE` for every track and weigh 0
+//! in every profile, so they neither tell tracks apart nor dilute the distance.
+//! The vector keeps its length and order; a future formula can take them.
 //!
 //! ## Versioning
 //!
@@ -55,7 +64,8 @@
 //!
 //! Raw distances between real tracks occupy a narrow band: measured over a
 //! 9,400-track commercial library, random pairs span ~0.08-0.27 with a median
-//! of ~0.19, and same-artist neighbors sit near ~0.13. [`similarity`] therefore
+//! of ~0.19, and same-artist neighbors sit near ~0.13 (measured while the free
+//! places were still filled and weighted). [`similarity`] therefore
 //! applies a calibrated linear stretch, `1 - distance / SIMILARITY_SCALE`
 //! (clamped to `[0, 1]`), chosen so a median random pair scores ~0.5, close
 //! neighbors score 0.65+, and identical tracks score exactly 1.0. The stretch
@@ -88,6 +98,10 @@ pub const SIMILARITY_SCALE: Float = 0.38;
 /// [`SIMILARITY_VERSION`].
 pub const EMBEDDING_DIM: usize = 48;
 
+/// What the free places of the vector (dimensions 37, 46 and 47) hold for every
+/// track: see "Free places" in the module docs.
+const FREE_PLACE: Float = 0.5;
+
 // ============================================================
 // Per-dimension weights (used by `distance`)
 // ============================================================
@@ -97,17 +111,18 @@ pub const EMBEDDING_DIM: usize = 48;
 /// Higher weight = the dimension contributes more to the distance. Chosen so
 /// that timbre (MFCC), harmony (chroma / key) and tempo dominate, while
 /// gain-dependent dimensions (absolute loudness) are down-weighted so that the
-/// same track at a different gain still reads as highly similar.
+/// same track at a different gain still reads as highly similar. The free places
+/// weigh 0.
 ///
 /// Layout mirrors [`embed`] exactly (see the block comments there):
 /// - `[0..13]`   MFCC timbre        (13)
 /// - `[13..25]`  chroma harmony     (12)
 /// - `[25..31]`  spectral contrast  (6)
 /// - `[31..35]`  spectral scalars   (4)
-/// - `[35..39]`  rhythm             (4)
+/// - `[35..39]`  rhythm             (4, of which 37 is free)
 /// - `[39..41]`  dynamics           (2)
 /// - `[41..46]`  tonal              (5)
-/// - `[46..48]`  perceptual         (2)
+/// - `[46..48]`  free               (2)
 ///
 /// This is the **default profile's** table: changing any weight here REQUIRES
 /// bumping [`SIMILARITY_VERSION`] (the default profile's version aliases it).
@@ -122,12 +137,12 @@ pub const WEIGHTS: [Float; EMBEDDING_DIM] = [
     0.7, 0.7, 0.7, 0.7, 0.7, 0.7,
     // Spectral scalars: centroid, bandwidth, rolloff, flatness (31..35)
     1.0, 0.8, 0.8, 0.8,
-    // Rhythm: bpm_fold, onset_density, danceability, grid_regularity (35..39)
-    2.0, 1.0, 1.0, 0.6, // Dynamics: lufs (gain-dependent, low), dynamic_range (39..41)
+    // Rhythm: bpm_fold, onset_density, free, grid_regularity (35..39)
+    2.0, 1.0, 0.0, 0.6, // Dynamics: lufs (gain-dependent, low), dynamic_range (39..41)
     0.3, 0.6,
     // Tonal: dissonance, chord_change_rate, key_cof_sin, key_cof_cos, key_mode (41..46)
-    0.6, 0.6, 1.0, 1.0, 0.5, // Perceptual: energy, valence (46..48)
-    1.0, 0.7,
+    0.6, 0.6, 1.0, 1.0, 0.5, // Free (46..48)
+    0.0, 0.0,
 ];
 
 /// Version of the **default** profile's weight table. Aliases
@@ -148,11 +163,10 @@ pub const SIMILARITY_PROFILE_TIMBRE_VERSION: u32 = 1;
 /// [`WEIGHTS`], different emphasis.
 ///
 /// Motivation: with the default table the largest single weight is `bpm_fold`
-/// (2.0) and the vibe scalars (energy, valence, dynamics) carry full weight, so
-/// nearest neighbors are structure-coherent (same tempo/energy) but can mix
+/// (2.0), so nearest neighbors are structure-coherent (same tempo) but can mix
 /// style character across genres. This profile makes *what the track sounds
 /// like* — spectral texture — dominate the metric, so neighbors share sonic
-/// style even when tempo or energy differ.
+/// style even when tempo or loudness differ.
 ///
 /// Per-block rationale (v1 — an interpretable first cut, validated by the
 /// labeled neighbor-quality gate; retune there, not by feel):
@@ -171,17 +185,16 @@ pub const SIMILARITY_PROFILE_TIMBRE_VERSION: u32 = 1;
 ///   timbre-adjacent; kept near default (1.2, 1.0, 1.0, 1.0) so gross spectral
 ///   placement still counts.
 /// - **Rhythm `[35..39]`** — demoted hard (bpm_fold 2.0 → 0.3; onset density
-///   0.4; danceability 0.3; grid regularity 0.3): tempo/groove is the main
-///   cross-genre puller in the default metric.
+///   0.4; grid regularity 0.3): tempo/groove is the main cross-genre puller in
+///   the default metric. Place 37 is free: 0.
 /// - **Dynamics `[39..41]`** — lufs 0.1 (gain-dependent), dynamic range 0.3.
 /// - **Tonal `[41..46]`** — dissonance keeps 0.6 (it is a texture quality);
 ///   chord-change rate 0.4; key circle-of-fifths 0.4/0.4 and mode 0.3 (key is
 ///   irrelevant to sonic character).
-/// - **Perceptual `[46..48]`** — energy 0.3, valence 0.2: these are the
-///   vibe summaries whose dominance the profile exists to remove.
+/// - **Free `[46..48]`** — 0.
 ///
 /// Resulting mass: timbre blocks (MFCC + contrast + spectral scalars) carry
-/// ~77% of the total weight vs ~48% in the default table.
+/// ~78% of the total weight vs ~52% in the default table.
 pub const WEIGHTS_TIMBRE: [Float; EMBEDDING_DIM] = [
     // MFCC timbre (0..13): c0 low (log-energy-ish), shape coeffs dominant
     0.6, 2.0, 2.0, 2.0, 2.0, 2.0, 1.6, 1.6, 1.6, 1.2, 1.2, 1.2, 1.2,
@@ -191,12 +204,12 @@ pub const WEIGHTS_TIMBRE: [Float; EMBEDDING_DIM] = [
     1.6, 1.6, 1.6, 1.6, 1.6, 1.6,
     // Spectral scalars: centroid, bandwidth, rolloff, flatness (31..35)
     1.2, 1.0, 1.0, 1.0,
-    // Rhythm: bpm_fold, onset_density, danceability, grid_regularity (35..39)
-    0.3, 0.4, 0.3, 0.3, // Dynamics: lufs, dynamic_range (39..41)
+    // Rhythm: bpm_fold, onset_density, free, grid_regularity (35..39)
+    0.3, 0.4, 0.0, 0.3, // Dynamics: lufs, dynamic_range (39..41)
     0.1, 0.3,
     // Tonal: dissonance, chord_change_rate, key_cof_sin, key_cof_cos, key_mode (41..46)
-    0.6, 0.4, 0.4, 0.4, 0.3, // Perceptual: energy, valence (46..48)
-    0.3, 0.2,
+    0.6, 0.4, 0.4, 0.4, 0.3, // Free (46..48)
+    0.0, 0.0,
 ];
 
 /// A named per-dimension weighting applied by [`distance_with_profile`] /
@@ -213,7 +226,7 @@ pub enum SimilarityProfile {
     #[default]
     Default,
     /// Timbre-dominant metric: [`WEIGHTS_TIMBRE`], spectral texture dominates
-    /// while tempo/energy/valence are demoted.
+    /// while tempo and dynamics are demoted.
     Timbre,
 }
 
@@ -368,11 +381,11 @@ fn key_circle_of_fifths(pitch_class: usize) -> (Float, Float) {
 /// completed [`TrackAnalysis`].
 ///
 /// The analysis must have been produced with the underlying (playlist-level)
-/// features available — MFCC, chroma, spectral contrast, key, energy, valence,
-/// danceability, dissonance and chord change rate. When a field is absent the
-/// dimension falls back to a documented neutral value (so the vector is always
-/// full-length and finite), but for meaningful similarity request the
-/// `"embedding"` feature, which pulls in every dependency automatically.
+/// features available — MFCC, chroma, spectral contrast, key, dissonance and
+/// chord change rate. When a field is absent the dimension falls back to a
+/// documented neutral value (so the vector is always full-length and finite), but
+/// for meaningful similarity request the `"embedding"` feature, which pulls in
+/// every dependency automatically.
 ///
 /// Every entry is finite and in `[0, 1]`. See inline comments for each
 /// dimension's normalization constant.
@@ -436,8 +449,7 @@ pub fn embed(a: &TrackAnalysis) -> Vec<Float> {
     v.push(fold_bpm(a.bpm));
     // Onset density: 0..12 onsets/sec covers most music.
     v.push(lin01(a.onset_density, 0.0, 12.0));
-    // Danceability (already 0..1); neutral 0.5 if not computed.
-    v.push(finite_or(a.danceability.unwrap_or(0.5), 0.5).clamp(0.0, 1.0));
+    v.push(FREE_PLACE);
     // Grid regularity from beats (cheap, always available).
     v.push(grid_regularity(&a.beats));
 
@@ -468,10 +480,8 @@ pub fn embed(a: &TrackAnalysis) -> Vec<Float> {
     // Mode: major = 1.0, minor = 0.0.
     v.push(if is_major { 1.0 } else { 0.0 });
 
-    // ---- Perceptual (dims 46..48) ----
-    // Energy & valence are compact 0..1 summaries; neutral 0.5 if absent.
-    v.push(finite_or(a.energy.unwrap_or(0.5), 0.5).clamp(0.0, 1.0));
-    v.push(finite_or(a.valence.unwrap_or(0.5), 0.5).clamp(0.0, 1.0));
+    // ---- Free (dims 46..48) ----
+    v.extend([FREE_PLACE; 2]);
 
     debug_assert_eq!(v.len(), EMBEDDING_DIM);
     v
@@ -628,6 +638,17 @@ mod tests {
     }
 
     #[test]
+    fn test_free_places_are_constant_and_weightless() {
+        let v = embed_signal(&kick_pattern(120.0, 22050, 6.0), 22050);
+        for i in [37, 46, 47] {
+            assert_eq!(v[i], 0.5, "place {i}");
+            for profile in SimilarityProfile::ALL {
+                assert_eq!(profile.weights()[i], 0.0, "place {i}, {}", profile.name());
+            }
+        }
+    }
+
+    #[test]
     fn test_bounds_extreme_inputs() {
         let sr = 22050u32;
         let cases = vec![
@@ -736,20 +757,20 @@ mod tests {
     }
 
     /// No-movement proof: the default profile (and the plain `distance` /
-    /// `similarity` functions that delegate to it) must reproduce the exact
-    /// pre-profile results. Expected bits were computed from the code BEFORE
-    /// `SimilarityProfile` existed (commit e723241) on these same vectors.
+    /// `similarity` functions that delegate to it) must reproduce these exact
+    /// results. Expected bits were computed outside this crate, by the same
+    /// float32 sum in NumPy with the free places at weight 0.
     #[test]
-    fn test_default_profile_bit_identical_to_pre_profile_code() {
+    fn test_default_profile_bits_are_pinned() {
         let a = pin_vec_a();
         let b = pin_vec_b();
         let ac = pin_vec_a_close();
-        // Pre-change pins: d(a,b)=0.44799155, s(a,b)=0.0 (clamped),
-        // d(a,ac)=0.06737465, s(a,ac)=0.8226983.
-        assert_eq!(distance(&a, &b).to_bits(), 0x3ee55f26);
+        // d(a,b)=0.45006034, s(a,b)=0.0 (clamped),
+        // d(a,ac)=0.068494946, s(a,ac)=0.81975013.
+        assert_eq!(distance(&a, &b).to_bits(), 0x3ee66e4f);
         assert_eq!(similarity(&a, &b).to_bits(), 0x00000000);
-        assert_eq!(distance(&a, &ac).to_bits(), 0x3d89fbb8);
-        assert_eq!(similarity(&a, &ac).to_bits(), 0x3f529c5b);
+        assert_eq!(distance(&a, &ac).to_bits(), 0x3d8c4714);
+        assert_eq!(similarity(&a, &ac).to_bits(), 0x3f51db25);
         // The explicit-profile route is the same computation.
         assert_eq!(
             distance_with_profile(&a, &b, SimilarityProfile::Default).to_bits(),
@@ -762,16 +783,16 @@ mod tests {
     }
 
     /// Designed triple: B shares A's timbre dims (MFCC + contrast) but moves
-    /// the rhythm/dynamics/perceptual "vibe" dims; C is the reverse. The
-    /// timbre profile must rank B closer to A than C; the default profile must
-    /// rank C closer or equal (it is tempo/energy-dominated).
+    /// the rhythm/dynamics "vibe" dims; C is the reverse. The timbre profile must
+    /// rank B closer to A than C; the default profile must rank C closer or
+    /// equal (it is tempo-dominated).
     #[test]
     fn test_timbre_profile_reorders_designed_triple() {
         let a = vec![0.5; EMBEDDING_DIM];
         // B: timbre identical, vibe dims moved by 0.4
-        // (bpm_fold 35, lufs 39, dynamic_range 40, energy 46, valence 47).
+        // (bpm_fold 35, lufs 39, dynamic_range 40).
         let mut b = a.clone();
-        for i in [35, 39, 40, 46, 47] {
+        for i in [35, 39, 40] {
             b[i] = 0.9;
         }
         // C: vibe identical, all MFCC [0..13] + contrast [25..31] moved by 0.15.

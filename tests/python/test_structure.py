@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for opt-in structural segmentation & energy curve.
+"""Tests for opt-in structural segmentation.
 
 Structure is opt-in: it must be ABSENT from every default mode and PRESENT only
 when requested via features=["structure"].
@@ -28,12 +28,9 @@ def test(name, fn):
 
 sr = 22050
 STRUCTURE_KEYS = [
-    "energy_curve",
-    "energy_curve_hop_sec",
     "segments",
     "intro_end_sec",
     "outro_start_sec",
-    "energy_level",
 ]
 
 
@@ -62,8 +59,8 @@ print("\n--- Absent in compact/playlist, present in full ---")
 
 r = sonara.analyze_signal(y_struct[: 15 * sr], sr=sr, mode="full")
 test("structure present in full mode",
-     lambda r=r: None if "energy_curve" in r
-     else (_ for _ in ()).throw(AssertionError("energy_curve missing in full")))
+     lambda r=r: None if "segments" in r
+     else (_ for _ in ()).throw(AssertionError("segments missing in full")))
 
 for mode in ("compact", "playlist"):
     r = sonara.analyze_signal(y_struct[: 15 * sr], sr=sr, mode=mode)
@@ -82,19 +79,6 @@ test("all structure keys present",
      lambda: None if all(k in r for k in STRUCTURE_KEYS)
      else (_ for _ in ()).throw(AssertionError(f"missing: {[k for k in STRUCTURE_KEYS if k not in r]}")))
 
-test("energy_curve is a non-empty list of floats in [0,1]",
-     lambda: None if (len(r["energy_curve"]) > 0
-                      and all(0.0 <= v <= 1.0 for v in r["energy_curve"]))
-     else (_ for _ in ()).throw(AssertionError("bad energy_curve")))
-
-test("energy_curve_hop_sec > 0",
-     lambda: None if r["energy_curve_hop_sec"] > 0
-     else (_ for _ in ()).throw(AssertionError("hop must be > 0")))
-
-test("energy_level in 1..=10",
-     lambda: None if (isinstance(r["energy_level"], int) and 1 <= r["energy_level"] <= 10)
-     else (_ for _ in ()).throw(AssertionError(f"energy_level={r['energy_level']}")))
-
 # ---- Segment invariants ----
 print("\n--- Segment invariants ---")
 
@@ -102,7 +86,7 @@ segs = r["segments"]
 
 test("segments is a list of dicts with the right keys",
      lambda: None if (isinstance(segs, list) and len(segs) >= 1
-                      and all(set(s) >= {"start_sec", "end_sec", "energy"} for s in segs))
+                      and all(set(s) == {"start_sec", "end_sec", "strength"} for s in segs))
      else (_ for _ in ()).throw(AssertionError("bad segment dicts")))
 
 test("segment strength is None at the start, else None or in [0, 1]",
@@ -129,10 +113,6 @@ test("segments ordered, non-overlapping, contiguous",
 test("sane segment count (2..=12 for this structured signal)",
      lambda: None if 2 <= len(segs) <= 12
      else (_ for _ in ()).throw(AssertionError(f"segment count={len(segs)}")))
-
-test("each segment energy in [0,1]",
-     lambda: None if all(0.0 <= s["energy"] <= 1.0 for s in segs)
-     else (_ for _ in ()).throw(AssertionError("segment energy out of range")))
 
 # ---- Known structure recovered ----
 print("\n--- Known structure recovered ---")

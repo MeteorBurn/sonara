@@ -183,7 +183,7 @@ def _check_unknown_grid_mode():
 
 def _check_stored_grid_mode():
     record = dict(sonara.analyze_signal(y, sr=sr, features=["beatgrid"], grid_mode="normal"))
-    again = sonara.augment_analysis(record, ["danceability"])
+    again = sonara.augment_analysis(record, ["onset_density"])
     assert again["provenance"]["grid_mode"] == "normal"
     assert again["beat_times_sec"] == record["beat_times_sec"]
     # A record from before the setting is SONARA's own.

@@ -28,8 +28,6 @@ class TrackAnalysis(dict):
             parts.append(f"{self['bpm']:.0f} BPM")
         if "key" in self:
             parts.append(str(self["key"]))
-        if "energy" in self:
-            parts.append(f"energy {self['energy']:.2f}")
         if "duration_sec" in self:
             parts.append(_fmt_duration(self["duration_sec"]))
         return f"<TrackAnalysis {' | '.join(parts)}>" if parts else "<TrackAnalysis>"
@@ -111,14 +109,6 @@ class TrackAnalysis(dict):
             tonal.append(("Key candidates", cands))
 
         perceptual: list[tuple[str, str]] = []
-        for key, label in (
-            ("energy", "Energy"),
-            ("danceability", "Danceability"),
-            ("valence", "Valence"),
-            ("acousticness", "Acousticness"),
-        ):
-            if key in self:
-                perceptual.append((label, f"{self[key]:.2f}"))
         if "loudness_lufs" in self:
             perceptual.append(("Loudness", f"{self['loudness_lufs']:.1f} LUFS"))
         if "dynamic_range_db" in self:
@@ -166,8 +156,6 @@ class TrackAnalysis(dict):
 
         # --- structure ---
         structure: list[tuple[str, str]] = []
-        if "energy_level" in self:
-            structure.append(("Energy level", f"{self['energy_level']}/10"))
         if "segments" in self:
             structure.append(("Segments", str(len(self["segments"]))))
         if "intro_end_sec" in self:

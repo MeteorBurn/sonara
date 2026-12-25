@@ -114,11 +114,7 @@ fn test_analyze_playlist() {
     assert!(result.spectral_bandwidth_mean.unwrap() > 0.0);
     assert!(result.mfcc_mean.unwrap().len() == 13);
     assert!(result.chroma_mean.unwrap().len() == 12);
-    assert!(result.energy.unwrap() >= 0.0);
-    assert!(result.danceability.unwrap() >= 0.0);
     assert!(result.key.is_some());
-    assert!(result.valence.unwrap() >= 0.0);
-    assert!(result.acousticness.unwrap() >= 0.0);
 }
 
 #[test]
@@ -198,7 +194,7 @@ fn test_analyze_custom_features() {
     let config = AnalysisConfig {
         mode: AnalysisMode::Compact,
         features: Some(
-            ["energy", "key", "chroma"]
+            ["key_candidates", "key", "chroma"]
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
@@ -207,12 +203,12 @@ fn test_analyze_custom_features() {
     };
     let result = analyze_signal(y.view(), 22050, &config).unwrap();
     // Requested features should be present
-    assert!(result.energy.is_some());
+    assert!(result.key_candidates.is_some());
     assert!(result.key.is_some());
     assert!(result.chroma_mean.is_some());
     // Non-requested extended features should be absent
-    assert!(result.danceability.is_none());
-    assert!(result.acousticness.is_none());
+    assert!(result.dissonance.is_none());
+    assert!(result.mfcc_mean.is_none());
 }
 
 #[test]
@@ -364,7 +360,7 @@ fn test_full_mode_computes_every_feature() {
     let r = analyze_signal(y.view(), SR, &full()).unwrap();
     assert!(r.leading_silence_sec.is_some(), "silence");
     assert!(r.key_candidates.is_some(), "key_candidates");
-    assert!(r.energy_curve.is_some(), "structure");
+    assert!(r.segments.is_some(), "structure");
     assert!(r.embedding.is_some(), "embedding");
     assert!(r.fingerprint.is_some(), "fingerprint");
     assert!(r.true_peak_db.is_some(), "loudness");
@@ -415,7 +411,7 @@ fn test_optin_triggers_extended_pass_without_leaking_dependencies() {
     let y = sine(440.0, SR, 3.0);
     let r = analyze_signal(y.view(), SR, &cfg).unwrap();
     assert!(r.key_candidates.is_some());
-    assert!(r.key.is_none() && r.valence.is_none() && r.dissonance.is_none());
+    assert!(r.key.is_none() && r.dissonance.is_none());
     // The spectral summaries the pass computed are not part of the request.
     assert!(r.spectral_flatness_mean.is_none() && r.spectral_contrast_mean.is_none());
     assert!(r.mfcc_mean.is_none() && r.chroma_mean.is_none());
@@ -431,22 +427,14 @@ fn test_structure_is_opt_in() {
     let y = sine(440.0, 22050, 15.0);
     // Playlist mode must NOT compute structure (Full computes everything).
     let r = analyze_signal(y.view(), 22050, &playlist()).unwrap();
-    assert!(
-        r.energy_curve.is_none(),
-        "structure must be absent by default"
-    );
-    assert!(r.segments.is_none());
-    assert!(r.energy_level.is_none());
+    assert!(r.segments.is_none(), "structure must be absent by default");
     // Compact obviously not.
     let rc = analyze_signal(y.view(), 22050, &compact()).unwrap();
-    assert!(rc.energy_curve.is_none());
+    assert!(rc.segments.is_none());
     // Opt-in via features=["structure"] turns it on.
     let rs = analyze_signal(y.view(), 22050, &structure_config()).unwrap();
-    assert!(!rs.energy_curve.as_ref().unwrap().is_empty());
     assert!(rs.segments.is_some());
-    assert!(rs.energy_curve_hop_sec.unwrap() > 0.0);
-    let lvl = rs.energy_level.unwrap();
-    assert!((1..=10).contains(&lvl));
+    assert!(rs.intro_end_sec.is_some() && rs.outro_start_sec.is_some());
 }
 
 // `segments` sit on the bars of the grid whether or not the grid or the meter is
@@ -545,16 +533,6 @@ fn test_structure_pipeline_known_shape() {
     // Intro/outro land in the quiet regions.
     assert!(r.intro_end_sec.unwrap() < 45.0);
     assert!(r.outro_start_sec.unwrap() > 80.0);
-    // Middle (loud) segment has clearly higher mean energy than the ends.
-    let mid = segs
-        .iter()
-        .find(|s| s.start_sec < 60.0 && s.end_sec > 60.0)
-        .map(|s| s.energy)
-        .unwrap_or(0.0);
-    assert!(
-        mid > segs.first().unwrap().energy + 0.15,
-        "loud section should be more energetic"
-    );
 }
 
 #[test]

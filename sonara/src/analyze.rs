@@ -8,8 +8,7 @@
 //! - **Compact** (default): core signal features — tempo, beats, onsets, RMS,
 //!   centroid, ZCR, dynamic range. ~3ms per 10s track.
 //! - **Playlist**: everything needed for playlist generation — adds spectral
-//!   features, MFCCs, chroma, plus perceptual features (energy, danceability,
-//!   key, valence, acousticness). ~11ms per 10s track.
+//!   features, MFCCs, chroma and key. ~11ms per 10s track.
 //! - **Full**: every registered feature — Playlist plus `tempo_curve`,
 //!   `time_signature` and all opt-in families (see `FEATURE_REGISTRY`). `tags`
 //!   is file-only: it is read by `analyze_file` / `analyze_batch`.

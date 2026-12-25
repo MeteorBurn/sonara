@@ -2,10 +2,10 @@
 
 SONARA — библиотека анализа музыки на Rust с Python-интерфейсом. Она извлекает
 численные характеристики аудио: темп, атаки, спектральный состав, тембр,
-гармонию, громкость и структуру. Поверх этих измерений работают перцептивные
+гармонию, громкость и структуру. Поверх этих измерений работают
 эвристики. Это разные уровни достоверности:
-например, спектральный центроид измеряет распределение частот, а `valence`
-лишь приближённо описывает эмоциональную окраску.
+например, спектральный центроид измеряет распределение частот, а `intro_end_sec`
+лишь приближённо указывает, где кончается вступление.
 
 Справочник описывает исходники **SONARA 0.3.8.dev1** (схема результата 8).
 Его основа подготовлена по ревизии `0c2a4b3` от 23 сентября 2026 года и
@@ -22,7 +22,7 @@ SONARA — библиотека анализа музыки на Rust с Python-
 | [API и конвейер](api.md) | Установка, примеры Rust/Python, режимы и полный реестр групп, формы данных, ошибки, JSON, кеш и augment |
 | [Численное ядро и DSP](dsp.md) | Загрузка/ресэмплинг, FFT/STFT/CQT, фильтры, MFCC/chroma, pitch, разделение, эффекты и последовательности |
 | [Ритм, темп и гармония](rhythm-tonality.md) | Onset, ACF/DP, beat grid, tempogram, размер, HPCP, аккорды, тональность, диссонанс |
-| [Признаки, структура и сходство](descriptors-models.md) | LUFS/true peak, энергия и настроение, структура, similarity/fingerprint, вокальность и компоненты aggression |
+| [Признаки, структура и сходство](descriptors-models.md) | LUFS/true peak, структура, similarity/fingerprint и компоненты aggression |
 
 Если задача — проанализировать музыкальную библиотеку, начните с API.
 Если нужно понять, почему изменился BPM или что именно означает оценка,
@@ -46,7 +46,7 @@ r = sonara.analyze_file("track.flac", mode="playlist", grid_mode="high_precision
 
 `grid_mode` не добавляет признаков. Он меняет значения тех, что стоят на долях:
 BPM, доли, начала тактов, размер, кривая темпа, части, аккорды по долям,
-танцевальность, настроение, вектор сходства. Громкость, спектр, тембр,
+вектор сходства. Громкость, спектр, тембр,
 тональность и отпечаток от него не зависят. Результаты с разными пресетами сетки
 между собой не сравнивать: на одну библиотеку — один пресет. Обе настройки
 записываются в `provenance`.
@@ -79,9 +79,8 @@ BPM, доли, начала тактов, размер, кривая темпа,
 
 Объединённый анализ переиспользует FFT, а не вызывает независимо все
 standalone-функции. Отдельные DSP-модули нужны для собственных цепочек обработки.
-Граф вычислительных зависимостей шире выдаваемого результата: `mood` считает
-диссонанс, а `aggression` — danceability и диссонанс, не публикуя их наружу без
-запроса. Подробнее — [конвейер](api.md).
+Граф вычислительных зависимостей шире выдаваемого результата: `structure` считает
+сетку долей и размер, не публикуя их наружу без запроса. Подробнее — [конвейер](api.md).
 
 Rust-ядро не зависит от PyO3. Крейтом `sonara-python` реализовано преобразование
 массивов, конфигурации, ошибок и результатов, но не второе DSP-ядро. Python-фасад
@@ -130,15 +129,13 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [beatgrid.rs](../../sonara/src/beatgrid.rs) | Якорь сетки, начала тактов и устойчивость междолевых интервалов | [Ритм](rhythm-tonality.md) |
 | [rekordbox.rs](../../sonara/src/rekordbox.rs), [rekordbox/](../../sonara/src/rekordbox/) | Остальные пресеты сетки (`grid_mode`): ступени анализа, в `high_precision/` — нейросеть madmom | [Ритм](rhythm-tonality.md#пресеты-сетки-rekordboxrs) |
 | [tonal.rs](../../sonara/src/tonal.rs) | HPCP, распознавание аккордов и сенсорный диссонанс | [Гармония](rhythm-tonality.md) |
-| [perceptual.rs](../../sonara/src/perceptual.rs) | Энергия, danceability, key/Camelot, valence, acousticness | [Признаки](descriptors-models.md) и [гармония](rhythm-tonality.md) |
+| [perceptual.rs](../../sonara/src/perceptual.rs) | Тональность, кандидаты тональности, Camelot | [Гармония](rhythm-tonality.md) |
 | [native_dynamics.rs](../../sonara/src/native_dynamics.rs) | Громкость по BS.1770 / EBU R128 по каналам, пик по отсчётам, крест-фактор, огибающая | [Признаки](descriptors-models.md) |
 | [loudness_ext.rs](../../sonara/src/loudness_ext.rs) | True peak одного канала, gain | [Признаки](descriptors-models.md) |
-| [mood.rs](../../sonara/src/mood.rs) | Приватная реализация эвристик настроения, экспорт через perceptual | [Признаки](descriptors-models.md) |
-| [structure.rs](../../sonara/src/structure.rs) | Кривая энергии, секции по тактам (CBM; запасная — новизна Фута), intro/outro | [Структура](descriptors-models.md) |
+| [structure.rs](../../sonara/src/structure.rs) | Секции по тактам (CBM; запасная — новизна Фута), intro/outro | [Структура](descriptors-models.md) |
 | [similarity.rs](../../sonara/src/similarity.rs) | 48-мерный вектор, профили весов, расстояние и similarity | [Сходство](descriptors-models.md) |
 | [fingerprint.rs](../../sonara/src/fingerprint.rs) | Акустический отпечаток, сериализация и сопоставление записей | [Сходство](descriptors-models.md) |
-| [vocal.rs](../../sonara/src/vocal.rs) | Вокальность: действующая контрастная формула `vocalness_heuristic_v2` и историческая mel-эвристика v1 | [Вокальность](descriptors-models.md) |
-| [feature/aggression.rs](../../sonara/src/feature/aggression.rs) | Четыре компонента aggression; резкость и шероховатость считают `sharpness.rs` и `roughness.rs` рядом | [Признаки](descriptors-models.md) |
+| [feature/aggression.rs](../../sonara/src/feature/aggression.rs) | Два компонента aggression; резкость и шероховатость считают `sharpness.rs` и `roughness.rs` рядом | [Признаки](descriptors-models.md) |
 | [feature/](../../sonara/src/feature/) | По файлу на признак анализа: `chroma`, `contrast`, `frame_basics` (centroid, RMS, bandwidth, rolloff, flatness), `frame_stats` (статистики кадров, динамический диапазон), `hpss`, `mel_bands`, `mfcc`, `rhythm_levels`, `silence`, `spectral_shape`, `spectral_texture`, `stereo_field`, `tuning`, `zero_crossing` | [Признаки](descriptors-models.md) |
 | [decompose.rs](../../sonara/src/decompose.rs) | HPSS, NMF, фильтрация по соседям | [DSP](dsp.md) |
 | [effects.rs](../../sonara/src/effects.rs) | Изменение времени/высоты, тишина, remix и разделение мелодии | [DSP](dsp.md) |
@@ -203,11 +200,9 @@ RIFF-чанков нечётной длины. Это внешняя библи�
 ## Границы интерпретации
 
 Высокая `grid_stability` говорит о ровных интервалах между ударами, но не
-исключает синкопированный рисунок. `instrumentalness` означает отсутствие
-выраженного вокала, а не наличие живых инструментов. `similarity` ищет похожее
+исключает синкопированный рисунок. `similarity` ищет похожее
 звучание, тогда как fingerprint сопоставляет одну запись в разных файлах.
-`mood_aggressive` — эвристика настроения; компоненты `aggression_*` —
-отдельные измерения сигнала. Значения `[0, 1]` не становятся
+Компоненты `aggression_*` — измерения звука, а не эмоции. Значения `[0, 1]` не становятся
 вероятностями только из-за своего диапазона.
 
 Результаты зависят от содержимого, параметров и версии алгоритма. На тишине,

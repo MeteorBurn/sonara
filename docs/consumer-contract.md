@@ -113,21 +113,20 @@ schema-7 values differ from a fresh run:
   loudest frame (the non-silent rule of `effects.split`, librosa's default
   `top_db`); each is 0.0 when no frame counts. A stored schema-7 value counts
   every frame, where a silent frame enters as flatness 1.0 and contrast 0.
-  `acousticness`, `vocalness` and `instrumentalness` are
-  computed from the two means and differ with them.
 - `embedding`, dimensions 25-30 (contrast), 34 (flatness), 39 (loudness),
   42 (the chord change rate) and the dimensions measured on the beats (35
-  `bpm_fold`, 37 danceability, 38 grid regularity, 47 valence) only.
-  `SIMILARITY_VERSION` stays 2: the layout and the meaning of every dimension
-  are unchanged.
+  `bpm_fold`, 38 grid regularity), and the free places 37, 46 and 47 (see
+  "Removed descriptors" below).
+  `SIMILARITY_VERSION` stays 2: the layout and the meaning of the other
+  dimensions are unchanged.
 - `beats` on tracks with a stretch without onsets (a breakdown): between two
   beats held by an onset the beat count follows the track's beat period, so
   the tracker no longer loses or gains a beat there. `tempo_curve`,
   `tempo_variability`, `grid_stability` and the other values measured on the
   beats follow them; `bpm` does not change.
 - `beats`, `bpm`, `bpm_raw`, `bpm_confidence` and everything measured on the
-  beats (`downbeats`, the chord fields, `danceability`, `valence`, the mood
-  scores, `rhythm_level_*`, `tempo_curve`, `aggression_rhythm` and the like),
+  beats (`downbeats`, the chord fields, `rhythm_level_*`,
+  `tempo_curve` and the like),
   on every track. The beat tracker follows the positive flux of `ln(1 + P)` of
   the mel power below 3.2 kHz instead of the flux of its dB copy (madmom's
   `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012). The tempo envelope and
@@ -153,8 +152,7 @@ schema-7 values differ from a fresh run:
   `intro_end_sec` and `outro_start_sec` are now the boundaries with a strength of
   0.3 or more where the main part (power below 150 Hz above the track's mean)
   enters and ends, `0` and the duration when there is none; a stored schema-7
-  value is where the energy curve crossed the middle of its range;
-  `energy_curve` and `energy_level` do not depend on them. Asking for
+  value is where the energy curve crossed the middle of its range. Asking for
   `structure` computes the beat grid and the meter but does not return them.
 - `time_signature` and `time_signature_confidence`. The field answers one
   question, whether the beats group in twos or in threes, from the recurrence
@@ -271,16 +269,13 @@ this build's.
 An explicit `features=[...]` request returns only the named groups plus the core
 signal scalars every run reports (2026-10-03, no schema bump: values are
 unchanged, only presence differs). Before, any feature that runs the extended
-pass (`energy`, `key`, `vocalness`, `chords`, `structure`, ...) also returned all
+pass (`key`, `chords`, `structure`, ...) also returned all
 six spectral summaries: `mfcc_mean`, `chroma_mean` and
 `spectral_{contrast,bandwidth,rolloff,flatness}_mean`. They are the decode-free
-evidence for recomputing `key`, `valence`, `energy` and similar features, so a
+evidence for recomputing `key`, `key_candidates` and `embedding`, so a
 consumer that relied on them from a narrow request must now name them (`mfcc`,
 `chroma`, `contrast`, `bandwidth`, `rolloff`, `flatness`). Mode runs and requests
-that include `embedding` are unaffected. One deliberate exception: `valence` also
-returns the key it is derived from (`key`, `key_confidence`, `key_camelot`).
-Since 2026-10-03 `augment_analysis` writes those key fields when it fills
-`valence` too, as a fresh run does; before, it set only `valence`.
+that include `embedding` are unaffected.
 
 Frame statistics (2026-11-17, MeteorBurn fork, no schema bump: additive keys,
 existing values unchanged). Each base feature now also returns the spread,
@@ -626,26 +621,45 @@ path (class `A`); they are not embedding evidence.
 
 Aggression components (MeteorBurn fork). The opt-in `aggression` feature
 (`full` mode or `features=["aggression"]`; `compact` and `playlist` do not
-compute it) adds four keys. `aggression_forcefulness` and `aggression_rhythm` are
-dimensionless, in 0..1, and measured at 22050 Hz whatever the analysis sample rate
-(the audio is resampled for them alone). `aggression_harshness` is the sharpness in
+compute it) adds two keys. `aggression_harshness` is the sharpness in
 acum (DIN 45692) and `aggression_tension` the roughness in asper (ECMA-418-2:2025,
 clause 7) of the mono mix at the input's own rate, played at 73 dB SPL whatever its
-loudness. These two are **not limited to 1**: a store must not check them against
+loudness. They are **not limited to 1**: a store must not check them against
 0..1. Until 2026-12-25 both were dimensionless values in 0..1 of another formula;
-a stored value of that kind is not comparable and needs a fresh run. None of the
-four depends on `bpm_min`/`bpm_max`. The feature does **not abstain** and has no
-confidence field: the four keys are present exactly when it ran; harshness and
-tension are 0 for silence and for a signal under 400 ms. They travel with
+a stored value of that kind is not comparable and needs a fresh run. Neither
+depends on the analysis rate or on `bpm_min`/`bpm_max`. The feature does **not
+abstain** and has no confidence field: both keys are present exactly when it ran;
+they are 0 for silence and for a signal under 400 ms. They travel with
 `aggression`, `augment_analysis` refills them from the audio path (class `A`), and
 they are not embedding evidence.
+
+Removed descriptors (2026-12-25, MeteorBurn fork). Descriptors whose formulas had
+no published source are gone, and requesting one by name is an unknown-feature error:
+- the features `energy`, `danceability`, `valence`, `acousticness`, `vocalness`,
+  `instrumentalness` and `mood` with their keys (`mood_happy`, `mood_aggressive`,
+  `mood_relaxed`, `mood_sad` for the last);
+- in `structure`: `energy_curve`, `energy_curve_hop_sec`, `energy_level` and the
+  `energy` of each segment;
+- in `aggression`: `aggression_forcefulness` and `aggression_rhythm`.
+
+A stored record that carries these keys is still accepted; the copy
+`augment_analysis` returns leaves them out. `embedding` keeps its 48 places in the
+same order, but places 37 (danceability), 46 (energy) and 47 (valence), counted
+from 0, are free: they hold 0.5 for every track and weigh 0 in both similarity
+profiles. The other 45 values are not affected by the removal. A vector stored
+earlier holds other values in the three places:
+- `similarity` and `embedding_distance` ignore the three places, so a stored vector
+  can be compared with a fresh one. Their scores differ from those computed while
+  the places had weight: recompute stored scores and check thresholds;
+- a classifier trained on the vectors reads all 48 values and must be retrained on
+  fresh ones.
 
 4-bar blocks and boundary strength (2026-12-22, MeteorBurn fork, no schema
 bump: additive keys, existing values unchanged). `beatgrid` adds
 `four_bar_starts`: the frame indices of the `downbeats` that start a 4-bar
 block, counted in one block grid over the whole track. It is `None` when the
 track has fewer than 8 bars of beats or nothing in it changes. `structure` adds `strength` to every
-entry of `segments` (`SegmentEvent { start_sec, end_sec, energy, strength }`):
+entry of `segments` (`SegmentEvent { start_sec, end_sec, strength }`):
 how much the music changes where the section starts, from 0 to 1 at the
 track's largest change. It is `None` for the first section, within 4 bars of
 the track's ends, with fewer than 16 bars and when no change can be measured.
@@ -654,7 +668,7 @@ before these keys existed lacks them. `augment_analysis` writes them as `None`
 into such a record unless it recomputes the feature, so check for the keys
 before augmenting. Both are meant for electronic music with a steady beat and
 are weak on pop songs. A `strength` of 0.3 or more is a guide to the large
-sections of an electronic track (README, "Structure & energy"); SONARA drops no section
+sections of an electronic track (README, "Structure"); SONARA drops no section
 by it, and `None` does not mean that nothing changes there.
 
 Grid modes and exact beat times (2026-12-23, MeteorBurn fork, no schema bump:
@@ -668,14 +682,6 @@ re-analysis inside `augment_analysis` uses the record's mode. A mode other than
 (README) fails the file. `beatgrid` adds
 `beat_times_sec`, one time in seconds for each entry of `beats`, not rounded to
 frames.
-
-`mood_aggressive` no longer depends on the rest of the request (2026-10-03, no
-schema bump): a `mood` request computes `dissonance` for its `0.20·dissonance`
-term even when `dissonance` was not requested, and emits it only when it was.
-Before, a request without `dissonance` scored that term as 0, so stored
-`mood_aggressive` values from such requests are lower than a fresh run by
-`0.20·dissonance` (about 0.002–0.005 on real music). Requests that included
-`dissonance`, and `augment_analysis`, already used the full formula.
 
 Similarity weighting profiles version independently of the vector layout:
 `SIMILARITY_VERSION` (unchanged at 2) still identifies the stored vector and

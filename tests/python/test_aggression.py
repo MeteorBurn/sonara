@@ -45,8 +45,8 @@ def components_only():
     assert "aggression_model_id" not in fused["provenance"]
     assert "embedding" not in fused and "embedding_version" not in fused
     for dependency in (
-        "mfcc_mean", "chroma_mean", "spectral_contrast_mean", "energy",
-        "danceability", "key", "valence", "dissonance", "chord_sequence",
+        "mfcc_mean", "chroma_mean", "spectral_contrast_mean",
+        "key", "dissonance", "chord_sequence",
     ):
         assert dependency not in fused, dependency
 

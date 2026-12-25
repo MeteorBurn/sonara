@@ -375,10 +375,10 @@ test("unknown feature: can_augment False, blocker string, hard error", _unknown_
 
 
 def _blocker_strings():
-    assert sonara.can_augment(REC_PLAYLIST, "energy") is True
-    assert sonara.augment_blocker(REC_PLAYLIST, "energy") is None
+    assert sonara.can_augment(REC_PLAYLIST, "key") is True
+    assert sonara.augment_blocker(REC_PLAYLIST, "key") is None
     # Case-insensitive lookup.
-    assert sonara.can_augment(REC_PLAYLIST, "EnErGy") is True
+    assert sonara.can_augment(REC_PLAYLIST, "KeY") is True
     assert sonara.augment_blocker(REC_PLAYLIST, "zcr") == "needs audio (audio-class feature)"
     assert sonara.augment_blocker(REC_PLAYLIST, "bpm") == "needs audio (frame_curves-class feature)"
 
@@ -387,13 +387,13 @@ test("blocker strings: None when recomputable, needs-audio classes named", _bloc
 
 
 def _missing_evidence():
-    # A compact record has no spectral_bandwidth_mean → energy is blocked.
-    assert sonara.can_augment(REC_COMPACT, "energy") is False
-    blocker = sonara.augment_blocker(REC_COMPACT, "energy")
+    # A compact record has no chroma_mean → key is blocked.
+    assert sonara.can_augment(REC_COMPACT, "key") is False
+    blocker = sonara.augment_blocker(REC_COMPACT, "key")
     assert blocker.startswith("missing evidence:"), blocker
-    assert "spectral_bandwidth_mean" in blocker, blocker
+    assert "chroma_mean" in blocker, blocker
     try:
-        sonara.augment_analysis(REC_COMPACT, ["energy"])
+        sonara.augment_analysis(REC_COMPACT, ["key"])
     except ValueError as e:
         assert "audio" in str(e), e
     else:
@@ -406,11 +406,11 @@ test("missing evidence: blocker names the fields, no-audio augment raises", _mis
 def _schema_mismatch():
     stale = copy.deepcopy(dict(REC_PLAYLIST))
     stale["provenance"]["schema_version"] = 999
-    blocker = sonara.augment_blocker(stale, "energy")
+    blocker = sonara.augment_blocker(stale, "key")
     assert blocker == f"schema version mismatch (record 999, current {REC_PLAYLIST['provenance']['schema_version']})", blocker
-    assert sonara.can_augment(stale, "energy") is False
+    assert sonara.can_augment(stale, "key") is False
     try:
-        sonara.augment_analysis(stale, ["energy"])
+        sonara.augment_analysis(stale, ["key"])
     except ValueError as e:
         assert "schema_version" in str(e), e
     else:

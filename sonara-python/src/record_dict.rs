@@ -222,13 +222,7 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         d.set_item("dissonance", v)?;
     }
 
-    // Perceptual (playlist/full modes)
-    if let Some(v) = r.energy {
-        d.set_item("energy", v)?;
-    }
-    if let Some(v) = r.danceability {
-        d.set_item("danceability", v)?;
-    }
+    // Key (playlist/full modes)
     if let Some(ref v) = r.key {
         d.set_item("key", v.as_str())?;
     }
@@ -237,12 +231,6 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
     }
     if let Some(ref v) = r.key_camelot {
         d.set_item("key_camelot", v.as_str())?;
-    }
-    if let Some(v) = r.valence {
-        d.set_item("valence", v)?;
-    }
-    if let Some(v) = r.acousticness {
-        d.set_item("acousticness", v)?;
     }
 
     // Similarity embedding
@@ -288,19 +276,12 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         d.set_item("rhythm_level_confidence", confidence)?;
     }
     // --- structure --- (opt-in: features=["structure"])
-    if let Some(ref v) = r.energy_curve {
-        d.set_item("energy_curve", v.clone())?;
-    }
-    if let Some(v) = r.energy_curve_hop_sec {
-        d.set_item("energy_curve_hop_sec", v)?;
-    }
     if let Some(ref segs) = r.segments {
         let list = pyo3::types::PyList::empty(py);
         for s in segs {
             let sd = PyDict::new(py);
             sd.set_item("start_sec", s.start_sec)?;
             sd.set_item("end_sec", s.end_sec)?;
-            sd.set_item("energy", s.energy)?;
             sd.set_item("strength", s.strength)?;
             list.append(sd)?;
         }
@@ -311,9 +292,6 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
     }
     if let Some(v) = r.outro_start_sec {
         d.set_item("outro_start_sec", v)?;
-    }
-    if let Some(v) = r.energy_level {
-        d.set_item("energy_level", v)?;
     }
     // --- silence --- (opt-in via features=["silence"])
     if let Some(v) = r.leading_silence_sec {
@@ -535,7 +513,7 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         None => None,
         Some(v) if v.is_none() => None,
         Some(v) => {
-            let expected = "a list of {start_sec, end_sec, energy, strength} dicts";
+            let expected = "a list of {start_sec, end_sec, strength} dicts";
             let items = v
                 .extract::<Vec<Bound<'_, PyAny>>>()
                 .map_err(|_| bad_field("segments", expected))?;
@@ -546,17 +524,15 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
                     .ok()
                     .and_then(|x| x.extract().ok());
                 let end = item.get_item("end_sec").ok().and_then(|x| x.extract().ok());
-                let energy = item.get_item("energy").ok().and_then(|x| x.extract().ok());
                 // Absent in records older than the field.
                 let strength = match item.get_item("strength") {
                     Ok(x) => x.extract().map_err(|_| bad_field("segments", expected))?,
                     Err(_) => None,
                 };
-                match (start, end, energy) {
-                    (Some(start_sec), Some(end_sec), Some(energy)) => segs.push(rs::SegmentEvent {
+                match (start, end) {
+                    (Some(start_sec), Some(end_sec)) => segs.push(rs::SegmentEvent {
                         start_sec,
                         end_sec,
-                        energy,
                         strength,
                     }),
                     _ => return Err(bad_field("segments", expected)),
@@ -785,13 +761,9 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         chord_change_rate: opt_field!(cached, "chord_change_rate", f32, "a float"),
         predominant_chord: opt_field!(cached, "predominant_chord", String, "a string"),
         dissonance: opt_field!(cached, "dissonance", f32, "a float"),
-        energy: opt_field!(cached, "energy", f32, "a float"),
-        danceability: opt_field!(cached, "danceability", f32, "a float"),
         key: opt_field!(cached, "key", String, "a string"),
         key_confidence: opt_field!(cached, "key_confidence", f32, "a float"),
         key_camelot: opt_field!(cached, "key_camelot", String, "a string"),
-        valence: opt_field!(cached, "valence", f32, "a float"),
-        acousticness: opt_field!(cached, "acousticness", f32, "a float"),
         embedding: opt_field!(cached, "embedding", Vec<f32>, "a list of floats"),
         aggression_harshness: opt_field!(cached, "aggression_harshness", f32, "a float"),
         aggression_tension: opt_field!(cached, "aggression_tension", f32, "a float"),
@@ -820,12 +792,9 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
             "a float or None"
         ),
         rhythm_level_confidence: opt_field!(cached, "rhythm_level_confidence", f32, "a float"),
-        energy_curve: opt_field!(cached, "energy_curve", Vec<f32>, "a list of floats"),
-        energy_curve_hop_sec: opt_field!(cached, "energy_curve_hop_sec", f32, "a float"),
         segments,
         intro_end_sec: opt_field!(cached, "intro_end_sec", f32, "a float"),
         outro_start_sec: opt_field!(cached, "outro_start_sec", f32, "a float"),
-        energy_level: opt_field!(cached, "energy_level", u8, "an int"),
         leading_silence_sec: opt_field!(cached, "leading_silence_sec", f32, "a float"),
         trailing_silence_sec: opt_field!(cached, "trailing_silence_sec", f32, "a float"),
         key_candidates,

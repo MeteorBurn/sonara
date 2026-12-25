@@ -25,8 +25,8 @@ fn main() {
     let mut err_count = 0usize;
 
     println!(
-        "{:<5} {:>6} {:>7} {:>7} {:>5} {:>5} {:>5} {:>5} {:>12} {:>6}  File",
-        "#", "BPM", "LUFS", "Energy", "Dance", "Val", "Acou", "DynRg", "Key", "Dur"
+        "{:<5} {:>6} {:>7} {:>5} {:>12} {:>6}  File",
+        "#", "BPM", "LUFS", "DynRg", "Key", "Dur"
     );
     println!("{}", "-".repeat(110));
 
@@ -43,14 +43,10 @@ fn main() {
                 } else {
                     filename
                 };
-                println!("{:<5} {:>6.1} {:>7.1} {:>7.3} {:>5.2} {:>5.2} {:>5.2} {:>5.1} {:>12} {:>5.0}s  {}",
+                println!("{:<5} {:>6.1} {:>7.1} {:>5.1} {:>12} {:>5.0}s  {}",
                     i + 1,
                     r.bpm,
                     r.loudness_lufs,
-                    r.energy.unwrap_or(0.0),
-                    r.danceability.unwrap_or(0.0),
-                    r.valence.unwrap_or(0.0),
-                    r.acousticness.unwrap_or(0.0),
                     r.dynamic_range_db,
                     r.key.as_deref().unwrap_or("?"),
                     r.duration_sec,
@@ -106,62 +102,6 @@ fn main() {
             ok_results
                 .iter()
                 .map(|r| r.loudness_lufs)
-                .fold(f32::NEG_INFINITY, f32::max)
-        );
-        println!(
-            "  Energy:       min={:.2}  avg={:.2}  max={:.2}",
-            ok_results
-                .iter()
-                .filter_map(|r| r.energy)
-                .fold(f32::INFINITY, f32::min),
-            ok_results.iter().filter_map(|r| r.energy).sum::<f32>() / ok_count as f32,
-            ok_results
-                .iter()
-                .filter_map(|r| r.energy)
-                .fold(f32::NEG_INFINITY, f32::max)
-        );
-        println!(
-            "  Danceability: min={:.2}  avg={:.2}  max={:.2}",
-            ok_results
-                .iter()
-                .filter_map(|r| r.danceability)
-                .fold(f32::INFINITY, f32::min),
-            ok_results
-                .iter()
-                .filter_map(|r| r.danceability)
-                .sum::<f32>()
-                / ok_count as f32,
-            ok_results
-                .iter()
-                .filter_map(|r| r.danceability)
-                .fold(f32::NEG_INFINITY, f32::max)
-        );
-        println!(
-            "  Valence:      min={:.2}  avg={:.2}  max={:.2}",
-            ok_results
-                .iter()
-                .filter_map(|r| r.valence)
-                .fold(f32::INFINITY, f32::min),
-            ok_results.iter().filter_map(|r| r.valence).sum::<f32>() / ok_count as f32,
-            ok_results
-                .iter()
-                .filter_map(|r| r.valence)
-                .fold(f32::NEG_INFINITY, f32::max)
-        );
-        println!(
-            "  Acousticness: min={:.2}  avg={:.2}  max={:.2}",
-            ok_results
-                .iter()
-                .filter_map(|r| r.acousticness)
-                .fold(f32::INFINITY, f32::min),
-            ok_results
-                .iter()
-                .filter_map(|r| r.acousticness)
-                .sum::<f32>()
-                / ok_count as f32,
-            ok_results
-                .iter()
-                .filter_map(|r| r.acousticness)
                 .fold(f32::NEG_INFINITY, f32::max)
         );
 

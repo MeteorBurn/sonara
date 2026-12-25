@@ -10,7 +10,6 @@
 1 clippy::needless_range_loop sonara/src/feature/rhythm.rs
 2 clippy::needless_range_loop sonara/src/fingerprint.rs
 1 clippy::needless_range_loop sonara/src/loudness_ext.rs
-1 clippy::needless_range_loop sonara/src/perceptual.rs
 2 clippy::needless_range_loop sonara/src/structure.rs
 1 clippy::needless_range_loop sonara/src/tonal.rs
 1 clippy::neg_cmp_op_on_partial_ord sonara/src/feature/rhythm.rs

@@ -34,9 +34,9 @@ All notable changes to sonara are documented in this file.
   fresh run: the chord fields (`chord_sequence`, `chord_events`,
   `chord_change_rate`, `predominant_chord`); `loudness_lufs` and
   `replaygain_db`; `spectral_flatness_*` and `spectral_contrast_*`, which cover
-  the sounding frames only, and with them `acousticness` and the built-in
-  `vocalness` / `instrumentalness`; `embedding` dimensions 25-30, 34, 39 and
-  42; `beats`, `bpm`, `bpm_raw` and the fields measured on the beats;
+  the sounding frames only; `embedding` dimensions 25-30, 34, 39 and
+  42, and the free places 37, 46 and 47; `beats`, `bpm`, `bpm_raw` and the
+  fields measured on the beats;
   `downbeats`, chosen where the sections change and on a 3-beat bar
   where the meter reads `"3/4"` and a 4-beat bar otherwise; `segments`, cut on
   bar starts, with `intro_end_sec` and `outro_start_sec`; `time_signature`, which
@@ -49,9 +49,8 @@ All notable changes to sonara are documented in this file.
   flux of `ln(1 + P)` of the mel power below 3.2 kHz instead of the flux of
   its dB copy (madmom's `LogarithmicSpectrogram`; Böck, Krebs & Schedl 2012).
   The tempo envelope is unchanged. `beats`, and with them `bpm`, `bpm_raw`,
-  `bpm_confidence`, `downbeats`, the beat-synchronous chord fields,
-  `danceability`, `aggression_rhythm` and the other fields measured on the
-  beats, can differ on every track.
+  `bpm_confidence`, `downbeats`, the beat-synchronous chord fields
+  and the other fields measured on the beats, can differ on every track.
 - **Beats through breakdowns.** The beat tracker steps a whole number of
   frames, so through a stretch without onsets its beats drifted by up to half
   a frame per beat and could lose or gain a beat, which moved the bar phase
@@ -111,17 +110,20 @@ All notable changes to sonara are documented in this file.
   public names; its code lives in `sonara/src/analyze/` (`registry`, `config`,
   `track_analysis`, `input`, `tables`, `frame_pass`, `pipeline`, `augment`),
   and each feature's formula in a file of its own under `sonara/src/feature/`
-  or in `beat.rs`, `tonal.rs` and `vocal.rs`. `sonara/src/core/audio.rs` is
+  or in `beat.rs` and `tonal.rs`. `sonara/src/core/audio.rs` is
   split the same way into `core/audio/`. Every `sonara::analyze::...` and
   `sonara::core::audio::...` path and every output value is unchanged.
 - **`aggression_harshness` and `aggression_tension` follow published standards.**
   Harshness is the sharpness in acum of DIN 45692 (over the loudness of ISO 532-1)
   and tension the roughness in asper of ECMA-418-2:2025, both on the mono mix at the
   input's own rate. They were fixed formulas clamped to `[0, 1]`; they now have
-  no upper limit, and old values are not comparable. `aggression_forcefulness`,
-  `aggression_rhythm` and every other field are unchanged. The `aggression` feature
-  takes more processor time: about 3.6 s instead of 0.9 s per track, summed over the
-  cores (six club tracks).
+  no upper limit, and old values are not comparable. The `aggression` feature
+  takes more processor time.
+- **Three free places in `embedding`.** The vector keeps its 48 places and their
+  order, but places 37, 46 and 47 (counted from 0), which held danceability, energy
+  and valence, are 0.5 for every track and weigh 0 in both similarity profiles, so
+  `similarity` and `embedding_distance` return other scores for the same pair. A
+  classifier trained on earlier vectors must be retrained.
 
 ### Added
 
@@ -180,6 +182,19 @@ All notable changes to sonara are documented in this file.
 
 ### Removed
 
+- **Breaking: descriptors whose formulas had no published source.** Requesting a
+  removed feature by name is an unknown-feature error. Gone are:
+  - the features `energy`, `danceability`, `valence`, `acousticness`, `vocalness`,
+    `instrumentalness` and `mood` with their keys (`mood_happy`,
+    `mood_aggressive`, `mood_relaxed` and `mood_sad` for the last);
+  - in `structure`: `energy_curve`, `energy_curve_hop_sec`, `energy_level` and the
+    `energy` of each segment;
+  - in `aggression`: `aggression_forcefulness` and `aggression_rhythm`;
+  - in Rust: the matching `TrackAnalysis`, `StructureResult` and `SegmentEvent`
+    fields; `energy`, `danceability_heuristic`, `danceability_dfa`, `valence`,
+    `acousticness`, `mood_scores` and `MoodScores` in `perceptual`; the module
+    `vocal`; `structure::energy_level_from_energy`; and the RMS, centroid,
+    bandwidth and onset arguments of `structure::analyze_structure`.
 - Rust: `perceptual::loudness_lufs` and, in `loudness_ext`, `loudness_metrics`,
   `LoudnessMetrics`, `loudness_curve`, `loudness_momentary_max_db` and
   `loudness_range_lu`. `native_dynamics::ebur128` is the loudness measurement
@@ -199,18 +214,15 @@ All notable changes to sonara are documented in this file.
   `LEGACY_AGGRESSION_MODEL_ID`, the Rust module `sonara::aggression`, and the
   `aggression` Cargo feature with its FerricML and SHA-2 dependencies. The
   feature name `aggression` remains (`full` mode or `features=["aggression"]`)
-  and returns the four components measured from the signal,
-  `aggression_forcefulness`, `aggression_harshness`, `aggression_tension` and
-  `aggression_rhythm`, computed as before and now part of every build.
+  and returns `aggression_harshness` and `aggression_tension`, measured from the
+  signal and now part of every build.
 - The vocal-presence model: the `vocalness_model=` keyword of `analyze_file`,
   `analyze_signal`, `analyze_batch` and `augment_analysis` with its `"bundled"`
   shorthand, `provenance["vocalness_model_id"]`, the Python module
   `sonara.vocal_model`, the Rust module `sonara::vocal_model` with
   `AnalysisConfig::vocalness_model` and
   `AnalysisProvenance::vocalness_model_id`, and the packaged model file
-  `vocalness_v2.json`. The feature names `vocalness` and `instrumentalness`
-  remain (`full` mode or by name) and return the built-in heuristic, computed
-  as before.
+  `vocalness_v2.json`.
 - The genre model socket: the `genre_model=` keyword of `analyze_file`,
   `analyze_signal`, `analyze_batch` and `augment_analysis`, the result keys
   `genre` and `genre_confidence`, `provenance["genre_model_id"]`, the Python

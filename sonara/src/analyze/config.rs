@@ -84,9 +84,7 @@ pub struct AnalysisConfig {
     /// Optional: override which features to include, regardless of mode.
     /// When `Some`, only the listed feature groups are returned (plus the core
     /// signal scalars every run reports); groups computed internally for a
-    /// requested feature, such as the spectral summaries behind `energy`, are not.
-    /// One exception: `valence` also returns the key it is derived from
-    /// (`key`, `key_confidence`, `key_camelot`), and so does augmenting it.
+    /// requested feature, such as the chroma behind `key`, are not.
     /// Valid feature names (case-insensitive; `FEATURE_REGISTRY` is the
     /// authoritative list):
     ///
@@ -98,10 +96,7 @@ pub struct AnalysisConfig {
     /// `spectral_shape`, `spectral_texture`, `mel_bands`
     ///
     /// **Tonal:**
-    /// `chords`, `dissonance`, `tuning`
-    ///
-    /// **Perceptual:**
-    /// `energy`, `danceability`, `key`, `valence`, `acousticness`
+    /// `chords`, `dissonance`, `key`, `tuning`
     ///
     /// **Rhythm levels (Playlist and Full):**
     /// `rhythm_levels`
@@ -112,7 +107,7 @@ pub struct AnalysisConfig {
     /// **Opt-in (Full mode or explicit request):**
     /// `beatgrid` (exact beat times, grid offset, downbeats, grid stability),
     /// `hpss` (percussive share of the energy),
-    /// `structure` (energy curve, segments, intro/outro, energy level),
+    /// `structure` (segments, intro/outro),
     /// `embedding` (similarity vector; auto-pulls the features it is built from),
     /// `aggression` (harshness and tension components),
     /// `fingerprint` (duplicate-detection fingerprint),
@@ -126,8 +121,7 @@ pub struct AnalysisConfig {
     /// `tags` (file metadata)
     ///
     /// Note: `duration` is always included. Some features depend on others
-    /// (e.g., `key` requires `chroma`, `valence` requires `key`); dependencies
-    /// are resolved automatically.
+    /// (e.g., `key` requires `chroma`); dependencies are resolved automatically.
     pub features: Option<HashSet<String>>,
     /// Optional lower bound for octave-folding tempo normalization.
     ///
@@ -306,7 +300,7 @@ mod tests {
         let y = sine(440.0, 22050, 2.0);
         let config = AnalysisConfig {
             features: Some(
-                ["KeY", "EnErGy"]
+                ["KeY", "ChRoMa"]
                     .iter()
                     .map(|name| name.to_string())
                     .collect(),
@@ -314,14 +308,14 @@ mod tests {
             ..Default::default()
         };
         let result = analyze_signal(y.view(), 22050, &config).unwrap();
-        assert!(result.energy.is_some_and(Float::is_finite));
+        assert!(result.chroma_mean.is_some_and(|c| c.iter().all(|v| v.is_finite())));
         assert!(result.key.is_some());
         assert!(result.duration_sec.is_finite());
         assert!(result.bpm.is_finite());
         assert!(result.rms_mean.is_finite());
         assert_eq!(
             result.provenance.requested_features.as_deref(),
-            Some(&["energy".to_string(), "key".to_string()][..])
+            Some(&["chroma".to_string(), "key".to_string()][..])
         );
     }
 

@@ -125,7 +125,7 @@ pub struct AnalysisProvenance {
 
 /// Complete analysis result for a single track.
 ///
-/// Core fields are always populated. Extended/perceptual fields are `Some`
+/// Core fields are always populated. Extended fields are `Some`
 /// only when the selected mode or feature list includes them.
 ///
 /// `Clone` is part of the public API: [`augment_analysis`](crate::analyze::augment_analysis) returns a patched
@@ -479,15 +479,11 @@ pub struct TrackAnalysis {
     pub predominant_chord: Option<String>,
     pub dissonance: Option<Float>,
 
-    // -- Perceptual (extended or full) --
-    pub energy: Option<Float>,
-    pub danceability: Option<Float>,
+    // -- Key (extended or full) --
     pub key: Option<String>,
     pub key_confidence: Option<Float>,
     /// Camelot wheel code for the detected key (e.g. "8A" for A minor), for DJ harmonic mixing.
     pub key_camelot: Option<String>,
-    pub valence: Option<Float>,
-    pub acousticness: Option<Float>,
 
     // -- Similarity embedding --
     /// Hand-crafted similarity vector ([`crate::similarity::EMBEDDING_DIM`]
@@ -545,10 +541,6 @@ pub struct TrackAnalysis {
     /// when nothing could be measured.
     pub rhythm_level_confidence: Option<Float>,
     // --- structure ---
-    /// Time-resolved perceptual energy (0-1), one value per window.
-    pub energy_curve: Option<Vec<Float>>,
-    /// Seconds between successive `energy_curve` samples.
-    pub energy_curve_hop_sec: Option<Float>,
     /// Contiguous structural sections covering the track. See [`SegmentEvent`].
     pub segments: Option<Vec<SegmentEvent>>,
     /// Where the main part enters, kick and bass in full, in seconds from the start
@@ -556,8 +548,6 @@ pub struct TrackAnalysis {
     pub intro_end_sec: Option<Float>,
     /// Where the main part ends for good, in seconds; the duration without an outro.
     pub outro_start_sec: Option<Float>,
-    /// Coarse 1-10 energy level derived from mean energy.
-    pub energy_level: Option<u8>,
     // --- silence ---
     /// Leading silence duration in seconds — audio below the silence threshold
     /// (-60 dBFS relative to full scale) at the very start. Opt-in via
@@ -661,7 +651,7 @@ mod tests {
         let config = AnalysisConfig {
             mode: AnalysisMode::Playlist,
             features: Some(
-                ["key", "energy", "chroma"]
+                ["key", "onset_density", "chroma"]
                     .iter()
                     .map(|s| s.to_string())
                     .collect(),
@@ -677,8 +667,8 @@ mod tests {
             Some(
                 &[
                     "chroma".to_string(),
-                    "energy".to_string(),
-                    "key".to_string()
+                    "key".to_string(),
+                    "onset_density".to_string()
                 ][..]
             )
         );

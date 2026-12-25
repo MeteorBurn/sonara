@@ -363,10 +363,10 @@ def _check_provenance_fields():
 
 
 def _check_provenance_feature_override():
-    r = sonara.analyze_signal(y_clicks, sr=22050, mode="playlist", features=["key", "energy"])
+    r = sonara.analyze_signal(y_clicks, sr=22050, mode="playlist", features=["key", "chroma"])
     p = r["provenance"]
     assert p["mode"] == "playlist"
-    assert p["requested_features"] == ["energy", "key"], p["requested_features"]
+    assert p["requested_features"] == ["chroma", "key"], p["requested_features"]
 
 
 test("analyze_signal carries provenance", _check_provenance_fields)
@@ -408,11 +408,11 @@ def _check_feature_registry_contract():
         y_clicks,
         sr=22050,
         mode="compact",
-        features=["KeY", "EnErGy"],
+        features=["KeY", "ChRoMa"],
     )
-    assert r["provenance"]["requested_features"] == ["energy", "key"], r
+    assert r["provenance"]["requested_features"] == ["chroma", "key"], r
     assert "key" in r and isinstance(r["key"], str), r
-    assert np.isfinite(r["energy"]), r
+    assert np.isfinite(r["chroma_mean"]).all(), r
     for name in ("duration_sec", "bpm", "rms_mean", "spectral_centroid_mean"):
         assert np.isfinite(r[name]), (name, r[name])
 
@@ -475,7 +475,7 @@ def _check_tags_present():
     assert t["track_no"] == 3, t
     # tags must not trigger the extended DSP pass.
     assert "mfcc_mean" not in r, "tags must not enable extended features"
-    assert "energy" not in r
+    assert "key" not in r
 
 
 def _check_original_year_mp3():

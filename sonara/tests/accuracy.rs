@@ -514,69 +514,8 @@ fn accuracy_rms_fused_vs_standalone() {
 }
 
 // ================================================================
-// Perceptual features: integrated pipeline tests
+// Key: integrated pipeline tests
 // ================================================================
-
-#[test]
-fn accuracy_perceptual_energy_loud_vs_quiet() {
-    // Loud, bright, busy signal should have higher energy than quiet, dark, sparse
-    let sr = 22050u32;
-    let loud = Array1::from_shape_fn(sr as usize * 2, |i| {
-        let t = i as Float / sr as Float;
-        0.8 * (2.0 * PI * 2000.0 * t).sin() + 0.3 * (2.0 * PI * 5000.0 * t).sin()
-    });
-    // Add some clicks to make it rhythmically active
-    let mut loud = loud;
-    for beat in 0..8 {
-        let start = beat * sr as usize / 4;
-        for i in 0..50.min(loud.len() - start) {
-            loud[start + i] += 0.5 * (2.0 * PI * 1000.0 * i as Float / sr as Float).sin();
-        }
-    }
-
-    let quiet = sine(200.0, sr, 2.0).mapv(|v| v * 0.05);
-
-    let r_loud =
-        sonara::analyze::analyze_signal(loud.view(), sr, &sonara::analyze::playlist()).unwrap();
-    let r_quiet =
-        sonara::analyze::analyze_signal(quiet.view(), sr, &sonara::analyze::playlist()).unwrap();
-
-    let e_loud = r_loud.energy.unwrap();
-    let e_quiet = r_quiet.energy.unwrap();
-    assert!(
-        e_loud > e_quiet,
-        "Loud energy ({}) should be > quiet energy ({})",
-        e_loud,
-        e_quiet
-    );
-    assert!(
-        e_loud > 0.4,
-        "Loud signal energy should be > 0.4, got {}",
-        e_loud
-    );
-}
-
-#[test]
-fn accuracy_perceptual_danceability_regular_beat() {
-    // Regular 120 BPM click train should be more danceable than random noise
-    let sr = 22050u32;
-    let clicks = click_train(sr, 6.0, 120.0);
-    let noise = white_noise(sr as usize * 6);
-
-    let r_clicks =
-        sonara::analyze::analyze_signal(clicks.view(), sr, &sonara::analyze::playlist()).unwrap();
-    let r_noise =
-        sonara::analyze::analyze_signal(noise.view(), sr, &sonara::analyze::playlist()).unwrap();
-
-    let d_clicks = r_clicks.danceability.unwrap();
-    let d_noise = r_noise.danceability.unwrap();
-    assert!(
-        d_clicks > d_noise,
-        "Click train danceability ({}) should be > noise danceability ({})",
-        d_clicks,
-        d_noise
-    );
-}
 
 #[test]
 fn accuracy_perceptual_key_a440_extended() {
@@ -615,77 +554,5 @@ fn accuracy_perceptual_key_full_c_major() {
         acceptable,
         "C major chord should detect a related key (C/Am/Em/G), got '{}'",
         key
-    );
-}
-
-#[test]
-fn accuracy_perceptual_valence_major_vs_minor() {
-    let sr = 22050u32;
-    let n = sr as usize * 3;
-
-    // C major chord (bright, fast-ish)
-    let major = Array1::from_shape_fn(n, |i| {
-        let t = i as Float / sr as Float;
-        (2.0 * PI * 523.25 * t).sin() + // C5 (high, bright)
-        (2.0 * PI * 659.25 * t).sin() + // E5
-        (2.0 * PI * 783.99 * t).sin() // G5
-    });
-
-    // A minor chord (darker, lower)
-    let minor = Array1::from_shape_fn(n, |i| {
-        let t = i as Float / sr as Float;
-        (2.0 * PI * 220.0 * t).sin() + // A3 (low, dark)
-        (2.0 * PI * 261.63 * t).sin() + // C4
-        (2.0 * PI * 329.63 * t).sin() // E4
-    });
-
-    let r_major =
-        sonara::analyze::analyze_signal(major.view(), sr, &sonara::analyze::playlist()).unwrap();
-    let r_minor =
-        sonara::analyze::analyze_signal(minor.view(), sr, &sonara::analyze::playlist()).unwrap();
-
-    let v_major = r_major.valence.unwrap();
-    let v_minor = r_minor.valence.unwrap();
-    // Higher-pitched major chord should have higher valence than lower-pitched minor
-    assert!(
-        v_major > v_minor,
-        "Major chord valence ({}) should be > minor chord valence ({})",
-        v_major,
-        v_minor
-    );
-}
-
-#[test]
-fn accuracy_perceptual_acousticness_sine_vs_noise() {
-    let y_sine = sine(440.0, 22050, 3.0);
-    let y_noise = white_noise(22050 * 3);
-
-    let r_sine =
-        sonara::analyze::analyze_signal(y_sine.view(), 22050, &sonara::analyze::playlist())
-            .unwrap();
-    let r_noise =
-        sonara::analyze::analyze_signal(y_noise.view(), 22050, &sonara::analyze::playlist())
-            .unwrap();
-
-    let a_sine = r_sine.acousticness.unwrap();
-    let a_noise = r_noise.acousticness.unwrap();
-    assert!(
-        a_sine > a_noise,
-        "Pure sine acousticness ({}) should be > noise acousticness ({})",
-        a_sine,
-        a_noise
-    );
-}
-
-#[test]
-fn accuracy_perceptual_dfa_returns_value() {
-    // Full mode should compute DFA-based danceability
-    let y = click_train(22050, 5.0, 120.0);
-    let r = sonara::analyze::analyze_signal(y.view(), 22050, &sonara::analyze::playlist()).unwrap();
-    let d = r.danceability.unwrap();
-    assert!(
-        (0.0..=1.0).contains(&d),
-        "DFA danceability should be in [0,1], got {}",
-        d
     );
 }

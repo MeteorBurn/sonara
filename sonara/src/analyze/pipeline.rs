@@ -601,62 +601,12 @@ pub(crate) fn analyze_signal_inner(
     };
 
     // ================================================================
-    // PERCEPTUAL FEATURES (from already-computed scalars, ~0 extra cost)
+    // KEY (from the already-computed mean chroma, ~0 extra cost)
     // ================================================================
 
-    let bw_mean = spectral_bandwidth_mean.unwrap_or(0.0);
-    let fl_mean = spectral_flatness_mean.unwrap_or(0.0);
-    let ro_mean = spectral_rolloff_mean.unwrap_or(0.0);
-
-    let wants_energy = extended && config.wants("energy");
-    let wants_dance = extended && config.wants("danceability");
-    let wants_key = extended && config.wants("key");
-    let wants_valence = extended && (config.wants("valence") || config.wants("key"));
-    let wants_acoustic = extended && config.wants("acousticness");
-
-    let energy = if wants_energy {
-        Some(perceptual::energy(
-            rms_mean,
-            centroid_mean,
-            onset_density,
-            bw_mean,
-        ))
-    } else {
-        None
-    };
-
-    let danceability = if wants_dance {
-        Some(perceptual::danceability_heuristic(
-            bpm,
-            &beats,
-            onset_density,
-        ))
-    } else {
-        None
-    };
-
     // Key detection requires chroma (resolved as dependency).
-    let key_result = if wants_key || wants_valence {
+    let key_result = if extended && config.wants("key") {
         chroma_mean.as_ref().map(|c| perceptual::detect_key(c))
-    } else {
-        None
-    };
-
-    let valence = if config.wants("valence") {
-        key_result
-            .as_ref()
-            .map(|kr| perceptual::valence(kr, bpm, centroid_mean))
-    } else {
-        None
-    };
-
-    let acousticness = if wants_acoustic {
-        Some(perceptual::acousticness(
-            fl_mean,
-            ro_mean,
-            centroid_mean,
-            onset_density,
-        ))
     } else {
         None
     };
@@ -685,9 +635,9 @@ pub(crate) fn analyze_signal_inner(
     };
 
     // ================================================================
-    // STRUCTURE (opt-in): energy curve + segmentation on the bars of the grid
-    // Reuses per-frame RMS/centroid/bandwidth, the mel spectrogram and the bar
-    // starts already computed above — no extra decode or FFT pass.
+    // STRUCTURE (opt-in): segmentation on the bars of the grid
+    // Reuses the mel spectrogram and the bar starts already computed above —
+    // no extra decode or FFT pass.
     // ================================================================
     // --- structure ---
     let structure = match (&phrase_mel, &bar_starts) {
@@ -696,9 +646,6 @@ pub(crate) fn analyze_signal_inner(
         {
             let fps = sr_f / hop_length as Float;
             Some(crate::structure::analyze_structure(
-                rms_frames.as_slice().unwrap(),
-                centroids.as_slice().unwrap(),
-                bandwidths.as_slice().unwrap_or(&[]),
                 s_db.view(),
                 tables.dct_matrix.view(),
                 log_mel.view(),
@@ -708,7 +655,6 @@ pub(crate) fn analyze_signal_inner(
                     crate::structure::LOW_BAND_MAX_HZ,
                 ),
                 &bar_starts.downbeats,
-                &onset_frames,
                 fps,
                 duration_sec,
             ))
@@ -852,13 +798,9 @@ pub(crate) fn analyze_signal_inner(
         chord_change_rate,
         predominant_chord,
         dissonance: dissonance_val,
-        energy,
-        danceability,
         key,
         key_confidence,
         key_camelot,
-        valence,
-        acousticness,
         // Filled below when the similarity embedding is wanted.
         embedding: None,
         aggression_harshness: measured.sharpness_roughness.map(|(sharpness, _)| sharpness),
@@ -875,12 +817,9 @@ pub(crate) fn analyze_signal_inner(
         rhythm_level_one_and_half_ratio,
         rhythm_level_confidence,
         // --- structure ---
-        energy_curve: structure.as_ref().map(|s| s.energy_curve.clone()),
-        energy_curve_hop_sec: structure.as_ref().map(|s| s.energy_curve_hop_sec),
         segments: structure.as_ref().map(|s| s.segments.clone()),
         intro_end_sec: structure.as_ref().map(|s| s.intro_end_sec),
         outro_start_sec: structure.as_ref().map(|s| s.outro_start_sec),
-        energy_level: structure.as_ref().map(|s| s.energy_level),
         // --- silence ---
         leading_silence_sec,
         trailing_silence_sec,
@@ -917,7 +856,7 @@ pub(crate) fn analyze_signal_inner(
 
 /// Drop the spectral summaries the extended pass computed but nobody requested.
 ///
-/// The pass computes all six for its own features (`energy`, `key`, ...);
+/// The pass computes all six for its own features (`key`, `key_candidates`, ...);
 /// only the groups the caller named belong in the result.
 fn suppress_unrequested_spectral_summaries(result: &mut TrackAnalysis, config: &AnalysisConfig) {
     if !config.emits("bandwidth") {

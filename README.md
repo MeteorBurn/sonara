@@ -4,7 +4,7 @@
 
 [Документация на русском: API, модули, алгоритмы и DSP](docs/ru/README.md)
 
-Feature extraction, batch analysis, and built-in perceptual features (energy, danceability, valence, key, chords) for playlist generation and music discovery.
+Feature extraction and batch analysis (tempo, key, chords, timbre, loudness) for playlist generation and music discovery.
 
 > *sonara* — from Latin *sonare*, "to sound, to resonate"
 
@@ -14,7 +14,7 @@ Feature extraction, batch analysis, and built-in perceptual features (energy, da
 python -m pip install https://github.com/MeteorBurn/sonara/releases/download/v0.3.7-bpm-precision-20261005/sonara-0.3.7-cp310-abi3-win_amd64.whl
 ```
 
-One call gets you 30+ features — tempo, key, chords, energy, mood, timbre — in ~11 ms per 10-second track:
+One call gets you 30+ features — tempo, key, chords, loudness, timbre — in ~11 ms per 10-second track:
 
 ```python
 import sonara
@@ -35,10 +35,6 @@ r.print()
 #     Dissonance         0.183
 #
 #   Perceptual
-#     Energy         0.78
-#     Danceability   0.71
-#     Valence        0.42
-#     Acousticness   0.12
 #     Loudness       -9.2 LUFS
 #     Dynamic range  12.4 dB
 ```
@@ -81,7 +77,7 @@ sonara includes a fused analysis pipeline that extracts all features in a single
 | `mode` | Which features are computed | `compact`, `playlist`, `full` | `compact` |
 | `grid_mode` | Which algorithm finds the beat grid | `sonara`, `normal`, `dynamic`, `high_precision`, `high_precision_dynamic`, `high_precision_auto` | `sonara` |
 
-The two are independent: any `mode` goes with any `grid_mode`. `grid_mode` adds no feature; it changes the values of those that rest on the beats: `bpm`, `beats`, downbeats, meter, tempo curve, sections, chords by beat, danceability, mood and the similarity vector. Loudness, spectrum, timbre, key and fingerprint are the same in every `grid_mode`. Results of different grid presets are not comparable, so use one for a whole library; `provenance` records both settings.
+The two are independent: any `mode` goes with any `grid_mode`. `grid_mode` adds no feature; it changes the values of those that rest on the beats: `bpm`, `beats`, downbeats, meter, tempo curve, sections, chords by beat and the similarity vector. Loudness, spectrum, timbre, key and fingerprint are the same in every `grid_mode`. Results of different grid presets are not comparable, so use one for a whole library; `provenance` records both settings.
 
 [Modes](#modes) lists the features, [Grid presets](#grid-presets) the algorithms, their accuracy and limits.
 
@@ -90,7 +86,7 @@ The two are independent: any `mode` goes with any `grid_mode`. `grid_mode` adds 
 | Mode | Features | Time (10s track) | Use case |
 |------|----------|-------------------|----------|
 | **`compact`** | 11 core features | ~3 ms | Fast scanning, metadata |
-| **`playlist`** | 30+ features incl. tonal & perceptual | ~11 ms | Playlist generation, music discovery |
+| **`playlist`** | 30+ features incl. timbre & tonal | ~11 ms | Playlist generation, music discovery |
 | **`full`** | Every feature: playlist + time signature + all opt-in features | ~26 ms | Research, comprehensive analysis |
 
 Passing `features=[...]` replaces the mode: only the listed features are returned (plus the core fields every run reports), and the mode's own set is not added. To get playlist plus one more feature, list the features you want or use `full`.
@@ -142,20 +138,10 @@ r['provenance']             # How the result was produced: {"schema_version",
 
 ### Playlist mode
 
-Everything for playlist generation: spectral features, MFCCs (timbre fingerprint), chroma (harmony), tonal analysis (chords, dissonance), plus perceptual features:
+Everything for playlist generation: spectral features, MFCCs (timbre fingerprint), chroma (harmony), tonal analysis (key, chords, dissonance):
 
 ```python
 r = sonara.analyze_file("track.mp3", mode="playlist")
-
-# Perceptual features (0.0 - 1.0)
-r['energy']           # Perceived intensity (loudness + brightness + activity)
-r['danceability']     # Beat regularity + tempo sweet spot + rhythm
-r['valence']          # Mood (0 = sad/dark, 1 = happy/bright)
-r['acousticness']     # Acoustic vs electronic character (electronic < 0.3, acoustic > 0.6)
-
-# Note: acousticness and danceability absolute scales were recalibrated in 0.2.4
-# (schema v3). Orderings are largely preserved, but consumers with 0.2.2/0.2.3-era
-# numeric cutoffs on these fields must re-derive them.
 
 # Musical key
 r['key']              # e.g. "C major", "A minor"
@@ -227,7 +213,7 @@ r['time_signature_confidence']  # How clear that grouping is (0..1); absent
                                 # under 18 usable beats
 ```
 
-Full mode also computes every opt-in feature: `beatgrid`, `hpss`, `structure`, `embedding`, `aggression`, `fingerprint`, `loudness`, `native_dynamics`, `amplitude_envelope`, `stereo_field`, `silence`, `key_candidates`, `vocalness`, `mood`, `instrumentalness` and `tags`. Their keys are described in the sections below.
+Full mode also computes every opt-in feature: `beatgrid`, `hpss`, `structure`, `embedding`, `aggression`, `fingerprint`, `loudness`, `native_dynamics`, `amplitude_envelope`, `stereo_field`, `silence`, `key_candidates` and `tags`. Their keys are described in the sections below.
 
 `tags` is file-only: it needs the file's metadata, so in full mode it comes only from `analyze_file` / `analyze_batch`. With `analyze_signal` its key is absent and no error is raised.
 
@@ -401,10 +387,10 @@ y_out = y * linear_gain
 Cherry-pick specific features regardless of mode:
 
 ```python
-r = sonara.analyze_file("track.mp3", features=["bpm", "energy", "key", "chords"])
+r = sonara.analyze_file("track.mp3", features=["bpm", "key", "chords", "dissonance"])
 ```
 
-Valid feature names: `bpm`, `beats`, `onsets`, `rms`, `dynamic_range`, `centroid`, `zcr`, `onset_density`, `bandwidth`, `rolloff`, `flatness`, `contrast`, `mfcc`, `chroma`, `spectral_shape`, `spectral_texture`, `mel_bands`, `tuning`, `chords`, `dissonance`, `energy`, `danceability`, `key`, `valence`, `acousticness`, `tempo_curve`, `time_signature`, `rhythm_levels` — plus the **opt-in** features `beatgrid`, `hpss`, `stereo_field`, `structure`, `embedding`, `aggression`, `fingerprint`, `loudness`, `native_dynamics`, `amplitude_envelope`, `silence`, `key_candidates`, `vocalness`, `mood`, `instrumentalness`, `tags`, which the `compact` and `playlist` modes do not compute: use `full` mode or request them explicitly (see their sections below).
+Valid feature names: `bpm`, `beats`, `onsets`, `rms`, `dynamic_range`, `centroid`, `zcr`, `onset_density`, `bandwidth`, `rolloff`, `flatness`, `contrast`, `mfcc`, `chroma`, `spectral_shape`, `spectral_texture`, `mel_bands`, `tuning`, `chords`, `dissonance`, `key`, `tempo_curve`, `time_signature`, `rhythm_levels` — plus the **opt-in** features `beatgrid`, `hpss`, `stereo_field`, `structure`, `embedding`, `aggression`, `fingerprint`, `loudness`, `native_dynamics`, `amplitude_envelope`, `silence`, `key_candidates`, `tags`, which the `compact` and `playlist` modes do not compute: use `full` mode or request them explicitly (see their sections below).
 
 ### Harmonic/percussive balance (opt-in)
 
@@ -555,10 +541,9 @@ Limitations (the sources of every parameter are in
   published reference agrees: De Man et al. give a side/mid ratio of
   0.101 ± 0.049 for finished mixes, a share of about 0.09.
 
-### Structure & energy (opt-in)
+### Structure (opt-in)
 
-Where things happen in a track — a time-resolved energy curve, section
-boundaries, intro/outro, and a coarse 1-10 energy level. This is **opt-in**:
+Where things happen in a track — section boundaries and intro/outro. This is **opt-in**:
 it is *not* part of the `compact` or `playlist` modes and is only computed by
 `full` mode or when you explicitly request `features=["structure"]`, so those
 two pipelines pay nothing for it.
@@ -566,41 +551,23 @@ two pipelines pay nothing for it.
 ```python
 r = sonara.analyze_file("track.mp3", features=["structure"])
 
-r['energy_level']          # Coarse intensity, 1-10 (spread across the range)
-r['energy_curve']          # Per-window perceptual energy, 0-1
-r['energy_curve_hop_sec']  # Seconds between curve samples (map index -> time)
 r['intro_end_sec']         # Where the main part enters, kick and bass in full; 0 without an intro
 r['outro_start_sec']       # Where the main part ends for good; the duration without an outro
 
 for seg in r['segments']:  # Contiguous sections covering the whole track
-    print(f"{seg['start_sec']:6.1f} - {seg['end_sec']:6.1f}s  "
-          f"energy {seg['energy']:.2f}")
+    print(f"{seg['start_sec']:6.1f} - {seg['end_sec']:6.1f}s")
     seg['strength']        # How much the music changes at its start, 0-1, or None
-
-# Map the energy curve to a timeline:
-hop = r['energy_curve_hop_sec']
-times = [i * hop for i in range(len(r['energy_curve']))]
 ```
 
-Example output for a 3:42 electronic track:
+`r.print()` sums it up; example for a 3:42 electronic track:
 
 ```
-Energy level 8/10
 Segments     6
 Intro end    0:18
 Outro start  3:19
-
-  12.4 -  30.1s  energy 0.41   (build)
-  30.1 -  78.6s  energy 0.79   (drop)
-  78.6 - 110.2s  energy 0.55   (breakdown)
- 110.2 - 158.9s  energy 0.81   (drop)
- ...
 ```
 
-**How it works.** The energy curve reuses the per-frame RMS, spectral centroid,
-and bandwidth already computed by the pipeline (1 s windows, ~0.5 s hop) fed
-through the same 0-1 perceptual-energy model. Boundaries are bar starts, the same
-ones `downbeats` reports (the grid is computed for them but returned only with
+**How it works.** Boundaries are bar starts, the same ones `downbeats` reports (the grid is computed for them but returned only with
 `beatgrid`), chosen by the CBM segmentation of Marmoret, Cohen & Bimbot (TISMIR
 2023) with the authors' constants: each bar is one vector of its log mel
 spectrum, a section scores by how similar its bars are to their neighbours up to
@@ -618,7 +585,7 @@ Automix, the code of Zehren et al.) and join the others to the section before
 them. It is a guide, not a rule: one listener heard a change at 9 of 10 such cuts
 and at 2 of 10 weaker ones. With
 fewer than 16 bars the boundaries use classical self-similarity novelty (Foote)
-instead: a per-window timbral descriptor (mean MFCC)
+instead: a per-window timbral descriptor (mean MFCC, 1 s windows, ~0.5 s hop)
 builds a cosine self-similarity matrix, a Gaussian-tapered checkerboard kernel
 is slid down its diagonal to produce a novelty curve, and adaptive peak-picking
 (min 8 s spacing) yields the cuts.
@@ -632,9 +599,7 @@ the file, so silence at the edges is part of the intro or outro (the opt-in
 `silence` feature measures it). It is an estimate for electronic music: against
 Rekordbox on 352 club tracks kept for this check the entry was right to a bar on
 43% and the end on 41%. On a track with the full beat from the first second it can name a later
-return of the bass. `energy_level` stretches the observed
-0.25-0.60 mean-energy band (measured over a large commercial library) across 1-10 so real music spreads out instead of
-clustering at 5-6.
+return of the bass.
 
 ### Opt-in extras
 
@@ -674,55 +639,6 @@ r['key_candidates']
 
 `score` is the Pearson correlation against each key profile, clamped to `[0, 1]`
 and in descending order; `camelot` is the Camelot-wheel code for harmonic mixing.
-
-#### Vocal presence — `features=["vocalness"]`
-
-A single **heuristic v2** score in `[0, 1]` for the prominence of vocal/broadband
-energy — **changed semantics in 0.2.4** (the old v1 heuristic inverted on real
-music, scoring distorted vocals low and solo instruments high). This is a rough
-indicator, **not** a trained classifier.
-
-```python
-r = sonara.analyze_file("track.mp3", features=["vocalness"])
-r['vocalness']   # e.g. 0.72
-```
-
-It measures how much energy fills the ~0.8–5.6 kHz **spectral valleys** (low
-mid-band peak-to-valley contrast → high vocalness): voice and broadband/screamed
-vocals fill the valleys, while clean solo pitched instruments leave them deep. It
-therefore rises **harsh > clean > instrumental** (screamed metal ≈ 1.0, clean
-singing mid, solo sax/flute/violin low). Known ambiguous cases: sparse
-voice+piano ballads read mid-low, and a voice-mimicking solo violin reads
-borderline. Treat it as a soft hint.
-
-#### Mood — `features=["mood"]`
-
-Four rough mood affinities in `[0, 1]` — `mood_happy`, `mood_aggressive`,
-`mood_relaxed`, `mood_sad` — all populated together. These are **heuristic v1,
-not an ML classifier**: weighted blends of scalars the pipeline already computed
-(musical mode, tempo, brightness, energy, rhythmic density, dissonance,
-dynamics), in the same spirit as `valence`/`acousticness`. The four are
-correlated (a happy track tends to be un-sad) but are **not** constrained to sum
-to 1. Treat them as coarse tags, not ground truth.
-
-```python
-r = sonara.analyze_file("track.mp3", features=["mood"])
-r['mood_happy'], r['mood_aggressive'], r['mood_relaxed'], r['mood_sad']
-# e.g. (0.71, 0.30, 0.55, 0.12)
-```
-
-#### Instrumentalness — `features=["instrumentalness"]`
-
-A single **heuristic** score in `[0, 1]`, the inverse of the vocalness heuristic
-(`1 - vocalness`, clamped): higher means less vocal-like / more instrumental.
-**Heuristic v2, not an ML classifier** — **changed semantics in 0.2.4** (now
-contrast-based, tracking `vocalness`); a soft hint, not a trained speech/vocal
-detector.
-
-```python
-r = sonara.analyze_file("track.mp3", features=["instrumentalness"])
-r['instrumentalness']   # e.g. 0.28
-```
 
 #### File metadata tags — `features=["tags"]`
 
@@ -771,9 +687,9 @@ for r in results:
     if r.failed:            # a file that could not be decoded/read
         print(f"SKIP [{r['error_kind']}] {r['path']}: {r['error']}")
         continue
-    print(f"{r['bpm']:5.0f} BPM | {r['energy']:.2f} energy | "
+    print(f"{r['bpm']:5.0f} BPM | {r['loudness_lufs']:5.1f} LUFS | "
           f"{r['key']:>10} | {r['predominant_chord']:>4} | "
-          f"{r['dissonance']:.3f} diss | {r['valence']:.2f} valence")
+          f"{r['dissonance']:.3f} diss")
 ```
 
 **Per-file error handling.** `analyze_batch` never raises on a single bad file —
@@ -793,7 +709,7 @@ raise `ValueError`: an unknown `mode` or feature name, or `bpm_min` without
 `sonara.augment_analysis` recomputes named features onto a **copy** of a cached
 result — a `TrackAnalysis`, or the same dict shape loaded back from JSON —
 without re-running the whole pipeline. Features whose inputs are already on the
-record (most scalar features, and the similarity embedding) are recomputed
+record (`onset_density`, `key`, `key_candidates` and the similarity embedding) are recomputed
 **decode-free** from the cached fields alone; anything that genuinely needs the
 waveform again is computed from `audio_path` in one targeted re-analysis at the
 record's own `provenance["sample_rate"]`. The input is never mutated, fields you
@@ -804,10 +720,10 @@ did not ask about are never cleared, and unknown feature names raise
 import json, sonara
 
 cached = json.load(open("track.json"))            # a stored analyze_* result
-r = sonara.augment_analysis(cached, ["mood"])     # decode-free from cached fields
+r = sonara.augment_analysis(cached, ["key_candidates"])  # decode-free from cached fields
 r = sonara.augment_analysis(cached, ["aggression"], audio_path="track.mp3")
 
-sonara.can_augment(cached, "mood")            # True → decode-free on this record
+sonara.can_augment(cached, "key_candidates")  # True → decode-free on this record
 sonara.augment_blocker(cached, "aggression")  # e.g. "needs audio (...)" — or None
 ```
 
@@ -825,9 +741,8 @@ record.
 written with schema 7 or earlier (`schema version mismatch`). A schema-7
 record's stored chords, `loudness_lufs`, `replaygain_db` and the two
 `embedding` dimensions built from them differ from a fresh run, and on a track
-with silence or a fade so do `spectral_flatness_*`, `spectral_contrast_*`,
-`acousticness`, `vocalness` and the `embedding` dimensions built
-from the two spectral fields; `tempo_curve`, `tempo_variability`,
+with silence or a fade so do `spectral_flatness_*`, `spectral_contrast_*`
+and the `embedding` dimensions built from the two spectral fields; `tempo_curve`, `tempo_variability`,
 `grid_stability`, `time_signature`, `bpm_confidence` and the scores in
 `bpm_candidates` differ too; a schema-6 record (0.3.6 or the
 `v0.3.7-meteorburn.1` wheel) also differs in `bpm`, `beats` and `downbeats`.
@@ -895,7 +810,7 @@ first (e.g. by rounded `duration_sec`) and only fingerprint-match within a bucke
 
 ## Similarity & embeddings
 
-sonara can produce a fixed-length **similarity vector** (a hand-crafted, 48-dimension embedding) for nearest-neighbor search over a music library — no ML dependency. It is assembled from features the pipeline already computes (MFCC timbre, chroma harmony, spectral shape, rhythm, dynamics, and tonal descriptors), each with **fixed, documented normalization** so vectors are comparable across tracks, machines, and library runs, provided the tracks were analysed at the same sample rate and with the same `bpm_min` / `bpm_max` range.
+sonara can produce a fixed-length **similarity vector** (a hand-crafted, 48-dimension embedding) for nearest-neighbor search over a music library — no ML dependency. It is assembled from features the pipeline already computes (MFCC timbre, chroma harmony, spectral shape, rhythm, dynamics, and tonal descriptors), each with **fixed, documented normalization** so vectors are comparable across tracks, machines, and library runs, provided the tracks were analysed at the same sample rate and with the same `bpm_min` / `bpm_max` range. Places 37, 46 and 47 of the 48 (counted from 0) are free: they hold 0.5 for every track and weigh nothing in the comparison.
 
 The vector is **opt-in** — the `compact` and `playlist` modes do not produce it; `full` mode does. Request it explicitly with `features=["embedding"]` (this also pulls in the playlist-level features it is built from):
 
@@ -920,7 +835,7 @@ sonara.similarity(a["embedding"], b["embedding"])  # raw vectors also work
 `similarity` (and the lower-level `embedding_distance`) take a `profile=`
 keyword selecting the comparison-time weight table: `"default"` is the
 historical balanced metric, `"timbre"` makes spectral texture dominate and
-demotes tempo/energy, so neighbors share *sonic style* rather than pace.
+demotes tempo, so neighbors share *sonic style* rather than pace.
 Profiles are applied at distance time and never change the stored vector — the
 same persisted embeddings work with every profile. Unknown profile names raise
 `ValueError`. `sonara.SIMILARITY_PROFILES` maps each profile name to its
@@ -959,24 +874,17 @@ The metric is a **weighted, normalized Euclidean distance** (not cosine): all di
 
 ## Aggression components (opt-in)
 
-Four components, measured from the signal with fixed formulas: two in `[0, 1]`
-and two in the units of a hearing model. They are **opt-in**: computed by `full` mode or an explicit request, not by `compact`
+Two components, measured from the signal in the units of a hearing model. They are
+**opt-in**: computed by `full` mode or an explicit request, not by `compact`
 or `playlist`.
 
 ```python
 r = sonara.analyze_file("track.mp3", features=["aggression"])
 
-r["aggression_forcefulness"]  # low crest factor, dense and strong onsets
-r["aggression_harshness"]     # sharpness, acum (DIN 45692)
-r["aggression_tension"]       # roughness, asper (ECMA-418-2)
-r["aggression_rhythm"]        # onset density, danceability, even beat spacing
+r["aggression_harshness"]  # sharpness, acum (DIN 45692)
+r["aggression_tension"]    # roughness, asper (ECMA-418-2)
 ```
 
-- **`aggression_forcefulness`** — the mean of three terms, each clamped to
-  `[0, 1]`: `1 - crest / 20`, where `crest` is the median per-frame crest factor
-  in dB; the number of strong onset frames per second divided by 15; and the
-  median onset strength divided by 2. The onset strength is divided by its 90th
-  percentile first.
 - **`aggression_harshness`** — the sharpness of the sound in acum, by the
   stationary method of DIN 45692 over the Zwicker loudness of ISO 532-1: how far
   the loudness lies towards high frequencies. 1 acum is a narrow noise at 1 kHz.
@@ -985,24 +893,15 @@ r["aggression_rhythm"]        # onset density, danceability, even beat spacing
   ECMA-418-2:2025: fast beating of the level, about 20 to 300 times a second.
   1 asper is a 1 kHz tone at 60 dB fully modulated at 70 Hz. It has no upper
   limit; the same clips read 0.1 to 0.8.
-- **`aggression_rhythm`** — the mean of `onset_density` divided by 12, the
-  danceability, and the evenness of the beat intervals (one minus their
-  coefficient of variation), each clamped to `[0, 1]`.
 
 Harshness and tension describe the sound, not the emotion: neither was tested
 against listeners' ratings of aggression or musical tension. They are measured on
-the mono mix at the input's own rate, whatever the analysis rate. The hearing
-models need a playback level, which a file does not have: every mix is played at
+the mono mix at the input's own rate, whatever the analysis rate and the tempo
+range. The hearing models need a playback level, which a file does not have: every mix is played at
 73 dB SPL, the level of one loudspeaker at -23 LUFS in EBU Tech 3343, so a louder
 master does not change them. Both are 0 for silence and for less than 400 ms.
 Against the open-source library `phonometry` 4.1.0 the 60 clips differ by at most
 3.4 % in harshness (half of them under 0.03 %) and 1.2 % in tension.
-
-Forcefulness and rhythm are measured at 22 050 Hz. At another analysis rate the
-audio is resampled to 22 050 Hz for them alone; every other field stays at the
-rate of the call. A tempo range (`bpm_min` / `bpm_max`) does not change any of
-the four. The danceability the rhythm reads is not added to the result unless
-requested.
 
 ## Tonal Analysis
 
@@ -1141,7 +1040,7 @@ sonara provides 100+ audio analysis functions:
 
 **Sequence Analysis:** `dtw`, `rqa`, `viterbi`, `viterbi_discriminative`, `viterbi_binary`, `recurrence_matrix`, `cross_similarity`, `path_enhance`
 
-**Perceptual:** `energy`, `danceability`, `detect_key`, `valence`, `acousticness`
+**Perceptual:** `detect_key`
 
 **Conversions (50+):** `hz_to_mel`, `mel_to_hz`, `hz_to_midi`, `midi_to_hz`, `note_to_hz`, `note_to_midi`, `hz_to_note`, `hz_to_octs`, `hz_to_svara_h`, `hz_to_svara_c`, `hz_to_fjs`, `fft_frequencies`, `mel_frequencies`, `cqt_frequencies`, `frames_to_time`, `time_to_frames`, frequency weighting (A/B/C/D/Z), notation helpers, and more
 
@@ -1153,7 +1052,7 @@ sonara provides 100+ audio analysis functions:
 
 sonara is a two-crate Rust workspace:
 
-- **`sonara`** — Pure Rust core library (~44,000 LOC)
+- **`sonara`** — Pure Rust core library (~43,000 LOC)
 - **`sonara-python`** — PyO3 bindings (~1,200 LOC)
 
 ```text
@@ -1168,8 +1067,7 @@ sonara/src/
     frame_pass.rs — Per-frame loop of the fused pass
     pipeline.rs   — Track-level values and assembly of the result
     augment.rs    — Recomputing features onto a stored record
-  perceptual.rs   — Energy, danceability, key detection, valence, acousticness
-  mood.rs         — Mood heuristics (happy / aggressive / relaxed / sad)
+  perceptual.rs   — Key detection, key candidates, Camelot codes
   native_dynamics.rs — EBU R128 loudness, sample peak, crest factor, peak envelope
   loudness_ext.rs — True peak (dBTP), ReplayGain
   tonal.rs        — HPCP, chord detection, dissonance (Sethares 1998)
@@ -1181,10 +1079,9 @@ sonara/src/
   decompose.rs    — HPSS, NMF
   effects.rs      — Time stretch, pitch shift, trim, split
   segment.rs      — Recurrence matrix, cross-similarity, path enhancement
-  structure.rs    — Energy curve, sections on bars (CBM; Foote novelty as fallback), intro/outro
+  structure.rs    — Sections on bars (CBM; Foote novelty as fallback), intro/outro
   similarity.rs   — 48-dim similarity embedding + calibrated distance
   fingerprint.rs  — Gain-invariant acoustic fingerprint for duplicate detection
-  vocal.rs        — Vocalness: the contrast-based formula in use, and the legacy v1 heuristic
   sequence.rs     — DTW, RQA, Viterbi, transition matrices
   core/
     audio.rs      — Audio module: description and public names

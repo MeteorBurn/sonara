@@ -16,8 +16,7 @@ pub enum AnalysisMode {
     #[default]
     Compact,
     /// All features for playlist generation: adds spectral bandwidth/rolloff/
-    /// flatness/contrast, MFCCs, chroma, plus perceptual features (energy,
-    /// danceability, key, valence, acousticness). (~11ms per 10s track)
+    /// flatness/contrast, MFCCs, chroma and key. (~11ms per 10s track)
     Playlist,
     /// Every feature: Playlist plus the expensive rhythm analysis
     /// (tempo_curve, time_signature) and all opt-in features.
@@ -92,15 +91,12 @@ pub(crate) const EMBEDDING_EVIDENCE: &[&str] = &[
     "spectral_flatness_mean",
     "bpm",
     "onset_density",
-    "danceability",
     "beats",
     "loudness_lufs",
     "dynamic_range_db",
     "dissonance",
     "chord_change_rate",
     "key",
-    "energy",
-    "valence",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,49 +163,7 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     feature("tuning", false, false, false, C, &[]),
     feature("chords", true, false, false, C, &[]),
     feature("dissonance", true, false, false, C, &[]),
-    feature(
-        "energy",
-        true,
-        false,
-        false,
-        S,
-        &[
-            "rms_mean",
-            "spectral_centroid_mean",
-            "onset_density",
-            "spectral_bandwidth_mean",
-        ],
-    ),
-    feature(
-        "danceability",
-        true,
-        false,
-        false,
-        S,
-        &["bpm", "beats", "onset_density"],
-    ),
     feature("key", true, false, false, S, &["chroma_mean"]),
-    feature(
-        "valence",
-        true,
-        false,
-        false,
-        S,
-        &["chroma_mean", "bpm", "spectral_centroid_mean"],
-    ),
-    feature(
-        "acousticness",
-        true,
-        false,
-        false,
-        S,
-        &[
-            "spectral_flatness_mean",
-            "spectral_rolloff_mean",
-            "spectral_centroid_mean",
-            "onset_density",
-        ],
-    ),
     // Reads the beats' sub-frame positions, which a record does not keep.
     feature("tempo_curve", true, false, true, C, &[]),
     feature("time_signature", true, false, true, C, &[]),
@@ -234,6 +188,33 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     feature("key_candidates", true, true, false, S, &["chroma_mean"]),
     feature("tags", false, true, false, A, &[]),
 ];
+
+// Removed, waiting for a verified formula
+//
+// The old code is in commit 2c2efc9. A descriptor returns as a registry row only
+// with a formula from a standard or a publication, or with the owner's own labels.
+//
+// - energy, energy_level, energy_curve, energy_curve_hop_sec, segments[].energy:
+//   how intense the track or its part feels. RMS, centroid, onset density, bandwidth
+//   through a sigmoid. 3 dB quieter moved energy_level on 88 % of 60 tracks; the curve
+//   agreed with a third-party energy rating no better than plain loudness (0.443
+//   against 0.431, inside a track). Needs the owner's ratings. Was embedding place 46.
+// - danceability: how much the track makes one dance. From beat regularity,
+//   closeness to 120 BPM and onset density. Published work found that similar
+//   signal features explain about 5 % of the wish to dance. Was embedding place 37.
+// - valence, mood_happy, mood_sad: musical positivity or sadness. From mode, tempo
+//   and brightness (the moods also from danceability or energy). The mode alone
+//   explained 72-92 % of their spread. valence was embedding place 47.
+// - mood_aggressive, mood_relaxed: how aggressive or relaxed the track feels.
+//   Weighted sums built on energy, which has no verified formula itself.
+// - acousticness: acoustic rather than electronic sound. From flatness, rolloff,
+//   centroid and onset density. No verified formula found.
+// - vocalness, instrumentalness (1 - vocalness): presence of voice. From mid-band
+//   spectral contrast. Exactly 1.0 on 49 % of 8056 tracks.
+// - aggression_forcefulness: punch and pressure. From crest factor, onset density
+//   and onset strength, equal weights without a source; quality never tested.
+// - aggression_rhythm: rhythmic drive. From onset density, danceability and grid
+//   regularity, equal weights without a source; quality never tested.
 
 pub(crate) fn feature_spec(name: &str) -> Option<&'static FeatureSpec> {
     FEATURE_REGISTRY
@@ -332,10 +313,7 @@ pub(crate) const EMBEDDING_COMPONENTS: &[&str] = &[
     "contrast",
     "mfcc",
     "chroma",
-    "energy",
-    "danceability",
     "key",
-    "valence",
     "dissonance",
     "chords",
 ];
@@ -372,11 +350,7 @@ mod tests {
             "tuning",
             "chords",
             "dissonance",
-            "energy",
-            "danceability",
             "key",
-            "valence",
-            "acousticness",
             "tempo_curve",
             "time_signature",
             "beatgrid",
@@ -414,7 +388,7 @@ mod tests {
 
         let mixed = AnalysisConfig {
             features: Some(
-                ["KeY", "EnErGy"]
+                ["KeY", "ChRoMa"]
                     .iter()
                     .map(|name| name.to_string())
                     .collect(),
@@ -423,10 +397,10 @@ mod tests {
         };
         mixed.validate_features().unwrap();
         assert!(mixed.wants("key"));
-        assert!(mixed.wants("energy"));
+        assert!(mixed.wants("chroma"));
         assert_eq!(
             mixed.requested_feature_names().as_deref(),
-            Some(&["energy".to_string(), "key".to_string()][..])
+            Some(&["chroma".to_string(), "key".to_string()][..])
         );
 
         // The dependency map is the same registry viewed through another lens:
@@ -458,7 +432,7 @@ mod tests {
         assert_eq!(class_of("silence"), DependencyClass::FrameCurves);
         assert_eq!(class_of("structure"), DependencyClass::FrameCurves);
         assert_eq!(class_of("key"), DependencyClass::Scalars);
-        assert_eq!(class_of("energy"), DependencyClass::Scalars);
+        assert_eq!(class_of("onset_density"), DependencyClass::Scalars);
         assert_eq!(class_of("key_candidates"), DependencyClass::Scalars);
         assert_eq!(class_of("embedding"), DependencyClass::Embedding);
         assert_eq!(class_of("aggression"), DependencyClass::Audio);
@@ -475,7 +449,7 @@ mod tests {
                 && !dep_of("rhythm_levels").needs_extended
                 && !dep_of("rhythm_levels").full_only
         );
-        assert!(!dep_of("energy").opt_in_only);
+        assert!(!dep_of("key").opt_in_only);
         assert!(dep_of("tempo_curve").full_only);
         assert!(!dep_of("key").full_only);
         assert!(dep_of("embedding").needs_extended && dep_of("embedding").opt_in_only);
@@ -498,7 +472,6 @@ mod tests {
             "beats",
             "onset_frames",
             "onset_density",
-            "rms_mean",
             "dynamic_range_db",
             "loudness_lufs",
             "spectral_centroid_mean",
@@ -511,9 +484,6 @@ mod tests {
             "dissonance",
             "chord_change_rate",
             "key",
-            "energy",
-            "danceability",
-            "valence",
         ]
         .into_iter()
         .collect();

@@ -157,7 +157,7 @@ def _crafted_pair():
     default and timbre weightings cannot agree on the distance."""
     a = [0.5] * sonara.EMBEDDING_DIM
     b = list(a)
-    for i in (35, 39, 40, 46, 47):  # bpm_fold, lufs, dynamic_range, energy, valence
+    for i in (35, 39, 40):  # bpm_fold, lufs, dynamic_range
         b[i] = 0.9
     for i in range(13):  # MFCC block
         b[i] = 0.62

@@ -196,7 +196,7 @@ def similarity(a, b, *, profile="default"):
 
     ``profile`` selects the distance-time weight table: ``"default"`` (the
     historical balanced metric) or ``"timbre"`` (spectral texture dominates;
-    tempo/energy demoted, so neighbors share sonic style). Profiles never
+    tempo demoted, so neighbors share sonic style). Profiles never
     change the stored vector — see ``sonara.SIMILARITY_PROFILES`` for the
     name → weight-table-version map. Unknown names raise ``ValueError``.
 

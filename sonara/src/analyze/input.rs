@@ -307,7 +307,7 @@ mod tests {
         // Compact: no extended features
         assert!(result.spectral_bandwidth_mean.is_none());
         assert!(result.mfcc_mean.is_none());
-        assert!(result.energy.is_none());
+        assert!(result.key.is_none());
     }
 
     #[test]
@@ -374,7 +374,7 @@ mod tests {
             result.mfcc_mean.is_none(),
             "tags must not enable extended features"
         );
-        assert!(result.energy.is_none());
+        assert!(result.key.is_none());
         assert!(result.chroma_mean.is_none());
     }
 
@@ -429,10 +429,7 @@ mod tests {
         assert!(result.mfcc_mean.is_none());
         assert!(result.chroma_mean.is_none());
         assert!(result.spectral_contrast_mean.is_none());
-        assert!(result.energy.is_none());
-        assert!(result.danceability.is_none());
         assert!(result.key.is_none());
-        assert!(result.valence.is_none());
         assert!(result.dissonance.is_none());
         assert!(result.chord_sequence.is_none());
 
