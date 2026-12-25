@@ -49,6 +49,7 @@ flowchart TD
     decode -. "tags" .-> result
     result -. "stored record" .-> augment["Augment"]
     augment --> result
+    augment -. "not enough stored" .-> decode
 ```
 
 1. **Decode** (`core/audio/decode.rs`). A `.wav` file goes to `hound` first and to Symphonia if `hound`
@@ -190,6 +191,33 @@ only to serve them is dropped: `key` needs the chroma, but the result has no `ch
 
 The registry does not describe dependencies between features during a fresh run. Those are in
 `pipeline.rs`: `structure`, for example, makes it find the bars and the meter, without returning them.
+
+This is what a change to the tempo or the beats reaches:
+
+```mermaid
+flowchart TD
+    mel["Mel spectrogram"] --> envelopes["Onset envelopes"]
+    envelopes --> beats["bpm, beats"]
+    preset["Grid preset"] -. "replaces" .-> beats
+    beats --> curve["tempo_curve"]
+    beats --> levels["rhythm_levels"]
+    envelopes --> levels
+    signal["Mono signal"] --> meter["Meter: time_signature"]
+    beats --> meter
+    beats --> chords["chords"]
+    hpcp["Pitch-class profile"] --> chords
+    beats --> bars["Bar starts: beatgrid"]
+    meter --> bars
+    mel --> bars
+    chroma["Chroma"] --> bars
+    bars --> structure["structure"]
+    mel --> structure
+```
+
+The similarity vector is left out: it reads `bpm`, `beats`, the rate of chord changes and most of the
+spectral and tonal values. `grid_stability` always describes the beats of Sonara's own tracker, also under
+another preset.
+
 The dependency columns answer another question, whether a stored record is enough:
 
 | Class | Recomputed from |
@@ -216,6 +244,7 @@ version concerns one record. The timbre weights of the similarity have a version
 `SIMILARITY_PROFILE_TIMBRE_VERSION`. They are applied when two vectors are compared, so a stored vector
 does not depend on them.
 
-An added field does not change the schema version. A record can therefore have the current schema and
-still lack a feature; check for the feature itself. `augment_analysis` refuses a record with another
-schema version. The full rules are in the [consumer contract](consumer-contract.md#versioning).
+An added field does not change the schema version. A record can therefore have the current schema
+and still lack a feature; [Per-feature freshness](consumer-contract.md#per-feature-freshness) says
+how to tell. `augment_analysis` refuses a record with another schema version. The full rules are in
+the [consumer contract](consumer-contract.md#versioning).

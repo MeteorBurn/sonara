@@ -315,7 +315,9 @@ with clamping, and `tanh(c, s)` is `0.5 + 0.5 * tanh((x - c) / s)`.
 | 45 | mode: major 1, minor 0 | none | 0.5 | 0.3 |
 | 46, 47 | unused | constant 0.5 | 0 | 0 |
 
-The circle of fifths puts C next to G and F, so related keys are close.
+The circle of fifths puts C next to G and F, so keys a fifth apart in the same mode are close. Relative
+keys are not: the circle uses the tonic alone, and the mode is a separate place. In the `default` profile
+C major is as far from A minor as from F# major.
 
 The tempo window spans more than one octave. Tempos inside it are not folded together: 75 and 150 BPM
 read as different. The value also jumps at the edge, so 179 and 180 BPM are far apart.
@@ -461,6 +463,7 @@ effect. A low input rate does: content above half that rate is missing, so sharp
 2. Compute the specific loudness along the Bark scale with the Zwicker method of ISO 532-1.
 3. Take the centre of gravity of that loudness. Above 15.8 Bark an extra weight,
    `0.15 * exp(0.42 * (z - 15.8)) + 0.85`, emphasises high frequencies.
+4. Multiply by 0.108, the constant that makes the reference sound read 1 acum.
 
 A higher value means the loudness lies further towards high frequencies. It is one value from the
 average spectrum of the track, so loud passages dominate and changes over time are not visible. The
@@ -479,8 +482,9 @@ Roughness is the sensation of fast level fluctuation.
 4. Drop the first 16 values (0.32 s), while the filters settle, and take the 90th percentile.
 
 The result describes the rough parts of the track, not its average. The optional entropy weighting of
-the standard is not applied. The ear and auditory filters are applied in the frequency domain, for
-speed.
+the standard is not applied. Two steps differ from it, for speed: the ear and auditory filters are
+applied in the frequency domain, and the RMS of a band stands for the RMS of its half-wave rectified
+form, which is the same for a symmetric waveform.
 
 **No abstention.** Both fields are 0, not `None`, when the mono mix has no integrated loudness: silence,
 less than 400 ms, or a level below -70 LUFS. Two channels that cancel in the mix also give 0, although
@@ -494,6 +498,7 @@ less than 400 ms, or a level below -70 LUFS. Two channels that cancel in the mix
   aggression components have no meaning there.
 - **Stereo field:** correlation is +1 for identical channels and for plain panning (`R = a * L`) alike.
   The side share shows the difference.
+- **Stereo field and codecs:** lossy coding with joint stereo can change the side signal slightly.
 - **Section boundaries** follow the bars. If the tempo, the meter or the first beat of the bar is
   wrong, they are wrong too. See the [limits of the beat grid](rhythm.md#limits).
 - **Pop music:** sections and `strength` are weaker there than on electronic music with a steady beat.

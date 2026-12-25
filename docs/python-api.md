@@ -93,7 +93,7 @@ the analysis rate.
 
 | Measured on | What |
 |---|---|
-| Native channels at the native rate | `loudness_lufs` and the features `loudness`, `native_dynamics`, `amplitude_envelope`, `stereo_field`; the beat grid of every [grid preset](#grid-presets) except `"sonara"` |
+| Native channels at the native rate | `loudness_lufs` (from 7 channels up, the mono mix) and the features `loudness`, `native_dynamics`, `amplitude_envelope`, `stereo_field`; the beat grid of every [grid preset](#grid-presets) except `"sonara"` |
 | Mono mix at the native rate | `aggression` |
 | Mono mix at the analysis rate | Everything else |
 
@@ -214,6 +214,8 @@ What the range changes:
 - `bpm_raw` keeps the tempo before folding, and `bpm_candidates` are not folded.
 - The range takes no part in finding the tempo. It cannot repair an estimate that is wrong by another
   ratio than 2.
+- Sonara's own tracker reports 30 to 320 BPM. With a range outside these limits it returns the nearest
+  limit, which is neither in the range nor an octave of `bpm_raw`.
 - In a range of just one octave, `bpm` can end up slightly below `bpm_min`, because the octave above it
   would exceed `bpm_max`.
 
@@ -317,6 +319,9 @@ file is not always `"decode"`. A file whose container is not recognized is usual
 but `"io"` when the reader runs into its end while looking for a header. A broken `.wav` is usually
 `"decode"`.
 
+A partly damaged compressed file can also succeed without a sign of it: packets that cannot be decoded are
+skipped, the audio after them moves forward, and `duration_sec` is shorter than the file.
+
 A wrong setting (`mode`, `grid_mode`, a feature name, the tempo range) applies to all files. It raises
 `ValueError` before any file is read.
 
@@ -395,7 +400,10 @@ How the record changes:
 - **Keys that are not result keys are dropped**, including the `path` that `analyze_batch` adds. Copy your
   own keys over afterwards.
 
-The function does not check that `audio_path` is the recording the record came from.
+The function does not check that `audio_path` is the recording the record came from. Nor does it
+notice that a basic value such as `bpm`, `beats` or `loudness_lufs` is missing: it reads 0 or an empty list
+instead, and `can_augment` still returns `True`. Store all the
+[always present keys](result-fields.md#always-present) with every record.
 
 These cases raise `ValueError`: an unknown feature, a feature that needs audio without `audio_path` (the
 message names each one and why), a record without `provenance["schema_version"]`, another schema version, a
@@ -513,7 +521,7 @@ pitch shifting, dynamic time warping and tempograms, for example, are only in th
 | `tone(frequency, *, sr=22050, length=22050)` | Sine wave; `length` in samples | `(length,)` |
 | `chirp(*, fmin, fmax, sr=22050, length=22050)` | Sine wave with a linear sweep | `(length,)` |
 | `clicks(*, times, sr=22050, length=22050, click_freq=1000.0, click_duration=0.1)` | Short sine bursts at the given times in seconds | `(length,)` |
-| `autocorrelate(y, *, max_size=None)` | Autocorrelation, not normalized, for lags below `max_size` | 1-D array |
+| `autocorrelate(y, *, max_size=None)` | Autocorrelation for lags below `max_size`: the lagged sums divided by the FFT size, `2 * len(y)` rounded up to a power of two | 1-D array |
 | `lpc(y, *, order)` | Linear prediction coefficients (Levinson-Durbin on the autocorrelation); the first is 1 | `(order + 1,)` |
 | `zero_crossings(y, *, threshold=0.0)` | Mark samples where the sign changes. Values up to `threshold` count as zero | bool, `(samples,)` |
 | `mu_compress(x, *, mu=255.0)` | Mu-law compression, without quantization | 1-D array |
@@ -621,7 +629,7 @@ Only in `sonara.feature`:
 
 | Function | Purpose | Returns |
 |---|---|---|
-| `hpcp(power_spec, freqs, *, n_harmonics=4, min_freq=40.0, max_freq=5000.0, peak_threshold=0.0, max_peaks=50)` | Pitch class profile from spectral peaks | `(12, frames)`, each frame sums to 1 |
+| `hpcp(power_spec, freqs, *, n_harmonics=4, min_freq=40.0, max_freq=5000.0, peak_threshold=0.0, max_peaks=50)` | Pitch class profile from spectral peaks | `(12, frames)`, each frame sums to 1, or to 0 without a peak |
 | `chords_from_beats(hpcp, beats)` | One chord per segment between beat frames, including the parts before the first and after the last beat | List of labels |
 | `chords_from_frames(hpcp, *, segment_frames=10)` | One chord per block of frames. Digital silence is labeled `"N"` | List of labels |
 | `chord_descriptors(chords, duration_sec)` | Summary of a chord list | Dict: `predominant_chord`, `chord_change_rate` (per second), `n_unique` |
@@ -670,7 +678,7 @@ Lists in, lists out. Indices are whole and not negative.
 | `samples_to_frames(samples, *, hop_length=512)` | Sample to frame index, rounded down | List of int |
 | `samples_to_time(samples, *, sr=22050.0)` | Sample index to seconds | List of float |
 | `time_to_frames(times, *, sr=22050.0, hop_length=512)` | Seconds to frame, rounded down. A time from `frames_to_time` can come back one frame lower | List of int |
-| `time_to_samples(times, *, sr=22050.0)` | Seconds to sample index, rounded down | List of int |
+| `time_to_samples(times, *, sr=22050.0)` | Seconds to sample index, rounded to the nearest | List of int |
 | `blocks_to_frames(blocks, *, block_length, hop_length=512)` | Block to frame index. In the three block functions `block_length` is in samples, in `stream_with_resample` in frames | List of int |
 | `blocks_to_samples(blocks, *, block_length)` | Block to sample index | List of int |
 | `blocks_to_time(blocks, *, block_length, sr=22050.0)` | Block index to seconds | List of float |
@@ -739,7 +747,7 @@ two possible names always gets the same one.
 | `fifths_to_note(fifths)` | Note after that many fifths up from C, written with sharps: -2 is `"A#"` | str |
 | `hz_to_fjs(freq, *, ref_freq=261.63)` | Interval above `ref_freq`, folded into an octave, by name: `"P5"`, `"m3"`. An interval outside its table of 12 is returned as the ratio in digits. Not full FJS notation | str |
 | `interval_to_fjs(interval)` | The same for a ratio, with a table of 7 names and no minor intervals | str |
-| `interval_frequencies(n_bins, *, fmin=32.7, intervals, bins_per_octave=12)` | Frequencies from a list of ratios, repeated in each octave | `(n_bins,)`, Hz |
+| `interval_frequencies(n_bins, *, fmin=32.7, intervals, bins_per_octave=12)` | Frequencies from a list of ratios, repeated in each octave. Set `bins_per_octave` to the number of ratios: missing steps are filled with the ratio 1 | `(n_bins,)`, Hz |
 | `pythagorean_intervals(*, bins_per_octave=12)` | Ratios from stacked fifths, sorted | `(bins_per_octave,)` |
 | `plimit_intervals(*, p=5, bins_per_octave=12)` | The smallest ratios above 1 built from primes up to `p`. For `p` of 5 and above they crowd just above 1 and do not form a scale over the octave; primes above 5 are not used | At most `(bins_per_octave,)` |
 

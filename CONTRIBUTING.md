@@ -182,6 +182,7 @@ A field that is added, renamed or removed has to be changed in all of these plac
 | `sonara/tests`, `sonara/benches`, `sonara/examples`, `tests/python` | code that uses the field |
 | `dev-docs/bench/scripts/bpm-grid/` | code that uses the field |
 | `docs/` | [the field reference](docs/result-fields.md), the method page, the feature table in [the Python API](docs/python-api.md#modes), and the [consumer contract](docs/consumer-contract.md) |
+| `docs/architecture.md` | the module map if a file was added, moved or removed; the diagram of what depends on the beats |
 | `README.md`, `CHANGELOG.md` | where they mention the field; an entry for the change |
 
 A feature that needs a spectrum joins the existing frame pass. Expensive features are opt-in: they run in

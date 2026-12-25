@@ -17,32 +17,34 @@ in the method pages linked from each section.
 Only four keys can be `None`: `tuning_offset_cents`, `four_bar_starts`, `rhythm_level_double_ratio` and
 `rhythm_level_one_and_half_ratio`. The `strength` inside a `segments` entry can be `None` too.
 
-A missing key does not by itself say whether the feature ran. Look at the request in `provenance`: the
-feature is listed in `requested_features`, or there is no such list and `mode` includes the feature.
+A missing key does not by itself say whether the feature ran.
+[Per-feature freshness](consumer-contract.md#per-feature-freshness) lists the key that tells, or where to
+look in `provenance`.
 
 Many values fall back to a number or a label instead of `None` when there is nothing to measure, for
 example `0.0`, `-70.0`, `120.0`, `"C major"` or `"N/A"`. Each section names its sentinels.
 
 ### Types
 
-Values are plain `int`, `float`, `str`, `list`, `tuple` and `dict`. Floats are computed in single
+Values are plain `int`, `float`, `str`, `list`, `tuple` and `dict`. Floats are stored in single
 precision, except `beat_times_sec`. The entries of `bpm_candidates` and `key_candidates` are tuples; a JSON
 round trip turns them into lists, which [`augment_analysis`](python-api.md#augmenting-a-stored-record)
 accepts.
 
-"Range" is what the code guarantees, not what is typical for music. "Unbounded" means that no limit is
-applied.
+"Range" is what the code guarantees, up to rounding of the last digits, not what is typical for music.
+"Unbounded" means that no limit is applied.
 
 ### Two signals
 
 - **Analysis signal**: the mono mix (arithmetic mean of the channels) at the analysis rate,
   `provenance["sample_rate"]`. Every value comes from it unless its section says otherwise.
 - **Input channels**: the original channels at the native rate, `native_sample_rate`. Loudness, dynamics
-  and the stereo field are measured here, before the mix. The `aggression` values use the mono mix at the
-  native rate.
+  and the stereo field are measured here, before the mix, and so are the beats of a grid preset other than
+  `sonara`. The `aggression` values use the mono mix at the native rate. So does the loudness of an input
+  with 7 or more channels; with 6 channels the LFE is left out.
 
-Two channels that cancel each other give a silent mono mix, so such an input can have a normal
-`loudness_lufs` and the silence sentinels everywhere else.
+Two channels that cancel each other give a silent mono mix. Such an input has normal loudness, dynamics,
+envelope and stereo values, and the silence sentinels in everything computed from the mono mix.
 
 ### Time bases
 
@@ -110,8 +112,9 @@ Every successful analysis returns these 27 keys, whatever the mode and the `feat
 | `loudness_lufs` | float | LUFS, >= -70, no upper limit | Gated integrated loudness of the input channels |
 | `provenance` | dict | see next table | How the record was made |
 
-`loudness_lufs` is `-70.0` when no integrated loudness is defined: digital silence, a signal shorter than
-400 ms, or nothing above the absolute gate. Method:
+`loudness_lufs` is `-70.0` when no integrated loudness is defined: silence in what is measured (the
+channels without the LFE, or the mono mix from 7 channels up), a signal shorter than 400 ms, or nothing
+above the absolute gate. Method:
 [Loudness](methods/loudness-structure-similarity.md#loudness).
 
 Entries returned by `analyze_batch` also carry `path` (str), the input path. `analyze_file` and
@@ -425,7 +428,7 @@ times.
 Sentinels:
 
 - Without beats, both lists are empty, `chord_change_rate` is `0.0` and `predominant_chord` is `"N"`.
-- `"N"` in `chord_sequence` marks a window without any spectral peak, that is digital silence. Faint noise
+- `"N"` in `chord_sequence` marks a window without any spectral peak, for example digital silence. Faint noise
   still gets a chord.
 
 Method: [Chords](methods/tonal-spectral.md#chords).
@@ -517,7 +520,7 @@ Share of percussive energy. Mode: `full`.
 |---|---|---|---|
 | `hpss_percussive_ratio` | float | 0 to 1 | Percussive energy over the sum of harmonic and percussive energy |
 
-The value is `0.0` on digital silence, which is also the reading of a steady tone. Method:
+The value is `0.0` on digital silence, and a steady tone reads close to it. Method:
 [Percussive ratio](methods/rhythm.md#percussive-ratio).
 
 ## `rhythm_levels`
@@ -628,8 +631,8 @@ Absent when:
 
 - `true_peak_db`: no sample exceeds `1e-12` in magnitude.
 - `replaygain_db`: `loudness_lufs` is undefined, that is `-70.0`.
-- `loudness_momentary_max_db`: digital silence, or less than 400 ms.
-- `loudness_short_term_max_db`: digital silence, or less than 3 s.
+- `loudness_momentary_max_db`: silence in the measured channels, or less than 400 ms.
+- `loudness_short_term_max_db`: the same silence, or less than 3 s.
 - `loudness_range_lu`: fewer than two 3 s windows pass the gates, which is always so below about 3.1 s.
 
 `loudness_curve` is present whenever the feature ran. It is empty below 3 s, and a window below the absolute
@@ -699,8 +702,8 @@ Silence at the start and end. Mode: `full`.
 | `trailing_silence_sec` | float | seconds, >= 0 | Time after the last such run |
 
 Both are whole numbers of hops. If the track has no such run, both hold the length of the whole frame grid,
-which is up to one hop longer than `duration_sec`. Method:
-[Silence](methods/loudness-structure-similarity.md#silence).
+which is up to one hop longer than `duration_sec`. A signal of fewer than six frames needs all its frames to
+sound. Method: [Silence](methods/loudness-structure-similarity.md#silence).
 
 ## `key_candidates`
 

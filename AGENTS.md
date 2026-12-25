@@ -29,15 +29,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **BPM, key and chords:** a change needs before/after numbers on labeled data. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
 - **New descriptor:** follow the [descriptor workflow](dev-docs/agent-guides/descriptor-workflow.md).
 
-Adding, renaming or removing a result field reaches all of these:
-
-| Where | What |
-| --- | --- |
-| `sonara/src/analyze/` | `registry.rs` (row, evidence, embedding lists, expected names in tests), `track_analysis.rs`, `pipeline.rs`, `augment.rs`, docs in `config.rs` |
-| Bindings | `sonara-python/src/record_dict.rs` (writing and reading), `python/sonara/__init__.py`, `__init__.pyi`, `_result.py` |
-| Other code | `sonara/tests`, `sonara/benches`, `sonara/examples`, `tests/python`, `dev-docs/bench/scripts/bpm-grid/` |
-| Docs | `docs/result-fields.md`, its page in `docs/methods/`, `docs/python-api.md`, `README.md` if it names the field, `CHANGELOG.md`, the [consumer contract](docs/consumer-contract.md) |
-| Local | the feature list in `native-dynamics/snapshot.py`, the metric tracker |
+**Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then update the feature list in `dev-docs/bench/scripts/native-dynamics/snapshot.py` *(local)* and the [metric tracker](#metric-tracker). The change is complete when each row is updated or does not apply.
 
 ## Engineering contracts
 
@@ -118,6 +110,7 @@ For work on a metric, read its rows in `dev-docs/plans/SONARA_METRICS.html` *(lo
 
 The next section, `## graphify`, is graphify's own text. Keep it verbatim and in this file: its installer finds it by the heading and refreshes it in place. Local notes belong here:
 
+- **How the code fits together:** read [docs/architecture.md](docs/architecture.md) before the first change in an unfamiliar part. It has the path of the signal, the module map and what depends on the beats.
 - **Read first:** `dev-docs/agent-guides/graphify.md` *(local)*, the guide to this installation, before anything beyond the lookups below and on an explicit `/graphify` request.
 - **How to call it:** `graphify` is not on PATH. Run `& .\.tools\graphify\Scripts\graphify.exe <command>` from the repo root in PowerShell, `.tools/graphify/Scripts/graphify.exe <command>` in Git Bash. If the program or the graph is missing, search the sources directly.
 - **Not in the graph:** `tests/`, `sonara/tests/`, docs, `dev-docs/` and `vendor/`. Search them directly and skip `graphify tests`: it always reports none here.

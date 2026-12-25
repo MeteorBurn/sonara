@@ -37,7 +37,8 @@ An onset is a peak of the onset envelope, a curve that rises when energy appears
    padding is one frame shorter than librosa's, which would place onsets one hop late.
 4. The curve is divided by its maximum. A frame is an onset when it is the largest value within
    30 ms before it and one frame after it, and exceeds the mean of about 100 ms on each side by at
-   least 0.07. The spans are rounded down to whole frames, one at least.
+   least 0.07. The spans are rounded down to whole frames, one at least; the mean reaches one frame
+   further after the peak than before it.
 
 `onset_density` is the number of onsets divided by the duration.
 
@@ -53,7 +54,7 @@ The analysis takes four curves from the same mel spectrogram. Each has its own u
 | Envelope | Bands | Scale | Used for |
 |---|---|---|---|
 | onset | all | dB | onsets, tempo candidates, rhythm levels |
-| beat | centres below 3200 Hz | `ln(1 + power)` | placing the beats |
+| beat | centres below 3200 Hz | `ln(1 + power)` | placing the beats, and through them the choice of level and the reported tempo |
 | low | centres below 200 Hz | dB | bar start, fallback only |
 | mid | centres 200 to 800 Hz | dB | bar start, fallback only |
 
@@ -116,13 +117,15 @@ autocorrelation value remains when there are fewer than 17 beats or the two diff
 
 If the measured tempo is within 0.03 BPM of an integer, the integer is tested as a constant grid
 over the whole track. The stronger half of the beats is cut into four consecutive parts of at least
-16 beats. When no part is more than 8.5 ms off the integer grid, the track counts as *steady* and
-that integer is reported.
+16 beats, so a track needs about 128 beats for this. When no part is more than 8.5 ms off the integer
+grid, the track counts as *steady* and that integer is reported. The offset is taken modulo a quarter
+beat: a section tracked on the off-beat does not count as drift.
 
 `bpm` is `bpm_raw` doubled or halved until it lies in `bpm_min` to `bpm_max`, with a tolerance of
-0.1% at the edges. The range has no influence on the choice of the level, so it cannot repair a
-3:2 or 4:3 error. When folding changes the beat period, the beats are tracked again at the new one.
-The rules for a valid range are in the [Python API](../python-api.md#tempo-range).
+0.1% at the edges. In a range of just one octave, a halved tempo can stay slightly below `bpm_min`.
+The range has no influence on the choice of the level, so it cannot repair a 3:2 or 4:3 error. When
+folding changes the beat period, the beats are tracked again at the new one. The rules for a valid
+range are in the [Python API](../python-api.md#tempo-range).
 
 An envelope without any variation, such as digital silence, gives 120 BPM, no candidates and no
 beats.
@@ -131,7 +134,7 @@ beats.
 
 ```text
 strength = s / (s + 1.2)                s = score of the best candidate
-agree    = exp(-d / 0.10)               d = |log2(bpm / beats per minute counted)|, octave ignored
+agree    = exp(-d / 0.10)               d = |log2(bpm / beats per minute counted)|, one octave ignored
 density  = min(onset_density / 4, 1)
 bpm_confidence = 0.50 * strength + 0.35 * agree + 0.15 * density
 ```
@@ -173,9 +176,10 @@ Beats are placed by dynamic programming (Ellis 2007) on the beat envelope.
    are spaced evenly.
 
 On a steady track (see [Tempo](#the-reported-number)) all beats are replaced by one constant grid
-at the integer tempo, with the average phase of the tracked beats. That grid starts at the
+at the reported `bpm`, with the average phase of the tracked beats. That grid starts at the
 beginning of the signal, leading silence included, and runs on to the trailing silence. Beats can
-therefore lie where nothing sounds.
+therefore lie where nothing sounds. The meter, the bar vote and `bpm_confidence` leave out the beats
+after the last tracked one.
 
 The Rust function `beat::plp` does not track beats. It takes one period for the whole signal from
 the autocorrelation of the onset envelope and sets a pulse at every multiple of it, counted from
@@ -205,7 +209,8 @@ taken from where the music changes. In club music a new section starts at a mult
 (Zehren, Alunno and Bientinesi 2020).
 
 1. The beats are numbered on one constant grid, so that a lost beat leaves a gap and does not shift
-   every bar after it. A track whose tempo drifts is numbered in order.
+   every bar after it. Two neighbouring downbeats can then be fewer or more than one bar of `beats`
+   apart. A track whose tempo drifts is numbered in order.
 2. Four descriptions of the spectrum are averaged between consecutive beats: all mel bands, the
    chroma, the mel bands below 200 Hz and those above 5 kHz.
 3. For each description, a checkerboard kernel eight bars long slides along the self-similarity of
@@ -218,10 +223,11 @@ taken from where the music changes. In club music a new section starts at a mult
 `four_bar_starts` are the downbeats at the winning offset. `downbeats` are all beats at that offset
 modulo one bar. There is one offset for the whole track.
 
-The vote needs two four-bar periods, 32 intervals between beats in 4/4. On shorter tracks the drums
-decide. The pair of opposite beats with the strongest `low - mid` accent is taken as the kick, and
-the one with more low energy becomes the first beat. In triple meter the beat with the strongest
-`low - mid` accent is taken directly. In that case `four_bar_starts` is `None`.
+The vote needs two four-bar periods, 32 intervals between beats in 4/4, and a change in at least
+one of the descriptions. Otherwise the drums decide. The pair of opposite beats with the strongest
+`low - mid` accent is taken as the kick, and the one with more low energy becomes the first beat.
+In triple meter the beat with the strongest `low - mid` accent is taken directly. In that case
+`four_bar_starts` is `None`.
 
 The Rust functions `beatgrid::detect_downbeats` and `beatgrid::analyze_grid` are different again:
 they take the bar position with the strongest broadband accents, which is often the snare.
@@ -243,7 +249,8 @@ signal with its own frames of 20 ms every 10 ms.
 
 `M >= 0` gives `"4/4"` and `M < 0` gives `"3/4"`. The confidence is `|M|`, at most 1. When `|M|` is
 not larger than 1.96 standard deviations of what random series of that length would give, the
-answer is `"N/A"` and the confidence is kept.
+answer is `"N/A"` and the confidence is kept. With fewer than 18 usable beats the answer is `"N/A"`
+without a confidence. A pulse whose beats all sound alike can still get an arbitrary answer.
 
 These are the only three answers. `"4/4"` stands for every duple or quadruple meter, 2/4 included.
 `"3/4"` stands for triple ones, 6/8 tracked at the eighth note included. Meters of 5 or 7 are not
@@ -299,8 +306,9 @@ rate as `target_sr`.
    constant, and the whole track otherwise. A bar-pointer model turns them into beats and bars of
    four. It considers tempi from 70 to 180 BPM in audio analysed at 44.1 kHz and about 76 to 198
    BPM at 48 kHz.
-3. Constant tempo: a grid at the older analyser's tempo is laid through the network's beats,
-   extended over the track and fitted to the attacks. A vote on the energy per beat chooses the
+3. Constant tempo: a grid at the older analyser's tempo, corrected where the network's beats
+   disagree with it, is laid through those beats and extended over the track. Its tempo and position
+   are then fitted to the attacks. A vote on the energy per beat chooses the
    first beat of the bar. Changing tempo: the network's own beats are kept and irregular stretches
    are repaired.
 
@@ -320,9 +328,13 @@ A preset replaces the beats, `bpm` and `bpm_raw`. Everything counted on them fol
 
 Onsets, key and the spectral values do not depend on `grid_mode`.
 
-The preset's own count of four gives `downbeats`. The four-bar vote above then only chooses which
-of those bars start a block. Where the meter is found to be triple, the bar starts come from
-Sonara's vote on the preset's beats.
+`bpm_confidence` follows only in part: its candidate score and onset density come from Sonara's
+tracker.
+
+The preset's own count of four gives `downbeats`, on short tracks too. The four-bar vote above then
+only chooses which of those bars start a block; there are no blocks where the count of four breaks.
+Where the meter is found to be triple, the bar starts come from Sonara's vote on the preset's
+beats.
 
 When a preset finds no beats, `beats` is empty and `bpm` is the value of Sonara's tracker.
 
@@ -373,7 +385,9 @@ Lags between frames are interpolated linearly and negative autocorrelation count
 run over all 8 s frames that contain any variation.
 
 All three values refer to `bpm`. If `bpm` is at half the felt tempo, "eighth notes" are the felt
-beats. With a low confidence the ratios divide two small numbers and mean little.
+beats. With a low confidence the ratios divide two small numbers and mean little. One tempo serves the
+whole track, and an error of one or two per cent in it already changes the ratios noticeably. The
+half-tempo level is not measured.
 
 ## Percussive ratio
 
@@ -392,7 +406,10 @@ hpss_percussive_ratio = sum(percussive^2) / (sum(harmonic^2) + sum(percussive^2)
 
 The filters span 31 frames by 31 bins at 22 050 Hz, which is 0.72 s by 334 Hz. At other analysis
 rates the same time and frequency are converted to frames and bins, rounded up to an odd number: 63
-by 17 at 44 100 Hz. The edges are mirrored.
+by 17 at 44 100 Hz. The edges are mirrored. The Rust functions `decompose::hpss` and `effects::hpss`
+treat the edges differently, so a ratio computed from their output is not the same.
+
+The value is a ratio of energies: loud passages dominate it, and the overall level does not matter.
 
 ## Limits
 

@@ -16,6 +16,8 @@ All values on this page come from one pass over the mono mix at the analysis rat
 | Padding | 1024 zeros before and after the signal, so frame `t` is centred on sample `t * 512` |
 | Number of frames | `1 + floor(samples / 512)` |
 
+The RMS and the zero crossings of a frame are taken from the same samples without the window.
+
 The sizes are fixed in samples. The resolution therefore depends on the analysis rate:
 
 | Analysis rate | Frame length | Hop | Bin spacing |
@@ -33,20 +35,25 @@ Silence has no meaningful spectrum, so the frames that enter a track value diffe
 
 | Values | Frames |
 |---|---|
-| RMS, centroid, bandwidth, rolloff, frame-wise zero crossings, mel bands, MFCC, chroma, dissonance | all; a silent frame counts as 0, in the mel bands as the floor value |
+| RMS, centroid, bandwidth, rolloff, frame-wise zero crossings, mel bands, MFCC, chroma, dissonance | all; a silent frame counts as 0, in the mel bands as the floor value, in MFCC 0 as `sqrt(128)` times that floor |
 | flatness, contrast | sounding frames: RMS above 0 and within 60 dB of the loudest frame |
 | `spectral_shape`, `spectral_texture` | the frames where each value is defined, digitally silent ones left out |
 | tuning | frames with at least one voting peak |
 
-Long silence at the start or end therefore lowers the mean centroid, bandwidth, rolloff, chroma and
-dissonance.
+Long silence at the start or end therefore lowers the mean RMS, centroid, bandwidth, rolloff, chroma,
+dissonance, mel bands and MFCC 0.
 
 ### Standalone functions
 
 The analysis does not call the standalone functions, but these compute the same frame values with
 their defaults: `melspectrogram`, `mfcc`, `chroma_stft`, `spectral_centroid`, `rms`, and `hpcp` and
-`dissonance` on the power spectrogram of `stft`. Averaging over frames gives the values of the
-analysis, up to rounding:
+`dissonance` on the power spectrogram of `stft`.
+
+- Averaging `mfcc`, `chroma_stft`, `spectral_centroid` and `rms` over frames gives the values of the
+  analysis, up to rounding.
+- `melspectrogram` returns power: apply `power_to_db` before averaging to get `mel_bands_mean`.
+- `dissonance` already returns the mean of the track.
+- `hpcp` gives the frames that the chords are made from.
 
 ```python
 import sonara
@@ -165,11 +172,14 @@ dB = max(dB, loudest cell of the track - 80)
 ```
 
 `mel_bands_mean` and `mel_bands_std` are taken over the dB values, so the mean is not the dB of the
-mean power. `mel_bands_floor_db` is the lowest value a cell can have on this track. A band whose
-mean equals it holds nothing.
+mean power. The mean of dB also reads narrow bands, the low ones, slightly lower than wide ones with the
+same energy. `mel_bands_floor_db` is the lowest value a cell can have on this track. A band whose
+mean lies at it or just above holds nothing. A gain moves every mean and the floor by the same number
+of dB and leaves the standard deviations as they are.
 
 The MFCC are the first 13 coefficients of the orthonormal DCT-II of the 128 dB values of a frame.
-Coefficient 0 follows the overall level. No liftering is applied.
+Coefficient 0 follows the overall level. No liftering is applied. `mfcc_mean` is therefore the same
+transform of `mel_bands_mean`.
 
 ## Chroma and tuning
 
@@ -203,7 +213,8 @@ one in `chroma_mean`.
 
 A mean on a circle is needed because +50 and -50 cents are the same tuning. The offset is `None`
 below a confidence of 0.08, or below `1.5 / sqrt(voting frames)` where that is higher, which is the
-case under 352 frames (about 8 s at the default rate).
+case under 352 frames (about 8 s at the default rate). With few frames, noise would pass the fixed
+limit by chance. Strong vibrato lowers the confidence.
 
 The offset is only reported. Chroma, key and chords keep assuming 440 Hz.
 
@@ -242,7 +253,8 @@ peaks and so ignores most of the noise between them.
 1. The peaks of a frame are the local maxima of `|X|` between 40 and 5000 Hz, refined with a
    parabola. The 50 strongest are kept.
 2. A peak at frequency `f` counts for `f`, `f/2`, `f/3` and `f/4`, because it may be a harmonic of
-   any of them. The weights are 1, 1/2, 1/3 and 1/4, multiplied by the squared peak magnitude.
+   any of them. Those below 20 Hz are skipped. The weights are 1, 1/2, 1/3 and 1/4, multiplied by the
+   squared peak magnitude.
 3. Each contribution goes to the nearest semitone, multiplied by `cos(pi * d)`, where `d` is the
    distance in semitones. A note midway between two semitones adds nothing.
 4. The 12 values of a frame are scaled to a sum of 1.
@@ -287,7 +299,7 @@ frame value = sum(a1 * a2 * d) / sum(a1 * a2)           over all pairs, a = peak
 - **Chords.** Only major and minor triads are known. Sevenths, suspended chords, power chords and
   bass lines are forced into one of them. There is no smoothing between segments, so the labels can
   flicker.
-- **Chords in silence.** Only a segment without any peak, that is digital silence, is labelled `"N"`.
+- **Chords in silence.** Only a segment without any peak, such as digital silence, is labelled `"N"`.
   Faint noise is still matched to a chord.
 - **Tuning.** Chroma and HPCP assume 440 Hz. In a recording a quarter tone off, every note falls
   between two classes, and key and chords become unreliable. A large `tuning_offset_cents` is a
@@ -311,6 +323,9 @@ frame value = sum(a1 * a2 * d) / sum(a1 * a2)           over all pairs, a = peak
 | Chroma filterbank | the soft assignment and octave weighting of librosa's `filters.chroma` |
 | Frames that count as sounding | the 60 dB rule of librosa's `effects.split` |
 | Quantiles | NumPy's default method |
+| Spectral decrease | G. Peeters, Timbre Toolbox |
+| Flux | Essentia's `Flux`, half-rectified with the L2 norm, on a spectrum with a sum of 1 |
+| Entropy | normalised as in MIRtoolbox's `mirentropy` |
 | Irregularity | Jensen |
 | Tuning | K. Dressler, S. Streich, ISMIR 2007 |
 | Key profiles | D. Temperley, "What's Key for Key?", 1999/2005 |
