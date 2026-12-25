@@ -9,7 +9,7 @@ This file serves every agent: Claude Code and Codex both read it directly. It is
 1. Run `git status --short` and read the relevant diff. Preserve work that is not yours.
 2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. If it is missing, stop and ask the owner. The file is closed: new plans and decisions go where [Agent skills](#agent-skills) says, and a newer decision wins over an older one.
 3. For a code question, use graphify before searching the sources: see [Code navigation](#code-navigation) and [graphify](#graphify).
-4. Before editing `.rs` files, load the `rust-skills` skill.
+4. Before any edit, load the `rust-skills` and `andrej-karpathy-skills:karpathy-guidelines` skills. This holds for the lead and for every sub-agent.
 
 If UTF-8 text looks corrupted in the console, check its codepoints before editing it.
 
@@ -24,10 +24,11 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 ## Descriptors
 
 - **Every formula and parameter needs a source:** a standard, the method's literature or an established implementation. Never fit a method, constant or code path to the owner's tracks or to a verification dataset. Data may confirm a choice, never produce it. For each parameter report its source, the data that picked it and the data that only confirmed it. Report a shortfall; never tune it away.
+- **Exception, a derived formula:** a formula derived from a trained model is allowed when no published formula exists, it is a short readable formula with fixed constants, it was derived on varied music and not only on the owner's library, it passed a bar written down beforehand on human ratings and on tracks unseen during derivation, the model's license permits it, and the field's description names its origin. If it fails any of these, the property stays with the model, outside Sonara.
 - **Removed descriptors** are listed in `sonara/src/analyze/registry.rs` under "Removed, waiting for a verified formula". One returns only with a verified formula or the owner's own labels. Do not leave always-`None` fields for them.
 - **`None` means the measurement was undecidable** on this track. On abstention keep the confidence and store `None`.
 - **BPM, key and chords:** a change needs before/after numbers on labeled data. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
-- **New descriptor:** follow `docs/agent-guides/descriptor-workflow.md` *(local)*.
+- **New descriptor:** follow `docs/agents/descriptor-workflow.md` *(local)*.
 
 **Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then update the feature list in `bench/native-dynamics/snapshot.py` *(local)* and record the outcome in the plan of the change. The change is complete when each row is updated or does not apply.
 
@@ -38,7 +39,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Modes:** opt-in families such as `beatgrid` and `hpss` run in `full` mode or through `features=[...]`. `compact` and `playlist` never enable them. A result holds what was requested, without leaked dependencies.
 - **Stored results:** additive fields use per-feature freshness: `feature_dependencies()` says what a missing feature needs, and `augment_analysis` adds it to a stored record but refuses a record from another schema version.
 - **Packaging:** wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. Symphonia is pinned to `=0.6.1`, Hound is a patched vendored copy. Update `BUILD-METADATA.md` only for a published fork release.
-- **Where files go:** the library description in `README.md`, shipped changes in `CHANGELOG.md`. Plans and decisions go where [Agent skills](#agent-skills) says, research to `docs/research/`. `docs/` is not in git: a normal search skips it, use `rg --no-ignore`. Measurement scripts go to `bench/<topic>/`. Never create `locals/`.
+- **Where files go:** the library description in `README.md`, shipped changes in `CHANGELOG.md`. Plans and decisions go where [Agent skills](#agent-skills) says, research to `docs/research/`. `docs/` and `openspec/` are not in git and are never committed: a normal search skips them, use `rg --no-ignore`. Measurement scripts go to `bench/<topic>/`. Never create `locals/`.
 
 ### User documentation
 
@@ -85,11 +86,11 @@ In the report, give passed mandatory checks in one line; name a check only when 
 
 ## Lead and sub-agents
 
-- The main session is the lead: it plans, delegates, verifies and answers for the result. A sub-agent carries out its own brief and never delegates further.
-- Delegate large research, implementation, tests and measurements; make small edits yourself. Parallel agents work within one task on files that do not overlap; steps that share files run one after another.
+- The main session is the lead, an orchestrator: it plans, hands the work to sub-agents with the context and the skills they need, verifies the result and answers for it. A sub-agent carries out its own brief and never delegates further.
+- Delegate research, implementation, tests and measurements. Parallel agents work within one task on files that do not overlap; steps that share files run one after another.
 - Order: research, the lead's check of the report against its sources, written definition and acceptance rules, implementation. Implementation never starts while its research is running.
-- A brief states the goal, context, files it owns and must not touch, the rules from this file that apply, required skills, the done criterion and a time limit. It forbids commits, background jobs and the gate. While the lead rebuilds the bindings, no sub-agent builds or imports `sonara`.
-- A report is a claim. Read the whole diff, check key facts at the source and run the required checks yourself. Fix small findings yourself and send large ones back. For a large change also get a review from a fresh sub-agent that receives the code and the specification, not your conclusions.
+- A brief states the goal, context, files it owns and must not touch, the rules from this file that apply, the skills to load (always `rust-skills` and `andrej-karpathy-skills:karpathy-guidelines` for edits), the done criterion and a time limit. It forbids commits, background jobs and the gate. While the lead rebuilds the bindings, no sub-agent builds or imports `sonara`.
+- A report is a claim. Read the whole diff, check key facts at the source and run the required checks yourself. Send findings back to the sub-agent. Before calling the work ready to commit, the lead runs `ponytail:ponytail-review` itself. For a large change also get a review from a fresh sub-agent that receives the code and the specification, not your conclusions.
 
 ## Code navigation
 
@@ -121,7 +122,7 @@ OpenSpec keeps the plans. The Matt Pocock skills supply the interview, the vocab
 | Review | `mattpocock-skills:code-review`, with the change folder as the spec | findings resolved |
 | Finish, on the owner's request | `openspec-archive-change` | current behavior in `openspec/specs/` |
 
-The rules for each step are in `openspec/config.yaml`.
+The rules for each step are in `openspec/config.yaml` *(local)*.
 
 ### Issue tracker
 

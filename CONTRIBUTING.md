@@ -147,6 +147,15 @@ Do not tune a method to a dataset or to your own music. Data may confirm a choic
 State which data you used and for what. If a method performs worse than hoped, report that instead of
 adjusting constants until the numbers improve.
 
+One exception: a formula may be derived from a trained model when all of this holds:
+
+- no published formula exists;
+- the result is a short, readable formula with fixed constants, not a hidden model;
+- it was derived on varied music, not on one library;
+- it passed a bar written down beforehand, on human ratings and on tracks unseen during derivation;
+- the model's license permits it;
+- the field's description names its origin.
+
 If a value cannot be determined on a track, store `None` and keep the confidence. Do not return a guess.
 
 ### BPM, key and chords

@@ -47,6 +47,7 @@ CLAUDE.md
 
 # Working notes: plans, research, archive. Local only.
 /docs/
+/openspec/
 
 # Datasets, build output and audio inside the benchmarks. The untracked scripts and
 # results there are left visible on purpose.
