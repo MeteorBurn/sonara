@@ -644,10 +644,11 @@ chords = sonara.chords_from_beats(profile, beats)
 | `yin(y, *, fmin, fmax, sr=22050, frame_length=2048, hop_length=None, trough_threshold=0.1)` | Fundamental frequency per frame (YIN), frames not padded. NaN marks frames with no candidate, such as silence; noise still gets a value. `frame_length` must exceed `sr / fmin` | Hz, `(frames,)` |
 | `pyin(y, *, fmin, fmax, sr=22050, frame_length=2048, hop_length=None)` | Pitch with voicing (probabilistic YIN), frames centered. `f0` lies on a grid of 10 steps per semitone and is NaN in unvoiced frames | `(f0, voiced, probability)`, each `(frames,)` |
 | `piptrack(y, *, sr=22050, n_fft=2048, hop_length=None)` | Interpolated peaks of the spectrum; bins without a peak hold 0 | `(pitches, magnitudes)`, each `(bins, frames)` |
-| `estimate_tuning(*, y=None, sr=22050, n_fft=None, resolution=None, bins_per_octave=None)` | Median deviation of all spectral peaks from the A4 = 440 Hz scale. Every peak counts equally, however weak, so the value can miss the tuning of the music; the [`tuning`](result-fields.md#tuning) feature is another method. Without `y`: 0.0 | float |
+| `estimate_tuning(*, y=None, sr=22050, n_fft=None, resolution=None, bins_per_octave=None)` | Commonest deviation of the clear spectral peaks between 150 and 4000 Hz from the A4 = 440 Hz scale; the [`tuning`](result-fields.md#tuning) feature is another method. Without `y`: 0.0 | float |
 | `pitch_tuning(pitches, *, resolution=None, bins_per_octave=None)` | The same for a list of frequencies | float |
 
-The last two return semitones whatever `bins_per_octave` is, and `resolution` has no effect.
+The last two return a fraction of a bin from -0.5 up to 0.5, in steps of `resolution` (default 0.01). With the
+default 12 `bins_per_octave` a bin is a semitone. `resolution` must be between 0 and 1.
 
 ### Effects
 

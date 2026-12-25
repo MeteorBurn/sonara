@@ -207,9 +207,10 @@ case under 352 frames (about 8 s at the default rate).
 
 The offset is only reported. Chroma, key and chords keep assuming 440 Hz.
 
-`sonara.estimate_tuning` is a simpler method: the median deviation of all tracked peaks, without
-weights and without a circular mean. It returns a fraction of a semitone, not cents, and ignores
-its `resolution`.
+`sonara.estimate_tuning` is a simpler method, the one of librosa: the fullest step of a histogram of
+the deviations, without weights and without a confidence. It takes the spectral peaks between 150 and
+4000 Hz that exceed a tenth of the loudest peak of their frame and are not below the median of those.
+It returns a fraction of a semitone, not cents.
 
 ## Key
 

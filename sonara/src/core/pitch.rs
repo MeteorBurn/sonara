@@ -164,6 +164,10 @@ pub fn pyin(
     // Build observation probability matrix: shape (2 * n_pitch_bins, n_frames)
     let mut obs_probs = Array2::<Float>::zeros((2 * n_pitch_bins, n_frames));
     let mut voiced_prob = Array1::<Float>::zeros(n_frames);
+    // A frame without a trough stays unvoiced with probability 1.
+    obs_probs
+        .slice_mut(s![n_pitch_bins.., ..])
+        .fill(1.0 / n_pitch_bins as Float);
 
     for t in 0..n_frames {
         let frame = frames.column(t);
@@ -276,7 +280,8 @@ pub fn pyin(
     let max_semitones = (max_transition_rate * 12.0 * hop as Float / sr_f).round() as usize;
     let tw = max_semitones * n_bins_per_semitone + 1;
     let pitch_trans = crate::sequence::transition_local(n_pitch_bins, tw);
-    let switch_trans = crate::sequence::transition_loop(2, 1.0 - switch_prob);
+    // Both ways: `transition_loop` would never leave the unvoiced state.
+    let switch_trans = crate::sequence::transition_cycle(2, 1.0 - switch_prob);
 
     let ns = 2 * n_pitch_bins;
     let mut transition = Array2::<Float>::zeros((ns, ns));
@@ -293,7 +298,7 @@ pub fn pyin(
     }
 
     // Viterbi in log-space
-    let tiny = 1e-300_f32;
+    let tiny = Float::MIN_POSITIVE;
     let log_obs = obs_probs.mapv(|v| v.max(tiny).ln());
     let log_trans = transition.mapv(|v| v.max(tiny).ln());
     let log_init = Array1::from_elem(ns, (1.0 / ns as Float).ln());
@@ -412,8 +417,11 @@ fn cumulative_mean_normalized_difference(frame: ArrayView1<Float>, tau_max: usiz
     let n = frame.len();
     let w = tau_max + 1;
 
-    // Difference function: d[tau] = sum_j (x[j] - x[j+tau])^2
+    // Difference function: d[tau] = sum_j (x[j] - x[j+tau])^2, with zeros past
+    // the frame as in librosa. Without `tail` long lags sum fewer terms and
+    // noise reads as a low pitch.
     let mut d = vec![0.0; w];
+    let mut tail = 0.0;
 
     for tau in 1..w {
         let mut sum = 0.0;
@@ -421,7 +429,8 @@ fn cumulative_mean_normalized_difference(frame: ArrayView1<Float>, tau_max: usiz
             let diff = frame[j] - frame[j + tau];
             sum += diff * diff;
         }
-        d[tau] = sum;
+        tail += frame[n - tau] * frame[n - tau];
+        d[tau] = sum + tail;
     }
 
     // Cumulative mean normalization
@@ -451,7 +460,7 @@ fn parabolic_interpolation(data: &[Float], idx: usize) -> (Float, Float) {
     let b = data[idx];
     let c = data[idx + 1];
 
-    let denom = 2.0 * (2.0 * b - a - c);
+    let denom = 2.0 * (a + c - 2.0 * b);
     if denom.abs() < 1e-15 {
         return (idx as Float, b);
     }
@@ -469,6 +478,9 @@ fn parabolic_interpolation(data: &[Float], idx: usize) -> (Float, Float) {
 
 /// Estimate the tuning of a signal in fractional bins.
 ///
+/// Takes the clear peaks of the spectrum as librosa does: 150-4000 Hz, above a
+/// tenth of the loudest peak of the frame, and not below the median of those.
+///
 /// Returns tuning deviation from A440 in fractions of a bin.
 pub fn estimate_tuning(
     y: Option<ArrayView1<Float>>,
@@ -477,67 +489,71 @@ pub fn estimate_tuning(
     resolution: Option<Float>,
     bins_per_octave: Option<usize>,
 ) -> Result<Float> {
-    let bpo = bins_per_octave.unwrap_or(12);
-    let n_fft = n_fft.unwrap_or(2048);
-    let _resolution = resolution.unwrap_or(0.01);
+    let Some(y) = y else {
+        return Ok(0.0);
+    };
+    let (pitches, mags) = piptrack(y, sr, n_fft.unwrap_or(2048), None)?;
 
-    let pitches = match y {
-        Some(y) => {
-            let (pitches, _mags) = piptrack(y, sr, n_fft, None)?;
-            // Flatten pitches, take non-zero values
+    let mut peaks: Vec<(Float, Float)> = Vec::new();
+    for (pitches, mags) in pitches.columns().into_iter().zip(mags.columns()) {
+        let floor = 0.1 * mags.iter().copied().fold(0.0, Float::max);
+        peaks.extend(
             pitches
                 .iter()
                 .copied()
-                .filter(|&p| p > 0.0)
-                .collect::<Vec<_>>()
-        }
-        None => {
-            return Ok(0.0);
-        }
-    };
-
-    if pitches.is_empty() {
-        return Ok(0.0);
+                .zip(mags.iter().copied())
+                .filter(|&(pitch, mag)| (150.0..4000.0).contains(&pitch) && mag > floor),
+        );
     }
 
-    pitch_tuning(&pitches, resolution, Some(bpo))
+    peaks.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let pitches: Vec<Float> = peaks[peaks.len() / 2..].iter().map(|p| p.0).collect();
+
+    pitch_tuning(&pitches, resolution, bins_per_octave)
 }
 
 /// Estimate tuning from a collection of pitch values.
+///
+/// Returns the commonest deviation from A440 in fractions of a bin, from -0.5
+/// up to 0.5, in steps of `resolution` (default 0.01).
 pub fn pitch_tuning(
     pitches: &[Float],
     resolution: Option<Float>,
     bins_per_octave: Option<usize>,
 ) -> Result<Float> {
     let bpo = bins_per_octave.unwrap_or(12) as Float;
-    let _resolution = resolution.unwrap_or(0.01);
-
-    if pitches.is_empty() {
-        return Ok(0.0);
+    let resolution = resolution.unwrap_or(0.01);
+    if !(resolution > 0.0 && resolution < 1.0) {
+        return Err(SonaraError::InvalidParameter {
+            param: "resolution",
+            reason: format!("must be between 0 and 1, got {resolution}"),
+        });
     }
+    let n_steps = (1.0 / resolution).ceil();
 
-    // Convert to MIDI, take fractional part relative to bins_per_octave
-    let residuals: Vec<Float> = pitches
+    // Histogram step of each deviation, counted from -0.5
+    let mut steps: Vec<Float> = pitches
         .iter()
-        .filter(|&&p| p > 0.0)
+        .filter(|&&p| p > 0.0 && p.is_finite())
         .map(|&p| {
-            let midi = convert::hz_to_midi(p, None);
-            let bin = midi * bpo / 12.0;
-            let frac = bin - bin.round();
-            frac * 12.0 / bpo // convert back to semitone fraction
+            let bin = bpo * (p / 440.0).log2();
+            ((bin + 0.5).rem_euclid(1.0) * n_steps).floor()
         })
         .collect();
+    steps.sort_by(Float::total_cmp);
 
-    if residuals.is_empty() {
-        return Ok(0.0);
-    }
-
-    // Return median residual
-    let mut sorted = residuals.clone();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    Ok(sorted[sorted.len() / 2])
+    // The fullest step; the lowest one on a tie
+    let (step, _) = steps
+        .chunk_by(|a, b| a == b)
+        .fold((0.5 * n_steps, 0), |best, run| {
+            if run.len() > best.1 {
+                (run[0], run.len())
+            } else {
+                best
+            }
+        });
+    Ok(step / n_steps - 0.5)
 }
-
 /// Pitch tracking via parabolic interpolation of STFT peaks.
 ///
 /// Returns `(pitches, magnitudes)` each of shape `(n_bins, n_frames)`.
@@ -569,7 +585,7 @@ pub fn piptrack(
                 let beta = mag[(i, t)].ln();
                 let gamma = mag[(i + 1, t)].ln();
 
-                let denom = 2.0 * (2.0 * beta - alpha - gamma);
+                let denom = 2.0 * (alpha + gamma - 2.0 * beta);
                 if denom.abs() > 1e-10 {
                     let delta = (alpha - gamma) / denom;
                     let freq = fft_freqs[i] + delta * sr_f / n_fft as Float;
@@ -672,6 +688,27 @@ mod tests {
     }
 
     #[test]
+    fn test_pyin_silence_is_unvoiced_and_keeps_the_pitch_around_it() {
+        let tone = sine_signal(660.0, 22050, 0.4) * 0.3;
+        let gap = Array1::<Float>::zeros(2600);
+        let y = ndarray::concatenate![ndarray::Axis(0), tone, gap, tone];
+        let (f0, voiced, _) = pyin(y.view(), 300.0, 1000.0, 22050, 2048, None).unwrap();
+
+        // Hop 512: frame 20 lies wholly in the gap.
+        assert!(!voiced[20] && f0[20].is_nan());
+        let near = f0.iter().filter(|&&f| (f - 660.0).abs() < 10.0).count();
+        let n_voiced = voiced.iter().filter(|&&v| v).count();
+        assert_eq!(near, n_voiced, "every voiced frame reads 660 Hz: {f0}");
+        assert!(n_voiced + 4 > f0.len(), "{n_voiced} of {} voiced", f0.len());
+
+        let silence = Array1::<Float>::zeros(4096);
+        let (f0, voiced, prob) = pyin(silence.view(), 300.0, 1000.0, 22050, 2048, None).unwrap();
+        assert!(voiced.iter().all(|&v| !v));
+        assert!(f0.iter().all(|f| f.is_nan()));
+        assert!(prob.iter().all(|&p| p == 0.0));
+    }
+
+    #[test]
     fn test_pyin_voiced_probability() {
         let y = sine_signal(440.0, 22050, 1.0);
         let (_, _, voiced_prob) = pyin(y.view(), 80.0, 2000.0, 22050, 2048, None).unwrap();
@@ -686,11 +723,53 @@ mod tests {
     }
 
     #[test]
-    fn test_estimate_tuning_a440() {
-        let y = sine_signal(440.0, 22050, 2.0);
-        let tuning = estimate_tuning(Some(y.view()), 22050, None, None, None).unwrap();
-        // A440 should have near-zero tuning deviation
-        assert!(tuning.abs() < 0.5, "tuning deviation: {tuning}");
+    fn test_estimate_tuning_of_a_detuned_a4() {
+        for expected in [0.0, 0.27, -0.35] {
+            let y = sine_signal(440.0 * 2.0_f32.powf(expected / 12.0), 22050, 2.0);
+            let tuning = estimate_tuning(Some(y.view()), 22050, None, None, None).unwrap();
+            assert_abs_diff_eq!(tuning, expected, epsilon = 0.02);
+        }
+    }
+
+    #[test]
+    fn test_estimate_tuning_ignores_bass_and_weak_peaks() {
+        let note = |semitones: Float, gain: Float| {
+            sine_signal(440.0 * 2.0_f32.powf(semitones / 12.0), 22050, 2.0) * gain
+        };
+        let loud_bass = note(0.27, 0.2) + sine_signal(60.0, 22050, 2.0) * 0.4;
+        let weak_notes = note(0.27, 0.3)
+            + note(4.27, 0.3)
+            + note(8.8, 0.08)
+            + note(13.8, 0.08)
+            + note(18.8, 0.08);
+        for y in [loud_bass, weak_notes] {
+            let tuning = estimate_tuning(Some(y.view()), 22050, None, None, None).unwrap();
+            assert_abs_diff_eq!(tuning, 0.27, epsilon = 0.02);
+        }
+    }
+
+    #[test]
+    fn test_pitch_tuning_is_the_commonest_fraction_of_a_bin() {
+        let sharp = 440.0 * 2.0_f32.powf(0.203 / 12.0);
+        let pitches = [sharp, sharp * 2.0, 300.0, 310.0, 320.0];
+        // The left edge of the histogram bin
+        assert_abs_diff_eq!(
+            pitch_tuning(&pitches, None, None).unwrap(),
+            0.2,
+            epsilon = 0.011
+        );
+        assert_abs_diff_eq!(
+            pitch_tuning(&pitches, None, Some(24)).unwrap(),
+            0.4,
+            epsilon = 0.011
+        );
+        assert_abs_diff_eq!(
+            pitch_tuning(&pitches, Some(0.25), None).unwrap(),
+            0.0,
+            epsilon = 1e-5
+        );
+        assert!(pitch_tuning(&pitches, Some(0.0), None).is_err());
+        assert_eq!(pitch_tuning(&[Float::INFINITY], None, None).unwrap(), 0.0);
     }
 
     #[test]
@@ -725,16 +804,14 @@ mod tests {
 
         let detected = pitches[(best_bin, mid_frame)];
         assert!(
-            (detected - 440.0).abs() < 5.0,
+            (detected - 440.0).abs() < 0.5,
             "expected ~440 Hz, got {detected} Hz"
         );
     }
 
     #[test]
     fn test_cmndf_basic() {
-        // CMNDF of a constant signal: d[tau]=0 for all tau.
-        // But CMNDF formula = d[tau] * tau / sum(d[1..tau]) = 0/0 for constant signals.
-        // The implementation returns 1.0 when the running sum is 0 (division guard).
+        // A constant signal differs only from the zeros past the frame.
         let frame = Array1::from_elem(256, 1.0);
         let cmndf = cumulative_mean_normalized_difference(frame.view(), 128);
         assert_abs_diff_eq!(cmndf[0], 1.0, epsilon = 1e-5);

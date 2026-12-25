@@ -246,6 +246,21 @@ All notable changes to sonara are documented in this file.
   the call, the vector was computed from the old ones.
 - `pyin` counted the shortest lag twice and read 440 Hz as about 307 Hz.
   `melody_separate`, which masks the harmonics of that pitch, follows.
+- `pyin` reads silence as unvoiced with `f0` NaN, and a pause no longer spoils
+  the pitch around it: 440 Hz read as 148 Hz before the pause and as `fmin`
+  after it. The decoding now follows librosa: the log floor, frames without a
+  candidate, the switch between voiced and unvoiced, and the triangular pitch
+  transitions of the Rust `sequence::transition_local`, which were uniform.
+  As in librosa, some frames of plain noise still get a low pitch.
+- `yin` and `pyin` refine the period in the right direction (660 Hz read as
+  676 Hz), and their difference function no longer favours long periods.
+- `piptrack` moves a spectral peak towards its true frequency, not away from
+  it (447 Hz read as 457 Hz).
+- `estimate_tuning` and `pitch_tuning` find the tuning: a tone 0.27 semitone
+  sharp read as 0.00. As in librosa, only the clear peaks between 150 and
+  4000 Hz count and the result is the commonest deviation, not the median.
+  `resolution` now sets its step and must be between 0 and 1, and the result is
+  a fraction of a bin, so it changes when `bins_per_octave` is not 12.
 - `get_duration` divides by the channel count for formats other than WAV: a
   stereo FLAC read twice its length.
 - A chord window of digital silence is `"N"`, not `"C"`. `predominant_chord` is

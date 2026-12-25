@@ -311,20 +311,17 @@ pub fn transition_cycle(n_states: usize, prob: Float) -> Array2<Float> {
 
 /// Local (banded) transition matrix.
 ///
-/// Each state can transition to states within `width` steps.
-/// Transitions outside the band have zero probability.
+/// Each state can transition to states within `width / 2` steps. The
+/// probability falls off as a triangle and is zero outside the band.
 pub fn transition_local(n_states: usize, width: usize) -> Array2<Float> {
-    let mut trans = Array2::<Float>::zeros((n_states, n_states));
     let half = width / 2;
+    let mut trans = Array2::from_shape_fn((n_states, n_states), |(i, j)| {
+        (half + 1).saturating_sub(i.abs_diff(j)) as Float
+    });
 
-    for i in 0..n_states {
-        let lo = i.saturating_sub(half);
-        let hi = (i + half + 1).min(n_states);
-        let count = hi - lo;
-        let p = 1.0 / count as Float;
-        for j in lo..hi {
-            trans[(i, j)] = p;
-        }
+    for mut row in trans.rows_mut() {
+        let sum = row.sum();
+        row /= sum;
     }
 
     trans
@@ -519,6 +516,10 @@ mod tests {
         assert!(t[(5, 5)] > 0.0);
         assert!(t[(5, 6)] > 0.0);
         assert!(t[(5, 7)] == 0.0);
+        // Triangle, normalized per row; the values of librosa's `transition_local`
+        assert_abs_diff_eq!(t[(5, 4)], 0.25, epsilon = 1e-5);
+        assert_abs_diff_eq!(t[(5, 5)], 0.5, epsilon = 1e-5);
+        assert_abs_diff_eq!(t[(0, 0)], 2.0 / 3.0, epsilon = 1e-5);
     }
 
     // ---- DTW benchmark-friendly size ----
