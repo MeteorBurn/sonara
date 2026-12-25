@@ -9,6 +9,7 @@
 
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use num_complex::Complex;
+use rayon::prelude::*;
 #[cfg(test)]
 use std::f32::consts::PI;
 
@@ -484,37 +485,56 @@ pub fn meter_from_beats(
         .collect();
     // f64 like the reference; `core::fft` is single precision.
     let fft = realfft::RealFftPlanner::<f64>::new().plan_fft_forward(frame);
-    let mut windowed = fft.make_input_vec();
-    let mut spectrum = fft.make_output_vec();
-    let mut scratch = fft.make_scratch_vec();
-
-    // Per frame: energy, spectral flatness, low-band energy, centre time.
-    let mut energy = Vec::with_capacity(n_frames);
-    let mut flatness = Vec::with_capacity(n_frames);
-    let mut low = Vec::with_capacity(n_frames);
-    let mut centres = Vec::with_capacity(n_frames);
-    for k in 0..n_frames {
-        let start = k * hop;
-        let mut sum_sq = 0.0;
-        for (i, slot) in windowed.iter_mut().enumerate() {
-            let x = y[start + i] as f64;
-            sum_sq += x * x;
-            *slot = x * window[i];
-        }
-        fft.process_with_scratch(&mut windowed, &mut spectrum, &mut scratch)
-            .ok()?;
-        let (mut log_sum, mut power_sum) = (0.0, 0.0);
-        for c in &spectrum {
-            let p = c.norm_sqr().max(METER_POWER_FLOOR);
-            log_sum += p.ln();
-            power_sum += p;
-        }
-        let n_bins = spectrum.len() as f64;
-        energy.push(sum_sq);
-        flatness.push((log_sum / n_bins).exp() / (power_sum / n_bins));
-        low.push(low_bins.iter().map(|&b| spectrum[b].norm_sqr()).sum::<f64>());
-        centres.push((start as f64 + frame as f64 / 2.0) / sr);
+    let centres: Vec<f64> = (0..n_frames)
+        .map(|k| ((k * hop) as f64 + frame as f64 / 2.0) / sr)
+        .collect();
+    let onset_frames = |beat: f64| {
+        centres.partition_point(|&c| c < beat - METER_ONSET_HALF_WIDTH_SEC)
+            ..centres.partition_point(|&c| c <= beat + METER_ONSET_HALF_WIDTH_SEC)
+    };
+    // The descriptors below read a spectrum only through `onset_frames` of an
+    // interior beat, so every other frame needs its energy alone.
+    let mut needs_spectrum = vec![false; n_frames];
+    for w in beat_times.windows(3) {
+        needs_spectrum[onset_frames(w[1])].fill(true);
     }
+
+    // Per frame: energy, spectral flatness, low-band energy. Every sum lies
+    // inside one frame and the frames keep their order, so the values do not
+    // depend on the threads.
+    let frames: Vec<(f64, f64, f64)> = needs_spectrum
+        .par_iter()
+        .enumerate()
+        .with_min_len(64)
+        .map_init(
+            || (fft.make_input_vec(), fft.make_output_vec(), fft.make_scratch_vec()),
+            |(windowed, spectrum, scratch), (k, &needs_spectrum)| {
+                let start = k * hop;
+                let mut sum_sq = 0.0;
+                for (i, slot) in windowed.iter_mut().enumerate() {
+                    let x = y[start + i] as f64;
+                    sum_sq += x * x;
+                    *slot = x * window[i];
+                }
+                if !needs_spectrum {
+                    return Some((sum_sq, 0.0, 0.0));
+                }
+                // Fails only on a wrong buffer length, and the plan made these buffers.
+                fft.process_with_scratch(windowed, spectrum, scratch).ok()?;
+                let (mut log_sum, mut power_sum) = (0.0, 0.0);
+                for c in spectrum.iter() {
+                    let p = c.norm_sqr().max(METER_POWER_FLOOR);
+                    log_sum += p.ln();
+                    power_sum += p;
+                }
+                let n_bins = spectrum.len() as f64;
+                let flatness = (log_sum / n_bins).exp() / (power_sum / n_bins);
+                let low = low_bins.iter().map(|&b| spectrum[b].norm_sqr()).sum::<f64>();
+                Some((sum_sq, flatness, low))
+            },
+        )
+        .collect::<Option<_>>()?;
+    let energy: Vec<f64> = frames.iter().map(|f| f.0).collect();
 
     let mean_std = |v: &[f64]| {
         let mean = v.iter().sum::<f64>() / v.len() as f64;
@@ -528,8 +548,7 @@ pub fn meter_from_beats(
         let lo = 0.5 * (w[0] + beat);
         let hi = 0.5 * (beat + w[2]);
         let segment = centres.partition_point(|&c| c < lo)..centres.partition_point(|&c| c < hi);
-        let onset = centres.partition_point(|&c| c < beat - METER_ONSET_HALF_WIDTH_SEC)
-            ..centres.partition_point(|&c| c <= beat + METER_ONSET_HALF_WIDTH_SEC);
+        let onset = onset_frames(beat);
         let i0 = ((lo * sr) as usize).min(y.len());
         let i1 = ((hi * sr) as usize).min(y.len());
         if segment.len() < 2 || onset.is_empty() || i1 <= i0 {
@@ -547,8 +566,8 @@ pub fn meter_from_beats(
         let onset_len = onset.len() as f64;
         rows.push([
             mean_std(&energy[segment]).1,
-            flatness[onset.clone()].iter().sum::<f64>() / onset_len,
-            low[onset].iter().sum::<f64>() / onset_len,
+            frames[onset.clone()].iter().map(|f| f.1).sum::<f64>() / onset_len,
+            frames[onset].iter().map(|f| f.2).sum::<f64>() / onset_len,
             moment / total / (i1 - i0) as f64,
         ]);
     }
