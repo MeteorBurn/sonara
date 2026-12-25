@@ -626,13 +626,19 @@ path (class `A`); they are not embedding evidence.
 
 Aggression components (MeteorBurn fork). The opt-in `aggression` feature
 (`full` mode or `features=["aggression"]`; `compact` and `playlist` do not
-compute it) adds four dimensionless keys in 0..1: `aggression_forcefulness`,
-`aggression_harshness`, `aggression_tension` and `aggression_rhythm`. They are
-measured at 22050 Hz whatever the analysis sample rate (the audio is resampled
-for them alone) and do not depend on `bpm_min`/`bpm_max`. The feature does
-**not abstain** and has no confidence field: the four keys are present exactly
-when it ran. They travel with `aggression`, `augment_analysis` refills them
-from the audio path (class `A`), and they are not embedding evidence.
+compute it) adds four keys. `aggression_forcefulness` and `aggression_rhythm` are
+dimensionless, in 0..1, and measured at 22050 Hz whatever the analysis sample rate
+(the audio is resampled for them alone). `aggression_harshness` is the sharpness in
+acum (DIN 45692) and `aggression_tension` the roughness in asper (ECMA-418-2:2025,
+clause 7) of the mono mix at the input's own rate, played at 73 dB SPL whatever its
+loudness. These two are **not limited to 1**: a store must not check them against
+0..1. Until 2026-12-25 both were dimensionless values in 0..1 of another formula;
+a stored value of that kind is not comparable and needs a fresh run. None of the
+four depends on `bpm_min`/`bpm_max`. The feature does **not abstain** and has no
+confidence field: the four keys are present exactly when it ran; harshness and
+tension are 0 for silence and for a signal under 400 ms. They travel with
+`aggression`, `augment_analysis` refills them from the audio path (class `A`), and
+they are not embedding evidence.
 
 4-bar blocks and boundary strength (2026-12-22, MeteorBurn fork, no schema
 bump: additive keys, existing values unchanged). `beatgrid` adds

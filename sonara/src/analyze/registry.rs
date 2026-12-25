@@ -382,7 +382,7 @@ pub(crate) const EMBEDDING_COMPONENTS: &[&str] = &[
     "chords",
 ];
 
-pub(crate) const AGGRESSION_DEPS: &[&str] = &["danceability", "dissonance"];
+pub(crate) const AGGRESSION_DEPS: &[&str] = &["danceability"];
 
 #[cfg(test)]
 mod tests {

@@ -13,12 +13,19 @@ sys.path.insert(0, str(ROOT / "python"))
 import sonara
 
 
-# The rate the components are measured at.
+# The rate forcefulness and rhythm are measured at.
 CANONICAL_RATE = 22_050
 COMPONENT_KEYS = (
     "aggression_forcefulness", "aggression_harshness",
     "aggression_tension", "aggression_rhythm",
 )
+
+# Relative and absolute tolerance between routes. Harshness (acum): DIN 45692, clause 6.
+# Tension (asper): the acceptance limit against the reference implementation.
+TOLERANCE = {
+    "aggression_forcefulness": (0.0, 0.03), "aggression_harshness": (0.05, 0.05),
+    "aggression_tension": (0.05, 0.01), "aggression_rhythm": (0.0, 0.03),
+}
 
 passed = 0
 
@@ -35,8 +42,11 @@ def components_only():
     time = np.arange(sr, dtype=np.float32) / sr
     signal = (0.3 * np.sin(2 * np.pi * 220 * time) + 0.2 * np.sin(2 * np.pi * 660 * time)).astype(np.float32)
     fused = sonara.analyze_signal(signal, sr=sr, features=["aggression"])
-    for key in COMPONENT_KEYS:
+    for key in ("aggression_forcefulness", "aggression_rhythm"):
         assert 0.0 <= fused[key] <= 1.0, key
+    # Acum and asper have no upper limit.
+    for key in ("aggression_harshness", "aggression_tension"):
+        assert 0.0 <= fused[key] < float("inf"), key
     assert "aggression_score" not in fused
     assert "aggression_confidence" not in fused
     assert "aggression_model_id" not in fused["provenance"]
@@ -58,27 +68,34 @@ def _canonical_fixture():
         np.sin(2 * np.pi * 900 * time),
         0.0,
     )
-    return (0.28 * carrier + 0.08 * edge + 0.22 * pulse).astype(np.float32)
+    signal = 0.28 * carrier + 0.08 * edge + 0.22 * pulse
+    # Nothing in the resamplers' transition band below 11 025 Hz: every rate holds one signal.
+    spectrum = np.fft.rfft(signal)
+    spectrum[np.fft.rfftfreq(len(signal), 1 / sr) > 10_000] = 0
+    return np.fft.irfft(spectrum, len(signal)).astype(np.float32)
 
 
-def _resample_linear(signal, source_rate, target_rate):
+def _upsample(signal, source_rate, target_rate):
+    """Band-limited: interpolating between samples would add images the sharpness hears."""
     length = round(len(signal) * target_rate / source_rate)
-    positions = np.arange(length, dtype=np.float64) * source_rate / target_rate
-    return np.interp(positions, np.arange(len(signal)), signal).astype(np.float32)
+    spectrum = np.fft.rfft(signal)
+    return (np.fft.irfft(spectrum, length) * (length / len(signal))).astype(np.float32)
 
 
 def cross_rate_routes():
     canonical = _canonical_fixture()
     reference = sonara.analyze_signal(canonical, sr=CANONICAL_RATE, features=["aggression"])
     for sr in (32_000, 44_100, 48_000):
-        signal = _resample_linear(canonical, CANONICAL_RATE, sr)
+        signal = _upsample(canonical, CANONICAL_RATE, sr)
         fused = sonara.analyze_signal(signal, sr=sr, features=["aggression"])
         for key in COMPONENT_KEYS:
-            assert abs(fused[key] - reference[key]) <= 0.03, (sr, key)
+            relative, absolute = TOLERANCE[key]
+            limit = max(relative * reference[key], absolute)
+            assert abs(fused[key] - reference[key]) <= limit, (sr, key, fused[key], reference[key])
         assert fused["provenance"]["sample_rate"] == sr
 
     sr = 48_000
-    signal = _resample_linear(canonical, CANONICAL_RATE, sr)
+    signal = _upsample(canonical, CANONICAL_RATE, sr)
     generic = sonara.analyze_signal(signal, sr=sr, features=["rms"])
     fused = sonara.analyze_signal(signal, sr=sr, features=["rms", "aggression"])
     for key in ("bpm", "beats", "rms_mean", "spectral_centroid_mean"):

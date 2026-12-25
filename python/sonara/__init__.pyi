@@ -607,10 +607,10 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #                                  # Prominence of vocal/broadband energy filling the ~0.8-5.6 kHz spectral
 #                                  # valleys; rises harsh > clean > instrumental.
 # --- aggression --- features=["aggression"]
-#   "aggression_forcefulness": float # the four components, each in [0, 1],
-#   "aggression_harshness": float    # measured from the signal at 22.05 kHz
-#   "aggression_tension": float
-#   "aggression_rhythm": float
+#   "aggression_forcefulness": float # in [0, 1], measured at 22.05 kHz
+#   "aggression_harshness": float    # sharpness in acum (DIN 45692), no upper limit
+#   "aggression_tension": float      # roughness in asper (ECMA-418-2), no upper limit
+#   "aggression_rhythm": float       # in [0, 1], measured at 22.05 kHz
 #                                  # dependencies stay internal unless separately requested.
 # --- mood --- features=["mood"]
 #   "mood_happy": float            # heuristic v1, not an ML classifier — in [0, 1]

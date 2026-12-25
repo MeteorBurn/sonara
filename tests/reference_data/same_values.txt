@@ -3953,10 +3953,10 @@ TrackAnalysis {
         0.35256016,
     ),
     aggression_harshness: Some(
-        0.28658748,
+        1.5763271,
     ),
     aggression_tension: Some(
-        0.090611055,
+        0.4792155,
     ),
     aggression_rhythm: Some(
         0.73845655,

@@ -114,6 +114,14 @@ All notable changes to sonara are documented in this file.
   or in `beat.rs`, `tonal.rs` and `vocal.rs`. `sonara/src/core/audio.rs` is
   split the same way into `core/audio/`. Every `sonara::analyze::...` and
   `sonara::core::audio::...` path and every output value is unchanged.
+- **`aggression_harshness` and `aggression_tension` follow published standards.**
+  Harshness is the sharpness in acum of DIN 45692 (over the loudness of ISO 532-1)
+  and tension the roughness in asper of ECMA-418-2:2025, both on the mono mix at the
+  input's own rate. They were fixed formulas clamped to `[0, 1]`; they now have
+  no upper limit, and old values are not comparable. `aggression_forcefulness`,
+  `aggression_rhythm` and every other field are unchanged. The `aggression` feature
+  takes more processor time: about 3.6 s instead of 0.9 s per track, summed over the
+  cores (six club tracks).
 
 ### Added
 

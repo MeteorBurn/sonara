@@ -12,8 +12,7 @@
 //! `hpcp_and_dissonance` are standalone (the Python bindings call some of them). The analysis
 //! computes HPCP, chords and dissonance in its fused pass with `fused_spectral_peaks`,
 //! `fused_hpcp_add`, `fused_frame_dissonance`, `fused_mean_dissonance` and
-//! `chords_from_fused_hpcp`; the two sets are separate code. The aggression lane
-//! (`feature/aggression.rs`) calls `fused_spectral_peaks` and `fused_frame_dissonance` too.
+//! `chords_from_fused_hpcp`; the two sets are separate code.
 
 use ndarray::{Array2, ArrayView1, ArrayView2};
 
@@ -709,8 +708,7 @@ pub(crate) fn chords_from_fused_hpcp(
     }
 }
 
-/// Spectral peak detection with parabolic interpolation, as the frame pass and the
-/// aggression lane run it.
+/// Spectral peak detection with parabolic interpolation, as the frame pass runs it.
 /// Collect ALL peaks, then keep top MAX_PEAKS by magnitude
 /// (matches standalone tonal::detect_spectral_peaks behavior).
 pub(crate) fn fused_spectral_peaks(

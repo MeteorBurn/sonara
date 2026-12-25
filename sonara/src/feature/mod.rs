@@ -9,6 +9,8 @@ pub(crate) mod mel_bands;
 pub(crate) mod mfcc;
 pub mod rhythm;
 pub(crate) mod rhythm_levels;
+pub(crate) mod roughness;
+pub(crate) mod sharpness;
 pub(crate) mod silence;
 pub mod spectral;
 pub(crate) mod spectral_shape;

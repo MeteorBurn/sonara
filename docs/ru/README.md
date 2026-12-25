@@ -138,7 +138,7 @@ Rust-ядро не зависит от PyO3. Крейтом `sonara-python` ре
 | [similarity.rs](../../sonara/src/similarity.rs) | 48-мерный вектор, профили весов, расстояние и similarity | [Сходство](descriptors-models.md) |
 | [fingerprint.rs](../../sonara/src/fingerprint.rs) | Акустический отпечаток, сериализация и сопоставление записей | [Сходство](descriptors-models.md) |
 | [vocal.rs](../../sonara/src/vocal.rs) | Вокальность: действующая контрастная формула `vocalness_heuristic_v2` и историческая mel-эвристика v1 | [Вокальность](descriptors-models.md) |
-| [feature/aggression.rs](../../sonara/src/feature/aggression.rs) | Четыре компонента aggression и их измерение на 22 050 Гц | [Признаки](descriptors-models.md) |
+| [feature/aggression.rs](../../sonara/src/feature/aggression.rs) | Четыре компонента aggression; резкость и шероховатость считают `sharpness.rs` и `roughness.rs` рядом | [Признаки](descriptors-models.md) |
 | [feature/](../../sonara/src/feature/) | По файлу на признак анализа: `chroma`, `contrast`, `frame_basics` (centroid, RMS, bandwidth, rolloff, flatness), `frame_stats` (статистики кадров, динамический диапазон), `hpss`, `mel_bands`, `mfcc`, `rhythm_levels`, `silence`, `spectral_shape`, `spectral_texture`, `stereo_field`, `tuning`, `zero_crossing` | [Признаки](descriptors-models.md) |
 | [decompose.rs](../../sonara/src/decompose.rs) | HPSS, NMF, фильтрация по соседям | [DSP](dsp.md) |
 | [effects.rs](../../sonara/src/effects.rs) | Изменение времени/высоты, тишина, remix и разделение мелодии | [DSP](dsp.md) |

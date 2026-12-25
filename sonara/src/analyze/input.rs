@@ -1,6 +1,6 @@
 //! Entry points of the analysis: a file, channels, a mono signal or a batch of files;
 //! what is measured on the input's own channels, and the separate 22 050 Hz lane of the
-//! aggression components.
+//! aggression's forcefulness and rhythm.
 
 use std::path::Path;
 
@@ -49,6 +49,8 @@ pub(crate) struct ChannelMeasures {
     pub(crate) loudness: crate::native_dynamics::Ebur128,
     pub(crate) dynamics: Option<crate::native_dynamics::NativeDynamics>,
     pub(crate) stereo: Option<StereoField>,
+    /// The aggression's harshness (acum) and tension (asper).
+    pub(crate) sharpness_roughness: Option<(Float, Float)>,
     /// The beat grid of a [`GridMode`](super::config::GridMode) other than SONARA's own.
     pub(crate) grid: Option<crate::rekordbox::Grid>,
 }
@@ -83,7 +85,7 @@ pub(crate) fn measure_channels(
     }
     // Independent measures that only read the channels: running them side by
     // side changes no value.
-    let (loudness, (dynamics, stereo)) = rayon::join(
+    let (loudness, (dynamics, (stereo, sharpness_roughness))) = rayon::join(
         // The true peak is the costly part: only the `loudness` group reads it.
         || crate::native_dynamics::ebur128_with(channels, sr, config.wants("loudness")),
         || {
@@ -93,9 +95,19 @@ pub(crate) fn measure_channels(
                         .then(|| crate::native_dynamics::native_dynamics(channels, sr))
                 },
                 || {
-                    config
-                        .wants("stereo_field")
-                        .then(|| stereo_field(channels, sr))
+                    rayon::join(
+                        || {
+                            config
+                                .wants("stereo_field")
+                                .then(|| stereo_field(channels, sr))
+                        },
+                        || {
+                            config
+                                .needs_aggression()
+                                .then(|| aggression_dsp::aggression_sharpness_roughness(channels, sr))
+                                .transpose()
+                        },
+                    )
                 },
             )
         },
@@ -106,6 +118,7 @@ pub(crate) fn measure_channels(
         loudness,
         dynamics,
         stereo,
+        sharpness_roughness: sharpness_roughness?,
         grid: crate::rekordbox::beat_grid(channels, sr, config.grid_mode, config.bpm_range())?,
     })
 }
@@ -143,10 +156,11 @@ fn analyze_file_unguarded(path: &Path, sr: u32, config: &AnalysisConfig) -> Resu
 /// Analyze a signal given as channels: `channels` is (n_channels, n_samples)
 /// at the rate `channels_sr`, `sr` is the analysis rate (0 = `channels_sr`).
 ///
-/// The one path every input takes. Loudness, dynamics and the stereo field are
-/// measured on the channels at `channels_sr`; the channels are then mixed to
-/// mono (arithmetic mean) and resampled to the analysis rate for everything
-/// else. A single channel at the analysis rate is analyzed without a copy.
+/// The one path every input takes. Loudness, dynamics, the stereo field and the
+/// aggression's harshness and tension are measured on the channels at
+/// `channels_sr`; the channels are then mixed to mono (arithmetic mean) and
+/// resampled to the analysis rate for everything else. A single channel at the
+/// analysis rate is analyzed without a copy.
 pub fn analyze_channels(
     channels: ArrayView2<Float>,
     channels_sr: u32,
@@ -307,8 +321,6 @@ fn analyze_signal_with_precomputed_aggression(
 
     let aggression = analyze_canonical_aggression(canonical)?;
     result.aggression_forcefulness = Some(aggression.forcefulness);
-    result.aggression_harshness = Some(aggression.harshness);
-    result.aggression_tension = Some(aggression.tension);
     result.aggression_rhythm = Some(aggression.rhythm);
     result.provenance.requested_features = config.requested_feature_names();
     Ok(result)
@@ -520,7 +532,11 @@ mod tests {
             result.aggression_rhythm,
         ]
         .map(|value| value.expect("aggression requested"));
-        assert!(components.iter().all(|value| (0.0..=1.0).contains(value)));
+        let [forcefulness, sharpness, roughness, rhythm] = components;
+        assert!((0.0..=1.0).contains(&forcefulness) && (0.0..=1.0).contains(&rhythm));
+        // Acum and asper have no upper limit.
+        assert!(sharpness > 0.0 && sharpness.is_finite());
+        assert!(roughness >= 0.0 && roughness.is_finite());
         assert!(result.embedding.is_none());
         assert!(result.embedding_version.is_none());
         assert!(result.mfcc_mean.is_none());

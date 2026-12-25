@@ -134,7 +134,7 @@ pub(crate) fn analyze_signal_inner(
         chroma_raw,
         contrast_frames,
         mut hpcp_raw,
-        aggression_frames,
+        aggression_crest_db,
         wants_spectral_shape,
         wants_spectral_texture,
         wants_tuning,
@@ -698,9 +698,9 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    let aggression_analysis = match &aggression_frames {
-        Some(frames) => Some(aggression_from_frames(
-            frames,
+    let aggression_analysis = match &aggression_crest_db {
+        Some(crest_db) => Some(aggression_from_frames(
+            crest_db,
             &oenv_padded,
             duration_sec,
             &AggressionRhythm {
@@ -951,12 +951,9 @@ pub(crate) fn analyze_signal_inner(
         aggression_forcefulness: aggression_analysis
             .as_ref()
             .map(|analysis| analysis.forcefulness),
-        aggression_harshness: aggression_analysis
-            .as_ref()
-            .map(|analysis| analysis.harshness),
-        aggression_tension: aggression_analysis
-            .as_ref()
-            .map(|analysis| analysis.tension),
+        // Measured on the channels, so present on both routes of the aggression.
+        aggression_harshness: measured.sharpness_roughness.map(|(sharpness, _)| sharpness),
+        aggression_tension: measured.sharpness_roughness.map(|(_, roughness)| roughness),
         aggression_rhythm: aggression_analysis.as_ref().map(|analysis| analysis.rhythm),
         // Mood + instrumentalness: heuristic v1 (opt-in), None unless computed.
         mood_happy: mood.as_ref().map(|m| m.happy),

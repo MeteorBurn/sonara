@@ -959,16 +959,16 @@ The metric is a **weighted, normalized Euclidean distance** (not cosine): all di
 
 ## Aggression components (opt-in)
 
-Four components in `[0, 1]`, measured from the signal with fixed formulas. They
-are **opt-in**: computed by `full` mode or an explicit request, not by `compact`
+Four components, measured from the signal with fixed formulas: two in `[0, 1]`
+and two in the units of a hearing model. They are **opt-in**: computed by `full` mode or an explicit request, not by `compact`
 or `playlist`.
 
 ```python
 r = sonara.analyze_file("track.mp3", features=["aggression"])
 
 r["aggression_forcefulness"]  # low crest factor, dense and strong onsets
-r["aggression_harshness"]     # energy and noise above 4 kHz, no dominant peaks
-r["aggression_tension"]       # sensory dissonance of the rougher frames
+r["aggression_harshness"]     # sharpness, acum (DIN 45692)
+r["aggression_tension"]       # roughness, asper (ECMA-418-2)
 r["aggression_rhythm"]        # onset density, danceability, even beat spacing
 ```
 
@@ -977,20 +977,32 @@ r["aggression_rhythm"]        # onset density, danceability, even beat spacing
   in dB; the number of strong onset frames per second divided by 15; and the
   median onset strength divided by 2. The onset strength is divided by its 90th
   percentile first.
-- **`aggression_harshness`** — the mean of the median share of the energy above
-  4 kHz divided by 0.35, the median spectral flatness above 4 kHz, and one minus
-  the median share of the energy held by the eight strongest bins.
-- **`aggression_tension`** — the 90th percentile of the per-frame dissonance
-  (read on 48 evenly spaced frames) divided by 0.15, clamped to `[0, 1]`.
+- **`aggression_harshness`** — the sharpness of the sound in acum, by the
+  stationary method of DIN 45692 over the Zwicker loudness of ISO 532-1: how far
+  the loudness lies towards high frequencies. 1 acum is a narrow noise at 1 kHz.
+  It has no upper limit; 60 ten-second clips of 30 club tracks read 0.7 to 2.1.
+- **`aggression_tension`** — the roughness of the sound in asper, by clause 7 of
+  ECMA-418-2:2025: fast beating of the level, about 20 to 300 times a second.
+  1 asper is a 1 kHz tone at 60 dB fully modulated at 70 Hz. It has no upper
+  limit; the same clips read 0.1 to 0.8.
 - **`aggression_rhythm`** — the mean of `onset_density` divided by 12, the
   danceability, and the evenness of the beat intervals (one minus their
   coefficient of variation), each clamped to `[0, 1]`.
 
-The components are measured at 22 050 Hz. At another analysis rate the audio is
-resampled to 22 050 Hz for them alone; every other field stays at the rate of
-the call. A tempo range (`bpm_min` / `bpm_max`) does not change them. The values
-they are computed from (danceability, dissonance) are not added to the result
-unless requested.
+Harshness and tension describe the sound, not the emotion: neither was tested
+against listeners' ratings of aggression or musical tension. They are measured on
+the mono mix at the input's own rate, whatever the analysis rate. The hearing
+models need a playback level, which a file does not have: every mix is played at
+73 dB SPL, the level of one loudspeaker at -23 LUFS in EBU Tech 3343, so a louder
+master does not change them. Both are 0 for silence and for less than 400 ms.
+Against the open-source library `phonometry` 4.1.0 the 60 clips differ by at most
+3.4 % in harshness (half of them under 0.03 %) and 1.2 % in tension.
+
+Forcefulness and rhythm are measured at 22 050 Hz. At another analysis rate the
+audio is resampled to 22 050 Hz for them alone; every other field stays at the
+rate of the call. A tempo range (`bpm_min` / `bpm_max`) does not change any of
+the four. The danceability the rhythm reads is not added to the result unless
+requested.
 
 ## Tonal Analysis
 
