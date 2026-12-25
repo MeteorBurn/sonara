@@ -250,7 +250,11 @@ pub(crate) fn frame_pass(
 
         // Sparse chroma projection
         let chroma_col = if extended {
-            frame_chroma(&tables.sparse_chroma, &power_col)
+            frame_chroma(
+                tables.chroma_by_bin.as_ref(),
+                &tables.sparse_chroma,
+                &power_col,
+            )
         } else {
             [0.0; 12]
         };

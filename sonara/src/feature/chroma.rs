@@ -6,12 +6,22 @@ use ndarray::Array2;
 use crate::types::Float;
 
 /// Raw chroma of one frame: the power spectrum projected onto the sparse chroma filterbank
-/// (`filters::sparse_rows` of `filters::chroma`).
+/// (`filters::sparse_rows` of `filters::chroma`), or onto the same weights stored bin by bin
+/// where `chroma_by_bin` has them. Both add the bins of a class in ascending order.
 pub(crate) fn frame_chroma(
+    chroma_by_bin: Option<&(usize, Vec<[Float; 12]>)>,
     sparse_chroma: &[(usize, Vec<Float>)],
     power_col: &[Float],
 ) -> [Float; 12] {
     let mut chroma_col = [0.0_f32; 12];
+    if let Some((sb, bins)) = chroma_by_bin {
+        for (weights, &p) in bins.iter().zip(&power_col[*sb..sb + bins.len()]) {
+            for (sum, &w) in chroma_col.iter_mut().zip(weights) {
+                *sum += w * p;
+            }
+        }
+        return chroma_col;
+    }
     for (c, (sb, weights)) in sparse_chroma.iter().enumerate() {
         let mut sum = 0.0;
         for (k, &w) in weights.iter().enumerate() {

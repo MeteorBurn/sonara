@@ -24,6 +24,10 @@ pub(crate) struct AnalysisTables {
     pub(crate) sparse_mel: Vec<(usize, Vec<Float>)>,
     /// Chroma filterbank rows: the first non-zero bin and the weights from it on.
     pub(crate) sparse_chroma: Vec<(usize, Vec<Float>)>,
+    /// The weights of `sparse_chroma` bin by bin: the first bin and, from it on, the weights of
+    /// the 12 classes. `None` when the rows cover different bins: a zero weight added for a
+    /// missing bin would turn an infinite power into NaN.
+    pub(crate) chroma_by_bin: Option<(usize, Vec<[Float; 12]>)>,
     /// FFT bin center frequencies in Hz.
     pub(crate) freqs: Array1<Float>,
     /// Hann window padded to the FFT size.
@@ -90,6 +94,16 @@ pub(crate) fn analysis_tables(
         // Sparse chroma filterbank
         let cfb = filters::chroma(sr_f, n_fft, 12, 0.0);
         let sparse_chroma = filters::sparse_rows(cfb.view());
+        let (first_bin, n_weights) = (sparse_chroma[0].0, sparse_chroma[0].1.len());
+        let chroma_by_bin = sparse_chroma
+            .iter()
+            .all(|(first, weights)| *first == first_bin && weights.len() == n_weights)
+            .then(|| {
+                let bins = (0..n_weights)
+                    .map(|k| std::array::from_fn(|c| sparse_chroma[c].1[k]))
+                    .collect();
+                (first_bin, bins)
+            });
 
         // Pre-computed DCT-II matrix (n_mfcc × n_mels)
         let dct_matrix = mfcc_dct_matrix(n_mels);
@@ -103,6 +117,7 @@ pub(crate) fn analysis_tables(
         let tables = Rc::new(AnalysisTables {
             sparse_mel,
             sparse_chroma,
+            chroma_by_bin,
             freqs: f,
             win_padded: wp,
             dct_matrix,
