@@ -62,6 +62,9 @@ AGENTS.md
 # of cargo `target/` output and 177 MB of audio next to ~200 KB of actual code.
 # (`/dir/*` + `!/dir/sub/` so a subdir can be re-included.)
 /dev-docs/*
+!/dev-docs/agent-guides/
+/dev-docs/agent-guides/*
+!/dev-docs/agent-guides/descriptor-workflow.md
 !/dev-docs/bench/
 /dev-docs/bench/*
 !/dev-docs/bench/scripts/
