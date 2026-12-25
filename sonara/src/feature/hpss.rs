@@ -56,9 +56,83 @@ fn hpss_window_replace(win: &mut [Float], old: Float, new: Float) {
     }
 }
 
+/// Comparators `(low, high)` that leave the middle pair of 30 values on wires
+/// 14 and 15: Batcher's odd-even merge sort (1968) of 32 wires, less the
+/// comparators on wires 30 and 31, which hold +inf and never move, and those
+/// that do not reach the middle pair. Built from the last stage back; the
+/// comparators of one stage touch different wires.
+const HPSS_MIDDLE: [(usize, usize); 148] = {
+    let mut net = [(0, 0); 148];
+    let mut left = net.len();
+    let mut needed = 0b11_u32 << 14;
+    let mut p = 16;
+    while p > 0 {
+        let mut d = 1;
+        while d <= p {
+            let mut a = d % p;
+            while a + d < 30 {
+                let (b, pair) = (a + d, 1 << a | 1 << (a + d));
+                if ((a - d % p) / d) & 1 == 0 && a / (2 * p) == b / (2 * p) && needed & pair != 0 {
+                    needed |= pair;
+                    left -= 1;
+                    net[left] = (a, b);
+                }
+                a += 1;
+            }
+            d *= 2;
+        }
+        p /= 2;
+    }
+    assert!(left == 0);
+    net
+};
+
+/// `hpss_median` for `k` = 31, 64 cells at a time without a branch on the
+/// data. The windows of cells `j` and `j + 1` share 30 values; with `lo <= hi`
+/// the middle two of those, the median is the window's own value held to
+/// `lo..=hi`.
+fn hpss_median_31(x: &[Float]) -> Vec<Float> {
+    const PAIRS: usize = 32;
+    let half = x.len().div_ceil(2 * PAIRS) * PAIRS;
+    // Value `2 * i + s` of the mirrored column, which starts 15 cells early.
+    let split: [Vec<Float>; 2] = std::array::from_fn(|s| {
+        (0..half + 15)
+            .map(|i| x[hpss_reflect((2 * i + s) as isize - 15, x.len())])
+            .collect()
+    });
+    let mut out = Vec::with_capacity(2 * half);
+    for start in (0..half).step_by(PAIRS) {
+        // Value `r` of the 32 that each pair of windows covers.
+        let row = |r: usize| -> [Float; PAIRS] {
+            let from = &split[r % 2][start + r / 2..][..PAIRS];
+            std::array::from_fn(|i| from[i])
+        };
+        let mut shared: [_; 30] = std::array::from_fn(|r| row(r + 1));
+        for (a, b) in HPSS_MIDDLE {
+            let (low, high) = shared.split_at_mut(b);
+            for (x, y) in low[a].iter_mut().zip(&mut high[0]) {
+                (*x, *y) = if *x < *y { (*x, *y) } else { (*y, *x) };
+            }
+        }
+        let (first, last) = (row(0), row(31));
+        for (i, (a, b)) in first.iter().zip(&last).enumerate() {
+            let (lo, hi) = (shared[14][i], shared[15][i]);
+            out.extend([a.clamp(lo, hi), b.clamp(lo, hi)]);
+        }
+    }
+    out.truncate(x.len());
+    out
+}
+
 /// Median of `x` over the `k` values centred on each index (`k` odd), the axis
 /// mirrored at both ends: one sorted window, one value replaced per step.
+/// The branch-free form of 31 needs `<` to order like `total_cmp`: no NaN and
+/// no sign bit, so all bits up to those of +inf.
 pub(crate) fn hpss_median(x: &[Float], k: usize) -> Vec<Float> {
+    let ordered = |ok: bool, v: &Float| ok & (v.to_bits() <= Float::INFINITY.to_bits());
+    if k == 31 && x.iter().fold(true, ordered) {
+        return hpss_median_31(x);
+    }
     let half = (k / 2) as isize;
     let at = |i: isize| x[hpss_reflect(i, x.len())];
     let mut win: Vec<Float> = (-half..=half).map(at).collect();
