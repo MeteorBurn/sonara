@@ -81,16 +81,31 @@ pub(crate) fn measure_channels(
             validated_zero_crossing_rate(row)?;
         }
     }
+    // Independent measures that only read the channels: running them side by
+    // side changes no value.
+    let (loudness, (dynamics, stereo)) = rayon::join(
+        // The true peak is the costly part: only the `loudness` group reads it.
+        || crate::native_dynamics::ebur128_with(channels, sr, config.wants("loudness")),
+        || {
+            rayon::join(
+                || {
+                    (config.wants("native_dynamics") || config.wants("amplitude_envelope"))
+                        .then(|| crate::native_dynamics::native_dynamics(channels, sr))
+                },
+                || {
+                    config
+                        .wants("stereo_field")
+                        .then(|| stereo_field(channels, sr))
+                },
+            )
+        },
+    );
     Ok(ChannelMeasures {
         channels: channels.nrows(),
         sample_rate: sr,
-        // The true peak is the costly part: only the `loudness` group reads it.
-        loudness: crate::native_dynamics::ebur128_with(channels, sr, config.wants("loudness")),
-        dynamics: (config.wants("native_dynamics") || config.wants("amplitude_envelope"))
-            .then(|| crate::native_dynamics::native_dynamics(channels, sr)),
-        stereo: config
-            .wants("stereo_field")
-            .then(|| stereo_field(channels, sr)),
+        loudness,
+        dynamics,
+        stereo,
         grid: crate::rekordbox::beat_grid(channels, sr, config.grid_mode, config.bpm_range())?,
     })
 }

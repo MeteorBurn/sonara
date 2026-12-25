@@ -8,6 +8,7 @@
 //! Pure functions: no file access, no dependence on the analysis sample rate.
 
 use ndarray::{s, ArrayView2, Axis};
+use rayon::prelude::*;
 
 use crate::loudness_ext::true_peak_db;
 use crate::types::Float;
@@ -203,6 +204,25 @@ fn gate(mean_sq: impl Iterator<Item = f64>, relative_lu: f64) -> Vec<f64> {
     kept
 }
 
+/// Highest true peak over the channels; `None` when every channel is silent.
+fn max_true_peak(channels: ArrayView2<Float>) -> Option<Float> {
+    // The channels are independent and `collect` keeps their order, so the
+    // fold sees the values in channel order.
+    let peaks: Vec<Float> = (0..channels.nrows())
+        .into_par_iter()
+        .map(|c| channels.row(c))
+        // true_peak_db reports a -70 floor for silence; skip those rows instead.
+        .filter(|row| row.iter().any(|v| v.abs() > SILENCE_PEAK))
+        .map(true_peak_db)
+        .collect();
+    peaks
+        .into_iter()
+        .fold(None, |best: Option<Float>, v| {
+            Some(best.map_or(v, |b| b.max(v)))
+        })
+        .filter(|v| v.is_finite())
+}
+
 /// EBU R128 loudness of a multichannel signal. `channels` is
 /// (n_channels, n_samples) at its own sample rate `sr`.
 pub fn ebur128(channels: ArrayView2<Float>, sr: u32) -> Ebur128 {
@@ -224,15 +244,21 @@ pub(crate) fn ebur128_with(channels: ArrayView2<Float>, sr: u32, true_peak: bool
         return out;
     }
 
-    // BS.1770 weights follow speaker positions; past 5.1 the channel count
-    // alone does not say which channel sits where, so the mono mix is measured
-    // as one channel.
-    let energy = if channels.nrows() <= 6 {
-        sub_block_energy(channels, sr)
-    } else {
-        let mono = crate::core::audio::to_mono(channels);
-        sub_block_energy(mono.view().insert_axis(Axis(0)), sr)
-    };
+    let (energy, true_peak_dbtp) = rayon::join(
+        || {
+            // BS.1770 weights follow speaker positions; past 5.1 the channel count
+            // alone does not say which channel sits where, so the mono mix is measured
+            // as one channel.
+            if channels.nrows() <= 6 {
+                sub_block_energy(channels, sr)
+            } else {
+                let mono = crate::core::audio::to_mono(channels);
+                sub_block_energy(mono.view().insert_axis(Axis(0)), sr)
+            }
+        },
+        || true_peak.then(|| max_true_peak(channels)).flatten(),
+    );
+    out.true_peak_dbtp = true_peak_dbtp;
     let mut prefix = Vec::with_capacity(energy.len() + 1);
     let mut total = 0.0f64;
     prefix.push(total);
@@ -268,18 +294,6 @@ pub(crate) fn ebur128_with(channels: ArrayView2<Float>, sr: u32, true_peak: bool
         out.range_lu = finite(at(0.95) - at(0.10));
     }
 
-    if !true_peak {
-        return out;
-    }
-    out.true_peak_dbtp = channels
-        .outer_iter()
-        // true_peak_db reports a -70 floor for silence; skip those rows instead.
-        .filter(|row| row.iter().any(|v| v.abs() > SILENCE_PEAK))
-        .map(true_peak_db)
-        .fold(None, |best: Option<Float>, v| {
-            Some(best.map_or(v, |b| b.max(v)))
-        })
-        .filter(|v| v.is_finite());
     out
 }
 
