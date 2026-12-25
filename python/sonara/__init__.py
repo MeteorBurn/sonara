@@ -65,7 +65,7 @@ def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None,
     ``aggression``, ``fingerprint``, ``loudness``, ``native_dynamics``,
     ``amplitude_envelope``, ``stereo_field``, ``silence``, ``key_candidates``,
     and the file-only ``tags``.
-    See the README for what each one returns.
+    See docs/result-fields.md for what each one returns.
 
     ``grid_mode`` picks the algorithm behind ``bpm``, ``beats`` and everything
     counted on them, as ``mode`` picks the descriptors: ``"sonara"`` (the

@@ -36,7 +36,7 @@ Adding, renaming or removing a result field reaches all of these:
 | `sonara/src/analyze/` | `registry.rs` (row, evidence, embedding lists, expected names in tests), `track_analysis.rs`, `pipeline.rs`, `augment.rs`, docs in `config.rs` |
 | Bindings | `sonara-python/src/record_dict.rs` (writing and reading), `python/sonara/__init__.py`, `__init__.pyi`, `_result.py` |
 | Other code | `sonara/tests`, `sonara/benches`, `sonara/examples`, `tests/python`, `dev-docs/bench/scripts/bpm-grid/` |
-| Docs | `README.md`, `docs/`, `docs/ru/`, `CHANGELOG.md`, the [consumer contract](docs/consumer-contract.md) |
+| Docs | `docs/result-fields.md`, its page in `docs/methods/`, `docs/python-api.md`, `README.md` if it names the field, `CHANGELOG.md`, the [consumer contract](docs/consumer-contract.md) |
 | Local | the feature list in `native-dynamics/snapshot.py`, the metric tracker |
 
 ## Engineering contracts
@@ -46,9 +46,23 @@ Adding, renaming or removing a result field reaches all of these:
 - **Modes:** opt-in families such as `beatgrid` and `hpss` run in `full` mode or through `features=[...]`. `compact` and `playlist` never enable them. A result holds what was requested, without leaked dependencies.
 - **Stored results:** additive fields use per-feature freshness. Before changing stored fields, the schema or the similarity layout, read the [consumer contract](docs/consumer-contract.md).
 - **Packaging:** wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. Symphonia is pinned to `=0.6.1`, Hound is a patched vendored copy. Update `BUILD-METADATA.md` only for a published fork release.
-- **Where files go:** the library description in `README.md`, user docs in `docs/` and `docs/ru/`, shipped changes in `CHANGELOG.md`. Plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
+- **Where files go:** the library description in `README.md`, user docs in `docs/`, decisions that are expensive to reverse in `docs/decisions/`, shipped changes in `CHANGELOG.md`. Plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
 
-User docs describe the library as it is now. For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
+### User documentation
+
+English only. It describes the library as it is now, without history or plans, and changes together with the behavior it describes. Each kind of fact has one main page; the others link to it:
+
+| Page | Owns |
+| --- | --- |
+| `docs/result-fields.md` | every result key: unit, range, when it is absent, `None` or a fallback. One `##` section per feature, named exactly like the feature |
+| `docs/methods/` | how a value is computed, its limits and its sources |
+| `docs/python-api.md`, `docs/rust-api.md` | calls, parameters, errors. Python lists only what `import sonara` has |
+| `docs/architecture.md` | path of the signal, module map: update it when a file is added, moved or removed |
+| `docs/decisions/` | decisions for the public. The owner's working record stays `REWORK_DECISIONS_2026-11-29.md` |
+
+Take every statement from the code and run the Python examples you change. Headings are link targets: search for links before renaming one. No speed or accuracy figures without a source in git, no local paths, no DJTS, no advice on which grid preset suits which music.
+
+For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Checks
 

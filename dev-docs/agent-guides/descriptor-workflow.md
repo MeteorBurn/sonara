@@ -33,7 +33,7 @@ section "Как делается дескриптор") and updated to the curre
    | Part | Files | May build |
    | --- | --- | --- |
    | Core | `sonara/src/feature/<name>.rs` or the existing file of the family; `sonara/src/analyze/` (`registry.rs`, `track_analysis.rs`, `augment.rs`, and `config.rs`, `input.rs`, `frame_pass.rs`, `pipeline.rs` as needed); unit tests | `cargo check` and `cargo test -p sonara --lib <filter>` |
-   | Bindings and docs | `sonara-python/src/record_dict.rs`, `python/sonara/__init__.pyi`, `python/sonara/__init__.py`, the suite file in `tests/python/`, `README.md`, `docs/`, `docs/ru/`, `CHANGELOG.md` | nothing |
+   | Bindings and docs | `sonara-python/src/record_dict.rs`, `python/sonara/__init__.pyi`, `python/sonara/__init__.py`, the suite file in `tests/python/`, `README.md` if it names the field, `docs/result-fields.md`, its page in `docs/methods/`, `docs/python-api.md`, `CHANGELOG.md` | nothing |
    | Acceptance | `dev-docs/bench/scripts/<descriptor>/`, independent NumPy calculation | nothing |
 
 7. **Lead verifies.** Read the whole diff. Run the checks that `AGENTS.md` ("Checks")

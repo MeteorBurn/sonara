@@ -55,7 +55,7 @@ The original asks and what shipped. Kept for lineage; do not re-raise them.
 | Ask (2026-07-15) | Shipped |
 |---|---|
 | **Self-describing time.** `beats` / `onset_frames` / downbeats were frame indices; effective sample rate and `hop_length` were internal to `analyze.rs`. | `TrackAnalysis.provenance: AnalysisProvenance` (always present) carries effective post-resample `sample_rate` and `hop_length`, plus `frame_to_sec` / `beats_sec` / `onsets_sec` / `downbeats_sec` helpers. |
-| **Typed event records with spans.** `chord_sequence: Option<Vec<String>>` had no temporal alignment; segments were tuples. | `chord_events: Option<Vec<ChordEvent>>` (`{ label, start_sec, end_sec }`, merged runs, contiguous, covering the track); `segments` is a named `SegmentEvent { start_sec, end_sec, energy }`. |
+| **Typed event records with spans.** `chord_sequence: Option<Vec<String>>` had no temporal alignment; segments were tuples. | `chord_events: Option<Vec<ChordEvent>>` (`{ label, start_sec, end_sec }`, merged runs, contiguous, covering the track); `segments` is a named `SegmentEvent { start_sec, end_sec, strength }`. |
 | **Persistable provenance** to detect stale analysis. | `AnalysisProvenance { schema_version, sample_rate, hop_length, mode, requested_features (sorted), … }`, pinned to `ANALYSIS_SCHEMA_VERSION` (now 8), bumped whenever field meaning or units change. |
 
 ## Standing boundaries — what sonara undertakes to hold
@@ -258,8 +258,8 @@ declared dependency map
 which names each feature's dependency class and the record fields a decode-free
 recompute reads (`augment_analysis` / `can_augment` consume the same map, so a
 missing feature can often be filled in without re-decoding the audio).
-Presence fails for one group: `tags` is an absent key, not an empty map, when the
-container carries none (WAV always), so key it on
+Presence fails for one group: `tags` is an absent key for a WAV file, which is never
+read for tags (a file of another format without tags gives an empty map), so key it on
 `provenance.requested_features` instead (a `full`-mode file record has no
 feature list: there `provenance.mode` equal to `full` says tags were read). The Python module exports
 `ANALYSIS_SCHEMA_VERSION` and `FINGERPRINT_VERSION` for these comparisons, and
