@@ -5,10 +5,6 @@
 //!
 //! Tier 1 (signal-grounded): energy, danceability, key detection
 //! Tier 2 (heuristic approximations): valence, acousticness
-//!
-//! `mood_*` (heuristic v1, a rough hint in the same spirit as valence and acousticness, not an
-//! ML classifier) is in `crate::mood` and re-exported here. `instrumentalness` is
-//! `1 - vocalness`: see `crate::vocal`.
 
 use ndarray::ArrayView1;
 
@@ -538,11 +534,6 @@ pub fn acousticness(
     let calm = (1.0 - (onset_density / 5.2).clamp(0.0, 1.0)).clamp(0.0, 1.0);
     (0.30 * tonal + 0.30 * hf + 0.20 * bright + 0.20 * calm).clamp(0.0, 1.0)
 }
-
-// Kept at this public path for compatibility; implementation is isolated so
-// mood-specific accuracy work no longer requires editing this cross-cutting
-// perceptual module.
-pub use crate::mood::{mood_scores, MoodScores};
 
 // ============================================================
 // Tests

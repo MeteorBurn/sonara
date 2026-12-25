@@ -364,9 +364,6 @@ fn test_full_mode_computes_every_feature() {
     let r = analyze_signal(y.view(), SR, &full()).unwrap();
     assert!(r.leading_silence_sec.is_some(), "silence");
     assert!(r.key_candidates.is_some(), "key_candidates");
-    assert!(r.vocalness.is_some(), "vocalness");
-    assert!(r.instrumentalness.is_some(), "instrumentalness");
-    assert!(r.mood_happy.is_some(), "mood");
     assert!(r.energy_curve.is_some(), "structure");
     assert!(r.embedding.is_some(), "embedding");
     assert!(r.fingerprint.is_some(), "fingerprint");
@@ -408,34 +405,25 @@ fn test_optin_absent_by_default() {
         assert!(r.leading_silence_sec.is_none(), "silence must be opt-in");
         assert!(r.trailing_silence_sec.is_none());
         assert!(r.key_candidates.is_none(), "key_candidates must be opt-in");
-        assert!(r.vocalness.is_none(), "vocalness must be opt-in");
-        assert!(r.mood_happy.is_none(), "mood must be opt-in");
-        assert!(r.mood_aggressive.is_none());
-        assert!(r.mood_relaxed.is_none());
-        assert!(r.mood_sad.is_none());
-        assert!(
-            r.instrumentalness.is_none(),
-            "instrumentalness must be opt-in"
-        );
     }
 }
 
 #[test]
-fn test_mood_pipeline_optin_and_no_leak() {
+fn test_optin_triggers_extended_pass_without_leaking_dependencies() {
+    let cfg = feature_config(&["key_candidates"]);
+    assert!(cfg.needs_extended());
     let y = sine(440.0, SR, 3.0);
-    let r = analyze_signal(y.view(), SR, &feature_config(&["mood"])).unwrap();
-    for v in [r.mood_happy, r.mood_aggressive, r.mood_relaxed, r.mood_sad] {
-        let v = v.expect("mood_* must be Some when mood requested");
-        assert!(
-            (0.0..=1.0).contains(&v) && v.is_finite(),
-            "mood out of range {}",
-            v
-        );
-    }
-    // Requesting mood must NOT leak the key / valence / dissonance fields.
-    assert!(r.key.is_none(), "mood must not leak key");
-    assert!(r.valence.is_none(), "mood must not leak valence");
-    assert!(r.dissonance.is_none(), "mood must not leak dissonance");
+    let r = analyze_signal(y.view(), SR, &cfg).unwrap();
+    assert!(r.key_candidates.is_some());
+    assert!(r.key.is_none() && r.valence.is_none() && r.dissonance.is_none());
+    // The spectral summaries the pass computed are not part of the request.
+    assert!(r.spectral_flatness_mean.is_none() && r.spectral_contrast_mean.is_none());
+    assert!(r.mfcc_mean.is_none() && r.chroma_mean.is_none());
+    assert!(r.spectral_bandwidth_mean.is_none() && r.spectral_rolloff_mean.is_none());
+
+    // A requested summary is still returned next to the feature it feeds.
+    let r = analyze_signal(y.view(), SR, &feature_config(&["key_candidates", "chroma"])).unwrap();
+    assert!(r.chroma_mean.is_some() && r.spectral_contrast_mean.is_none());
 }
 
 #[test]

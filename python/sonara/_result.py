@@ -116,7 +116,6 @@ class TrackAnalysis(dict):
             ("danceability", "Danceability"),
             ("valence", "Valence"),
             ("acousticness", "Acousticness"),
-            ("instrumentalness", "Instrumentalness"),
         ):
             if key in self:
                 perceptual.append((label, f"{self[key]:.2f}"))
@@ -131,16 +130,6 @@ class TrackAnalysis(dict):
             perceptual.append(("ReplayGain", f"{self['replaygain_db']:+.1f} dB"))
         if "loudness_range_lu" in self:
             perceptual.append(("Loudness range", f"{self['loudness_range_lu']:.1f} LU"))
-        # --- vocalness ---
-        if "vocalness" in self:
-            perceptual.append(("Vocalness", f"{self['vocalness']:.2f}"))
-        # --- mood (heuristic v1) ---
-        if "mood_happy" in self:
-            perceptual.append((
-                "Mood",
-                f"happy {self['mood_happy']:.2f} · relaxed {self['mood_relaxed']:.2f} "
-                f"· sad {self['mood_sad']:.2f} · aggressive {self['mood_aggressive']:.2f}",
-            ))
         # --- similarity ---
         if "embedding" in self:
             ver = self.get("embedding_version", "?")

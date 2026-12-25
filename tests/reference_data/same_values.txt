@@ -350,11 +350,6 @@ TrackAnalysis {
     embedding: None,
     aggression_harshness: None,
     aggression_tension: None,
-    mood_happy: None,
-    mood_aggressive: None,
-    mood_relaxed: None,
-    mood_sad: None,
-    instrumentalness: None,
     beat_times_sec: None,
     grid_offset_sec: None,
     downbeats: None,
@@ -372,7 +367,6 @@ TrackAnalysis {
     leading_silence_sec: None,
     trailing_silence_sec: None,
     key_candidates: None,
-    vocalness: None,
     fingerprint: None,
     embedding_version: None,
     tags: None,
@@ -1316,11 +1310,6 @@ TrackAnalysis {
     embedding: None,
     aggression_harshness: None,
     aggression_tension: None,
-    mood_happy: None,
-    mood_aggressive: None,
-    mood_relaxed: None,
-    mood_sad: None,
-    instrumentalness: None,
     beat_times_sec: None,
     grid_offset_sec: None,
     downbeats: None,
@@ -1344,7 +1333,6 @@ TrackAnalysis {
     leading_silence_sec: None,
     trailing_silence_sec: None,
     key_candidates: None,
-    vocalness: None,
     fingerprint: None,
     embedding_version: None,
     tags: None,
@@ -3951,21 +3939,6 @@ TrackAnalysis {
     aggression_tension: Some(
         0.4792155,
     ),
-    mood_happy: Some(
-        0.34190363,
-    ),
-    mood_aggressive: Some(
-        0.3976146,
-    ),
-    mood_relaxed: Some(
-        0.50744236,
-    ),
-    mood_sad: Some(
-        0.7828775,
-    ),
-    instrumentalness: Some(
-        1.0,
-    ),
     beat_times_sec: Some(
         [
             2.0251067545017483,
@@ -4212,9 +4185,6 @@ TrackAnalysis {
                 0.45325142,
             ),
         ],
-    ),
-    vocalness: Some(
-        0.0,
     ),
     fingerprint: Some(
         [

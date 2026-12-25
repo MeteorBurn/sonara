@@ -44,7 +44,7 @@
 //! - `augment`: recomputing features onto a stored record.
 //!
 //! The formulas are not here: they are in `crate::feature`, `crate::onset`, `crate::beat`,
-//! `crate::beatgrid`, `crate::tonal`, `crate::perceptual`, `crate::mood`, `crate::vocal`,
+//! `crate::beatgrid`, `crate::tonal`, `crate::perceptual`,
 //! `crate::native_dynamics`, `crate::loudness_ext`, `crate::structure`, `crate::fingerprint`
 //! and `crate::similarity`.
 

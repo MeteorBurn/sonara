@@ -64,7 +64,7 @@ def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None,
     ``structure``, ``embedding``,
     ``aggression``, ``fingerprint``, ``loudness``, ``native_dynamics``,
     ``amplitude_envelope``, ``stereo_field``, ``silence``, ``key_candidates``,
-    ``vocalness``, ``instrumentalness``, ``mood``, and the file-only ``tags``.
+    and the file-only ``tags``.
     See the README for what each one returns.
 
     ``grid_mode`` picks the algorithm behind ``bpm``, ``beats`` and everything
@@ -155,9 +155,6 @@ def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bp
     re-analysis at the record's own ``provenance.sample_rate`` computing exactly
     the blocked features; without it the call raises ``ValueError`` naming
     each blocked feature and why.
-
-    ``vocalness``/``instrumentalness`` are one shared value and always update
-    together (either name requests both).
 
     A record whose ``provenance.schema_version`` differs from this build's
     schema raises ``ValueError`` (augmenting would mix field eras —

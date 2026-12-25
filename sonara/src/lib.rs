@@ -13,7 +13,6 @@ pub mod feature;
 pub mod filters;
 pub mod fingerprint;
 pub mod loudness_ext;
-mod mood;
 pub mod native_dynamics;
 pub mod onset;
 pub mod perceptual;
@@ -25,7 +24,6 @@ pub mod structure;
 pub mod tonal;
 pub mod types;
 pub mod util;
-pub mod vocal;
 
 // Re-export commonly used items at crate root
 pub use error::{Result, SonaraError};

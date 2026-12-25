@@ -14,7 +14,6 @@ use super::track_analysis::{TrackAnalysis, ANALYSIS_SCHEMA_VERSION};
 use crate::error::{Result, SonaraError};
 use crate::perceptual;
 use crate::types::Float;
-use crate::vocal::{instrumentalness_from_vocalness, vocalness_heuristic_v2};
 
 // ============================================================
 // Augment: recompute named features onto a cached record
@@ -247,40 +246,6 @@ fn recompute_decode_free(out: &mut TrackAnalysis, name: &str) {
                     .collect(),
             );
         }
-        "vocalness" | "instrumentalness" => {
-            // One shared value → both fields update together.
-            let v = vocalness_heuristic_v2(
-                out.spectral_contrast_mean.as_deref(),
-                out.spectral_flatness_mean,
-                out.rms_mean,
-            );
-            out.vocalness = v;
-            out.instrumentalness = instrumentalness_from_vocalness(v);
-        }
-        "mood" => {
-            let chroma = out.chroma_mean.as_ref().expect("evidence checked");
-            let kr = perceptual::detect_key(chroma);
-            // Raw scalar inputs, never the cached energy/danceability fields —
-            // mood_scores recomputes those internally, and bit-equality with
-            // the pipeline depends on that. The record's `dissonance` is fed
-            // as-is (that is why it is in mood's evidence list): the result
-            // equals a pipeline run that co-requests `dissonance`.
-            let m = perceptual::mood_scores(
-                Some(&kr),
-                out.bpm,
-                out.rms_mean,
-                out.spectral_centroid_mean,
-                out.onset_density,
-                out.spectral_bandwidth_mean.expect("evidence checked"),
-                &out.beats,
-                out.dissonance,
-                out.dynamic_range_db,
-            );
-            out.mood_happy = Some(m.happy);
-            out.mood_aggressive = Some(m.aggressive);
-            out.mood_relaxed = Some(m.relaxed);
-            out.mood_sad = Some(m.sad);
-        }
         "embedding" => {
             let emb = crate::similarity::embed(out);
             out.embedding = Some(emb);
@@ -483,18 +448,6 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
             out.trailing_silence_sec = fresh.trailing_silence_sec;
         }
         "key_candidates" => out.key_candidates = fresh.key_candidates.clone(),
-        "vocalness" | "instrumentalness" => {
-            // The pair is one shared value; the fallback set always contains
-            // both names when either was requested (see augment_analysis).
-            out.vocalness = fresh.vocalness;
-            out.instrumentalness = fresh.instrumentalness;
-        }
-        "mood" => {
-            out.mood_happy = fresh.mood_happy;
-            out.mood_aggressive = fresh.mood_aggressive;
-            out.mood_relaxed = fresh.mood_relaxed;
-            out.mood_sad = fresh.mood_sad;
-        }
         "tags" => out.tags = fresh.tags.clone(),
         other => unreachable!("merge for unregistered feature {other}"),
     }
@@ -514,12 +467,6 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
 ///   *standalone* meaning of the feature. Features are processed in canonical
 ///   registry order against the progressively augmented clone, so one call
 ///   can both recompute `energy` and build the `embedding` that reads it.
-/// - **`mood`** is fed the record's `dissonance` value (that is why it is in
-///   mood's evidence list); the result equals a pipeline run co-requesting
-///   `dissonance`. Its energy/danceability inputs are recomputed internally
-///   from raw scalars, never read from the cached `energy`/`danceability`.
-/// - **`vocalness`/`instrumentalness`** are one shared value, so requesting
-///   either writes *both* fields.
 /// - **Audio fallback**: requested features of `Audio`/`FrameCurves` class,
 ///   or whose evidence is missing on this record, need the audio again. With
 ///   `audio: Some(path)`, one `analyze_file` run at the **record's**
@@ -622,23 +569,10 @@ pub fn augment_analysis(
                 ),
             });
         };
-        let mut fallback_names: HashSet<String> = fallback
+        let fallback_names: HashSet<String> = fallback
             .iter()
             .map(|(name, _)| (*name).to_string())
             .collect();
-        // The vocalness/instrumentalness pair is one shared value: compute +
-        // merge both together.
-        let wants_vocalness_fallback =
-            fallback_names.contains("vocalness") || fallback_names.contains("instrumentalness");
-        if wants_vocalness_fallback {
-            fallback_names.insert("vocalness".to_string());
-            fallback_names.insert("instrumentalness".to_string());
-        }
-        let merge_names: Vec<String> = {
-            let mut names: Vec<String> = fallback_names.iter().cloned().collect();
-            names.sort_unstable();
-            names
-        };
         let fallback_config = AnalysisConfig {
             mode: config.mode,
             features: Some(fallback_names),
@@ -653,7 +587,7 @@ pub fn augment_analysis(
         // The record's sample rate, NOT a caller default: frame-index fields
         // and frame-derived values must stay in the record's rate domain.
         let fresh = analyze_file(path, cached.provenance.sample_rate, &fallback_config)?;
-        for name in &merge_names {
+        for (name, _) in &fallback {
             merge_feature_fields(&mut out, &fresh, name);
         }
     }
@@ -762,11 +696,6 @@ mod tests {
             ("valence", &["valence"]),
             ("acousticness", &["acousticness"]),
             ("key_candidates", &["key_candidates"]),
-            ("vocalness", &["vocalness"]),
-            ("instrumentalness", &["instrumentalness"]),
-            // mood's declared evidence includes dissonance: augment feeds the
-            // record's value, and a mood-only run computes it as well.
-            ("mood", &["mood"]),
             ("embedding", &["embedding"]),
         ];
         let mut mismatches: Vec<String> = Vec::new();
@@ -799,20 +728,6 @@ mod tests {
                     "key_candidates",
                     aug.key_candidates == direct.key_candidates,
                 ),
-                "vocalness" => check("vocalness", aug.vocalness == direct.vocalness),
-                "instrumentalness" => check(
-                    "instrumentalness",
-                    aug.instrumentalness == direct.instrumentalness,
-                ),
-                "mood" => {
-                    check("mood_happy", aug.mood_happy == direct.mood_happy);
-                    check(
-                        "mood_aggressive",
-                        aug.mood_aggressive == direct.mood_aggressive,
-                    );
-                    check("mood_relaxed", aug.mood_relaxed == direct.mood_relaxed);
-                    check("mood_sad", aug.mood_sad == direct.mood_sad);
-                }
                 "embedding" => {
                     check("embedding", aug.embedding == direct.embedding);
                     check(

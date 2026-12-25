@@ -120,8 +120,7 @@ pub struct AnalysisConfig {
     /// short-term max, LRA), `native_dynamics` (sample peak and crest factors),
     /// `amplitude_envelope`, `stereo_field` (Side share and L/R correlation),
     /// `silence` (leading/trailing silence offsets),
-    /// `key_candidates` (top-3 keys), `vocalness` and `instrumentalness`
-    /// (vocal presence and its inverse), `mood` (four mood affinities)
+    /// `key_candidates` (top-3 keys)
     ///
     /// **Opt-in, files only (`analyze_file` / `analyze_batch`):**
     /// `tags` (file metadata)
@@ -217,11 +216,6 @@ impl AnalysisConfig {
     /// Check if a feature should be computed.
     pub(crate) fn wants(&self, name: &str) -> bool {
         let spec = feature_spec(name).expect("internal feature name must be registered");
-        // mood_aggressive weighs dissonance; computing it whenever mood is wanted
-        // keeps the score independent of whether dissonance was also requested.
-        if name == "dissonance" && self.wants("mood") {
-            return true;
-        }
         if self.features.is_some() {
             self.emits(name)
         } else {

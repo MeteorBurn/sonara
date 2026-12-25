@@ -689,15 +689,3 @@ fn accuracy_perceptual_dfa_returns_value() {
         d
     );
 }
-
-#[test]
-fn accuracy_perceptual_tier3_placeholders() {
-    let y = sine(440.0, 22050, 2.0);
-    let r = sonara::analyze::analyze_signal(y.view(), 22050, &sonara::analyze::playlist()).unwrap();
-    // Tier 3 features should be None (not yet implemented)
-    assert!(r.mood_happy.is_none());
-    assert!(r.mood_aggressive.is_none());
-    assert!(r.mood_relaxed.is_none());
-    assert!(r.mood_sad.is_none());
-    assert!(r.instrumentalness.is_none());
-}

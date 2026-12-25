@@ -506,20 +506,6 @@ pub struct TrackAnalysis {
     /// and for less than 400 ms.
     pub aggression_tension: Option<Float>,
 
-    // -- Mood + instrumentalness (heuristic v1, opt-in) --
-    /// Mood affinities in `[0, 1]`, **heuristic v1 (not ML)**. Opt-in via
-    /// `features=["mood"]` or Full mode; all four populate together.
-    pub mood_happy: Option<Float>,
-    pub mood_aggressive: Option<Float>,
-    pub mood_relaxed: Option<Float>,
-    pub mood_sad: Option<Float>,
-    /// Inverse of the vocalness heuristic (`1 - vocalness`, clamped `[0, 1]`),
-    /// **heuristic v2 (not ML)**. Opt-in via `features=["instrumentalness"]` or
-    /// Full mode; requires the extended pass (shares `vocalness`'s
-    /// contrast/flatness inputs).
-    /// Semantics changed in 0.2.4 — see [`vocalness`](Self::vocalness).
-    pub instrumentalness: Option<Float>,
-
     // --- beat grid ---
     // Opt-in (Full mode or features=["beatgrid"]); `None` in the compact
     // and playlist modes.
@@ -587,17 +573,6 @@ pub struct TrackAnalysis {
     /// equals `key`.
     pub key_candidates: Option<Vec<(String, String, Float)>>,
 
-    // --- vocalness ---
-    /// Vocal-presence heuristic in `[0, 1]` (**heuristic v2**, not a classifier).
-    /// Measures the prominence of vocal/broadband energy filling the ~0.8-5.6 kHz
-    /// spectral valleys (low mid-band peak-to-valley contrast → high vocalness):
-    /// it rises harsh > clean > instrumental (screamed metal ≈ 1.0, clean singing
-    /// mid, solo sax/flute/violin low). Semantics changed in 0.2.4 (was a mel-based
-    /// tonal+syllabic heuristic that inverted on distorted vocals). Known ambiguous
-    /// cases: sparse voice+piano ballads read mid-low; a voice-mimicking solo violin
-    /// reads borderline. Opt-in via `features=["vocalness"]` or Full mode; requires
-    /// the extended pass (mid-band spectral contrast). `None` unless computed.
-    pub vocalness: Option<Float>,
     // --- fingerprint ---
     /// Acoustic fingerprint (raw sub-fingerprint sequence, ~8 `u32`/sec) for
     /// duplicate detection. Opt-in: `Some` when the `"fingerprint"` feature is

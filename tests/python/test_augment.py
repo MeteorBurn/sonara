@@ -9,7 +9,6 @@ temporary WAV with the stdlib wave module.
 """
 
 import copy
-import math
 import os
 import sys
 import tempfile
@@ -329,13 +328,12 @@ test("empty augment round-trips opt-in fields exactly", _roundtrip_optin)
 # Decode-free recompute equals a direct request over the same audio
 # ------------------------------------------------------------
 def _augment_equals_direct():
-    aug = sonara.augment_analysis(REC_PLAYLIST, ["vocalness", "key_candidates", "embedding"])
-    direct_v = sonara.analyze_signal(_y, sr=SR, features=["vocalness"])
+    aug = sonara.augment_analysis(REC_PLAYLIST, ["key", "key_candidates", "embedding"])
+    direct_key = sonara.analyze_signal(_y, sr=SR, features=["key"])
     direct_k = sonara.analyze_signal(_y, sr=SR, features=["key_candidates"])
     direct_e = sonara.analyze_signal(_y, sr=SR, features=["embedding"])
-    assert aug["vocalness"] == direct_v["vocalness"], (aug["vocalness"], direct_v["vocalness"])
-    # vocalness/instrumentalness recompute together from one shared value.
-    assert math.isclose(aug["instrumentalness"], 1.0 - aug["vocalness"], abs_tol=1e-6)
+    for k in ("key", "key_confidence", "key_camelot"):
+        assert aug[k] == direct_key[k], (k, aug[k], direct_key[k])
     assert aug["key_candidates"] == direct_k["key_candidates"]
     assert aug["embedding"] == direct_e["embedding"]
     assert aug["embedding_version"] == direct_e["embedding_version"]
@@ -344,17 +342,7 @@ def _augment_equals_direct():
     assert aug["bpm"] == REC_PLAYLIST["bpm"]
 
 
-test("decode-free augment equals direct request (vocalness/key_candidates/embedding)", _augment_equals_direct)
-
-
-def _augment_mood_equals_direct():
-    aug = sonara.augment_analysis(REC_PLAYLIST, ["mood"])
-    direct = sonara.analyze_signal(_y, sr=SR, features=["mood", "dissonance"])
-    for k in ("mood_happy", "mood_aggressive", "mood_relaxed", "mood_sad"):
-        assert aug[k] == direct[k], (k, aug[k], direct[k])
-
-
-test("decode-free mood augment equals direct co-request with dissonance", _augment_mood_equals_direct)
+test("decode-free augment equals direct request (key/key_candidates/embedding)", _augment_equals_direct)
 
 
 def _requested_features_union():

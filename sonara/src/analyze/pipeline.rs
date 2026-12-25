@@ -32,7 +32,6 @@ use crate::feature::tuning::tuning_summary;
 use crate::feature::zero_crossing::frame_zero_crossing_rates;
 use crate::perceptual;
 use crate::types::*;
-use crate::vocal::{instrumentalness_from_vocalness, vocalness_heuristic_v2};
 
 /// Minimum number of frames to justify rayon thread overhead.
 pub(crate) const PARALLEL_THRESHOLD: usize = 32;
@@ -614,8 +613,6 @@ pub(crate) fn analyze_signal_inner(
     let wants_key = extended && config.wants("key");
     let wants_valence = extended && (config.wants("valence") || config.wants("key"));
     let wants_acoustic = extended && config.wants("acousticness");
-    // mood (heuristic v1) is extended-gated (needs chroma/key).
-    let wants_mood = extended && config.wants("mood");
 
     let energy = if wants_energy {
         Some(perceptual::energy(
@@ -638,8 +635,8 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    // Key detection requires chroma (resolved as dependency). mood also needs it.
-    let key_result = if wants_key || wants_valence || wants_mood {
+    // Key detection requires chroma (resolved as dependency).
+    let key_result = if wants_key || wants_valence {
         chroma_mean.as_ref().map(|c| perceptual::detect_key(c))
     } else {
         None
@@ -664,26 +661,6 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    // --- mood (heuristic v1) ---
-    // Extended-gated; recomputes energy/danceability internally so it does not
-    // depend on whether those fields were also requested. Only the four mood_*
-    // fields are emitted — `key`/`valence` stay `None` unless individually wanted.
-    let mood = if wants_mood {
-        Some(perceptual::mood_scores(
-            key_result.as_ref(),
-            bpm,
-            rms_mean,
-            centroid_mean,
-            onset_density,
-            bw_mean,
-            &beats,
-            dissonance_val,
-            dynamic_range_db,
-        ))
-    } else {
-        None
-    };
-
     // --- fingerprint ---
     // Opt-in (see FEATURE_REGISTRY): runs only in Full mode or when the caller
     // requested the "fingerprint" feature, so Compact and Playlist
@@ -699,15 +676,12 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    // key_result may also have been computed solely to feed mood; only surface
-    // the key fields when key/valence was actually requested (no mood leakage).
-    let emit_key = wants_key || wants_valence;
     let (key, key_confidence, key_camelot) = match key_result.as_ref() {
-        Some(kr) if emit_key => {
+        Some(kr) => {
             let (key, confidence, camelot) = perceptual::key_fields(kr);
             (Some(key), Some(confidence), camelot)
         }
-        _ => (None, None, None),
+        None => (None, None, None),
     };
 
     // ================================================================
@@ -774,36 +748,6 @@ pub(crate) fn analyze_signal_inner(
                 .map(|kc| (kc.key, kc.camelot.to_string(), kc.score))
                 .collect::<Vec<_>>()
         })
-    } else {
-        None
-    };
-
-    // --- vocalness / instrumentalness (heuristic v2, 0.2.4) ---
-    // Mid-band spectral contrast, from the extended pass. Voice and (especially)
-    // screamed/broadband vocals fill the ~0.8-5.6 kHz spectral valleys → LOW
-    // peak-to-valley contrast → HIGH vocalness; clean solo pitched instruments
-    // leave deep valleys → HIGH contrast → LOW vocalness. A lift-only flatness
-    // term nudges harsh/broadband material further up. instrumentalness (still
-    // the inverse) shares the value; we compute it whenever either is wanted and
-    // split the emission. Requires spectral_contrast_mean + spectral_flatness_mean
-    // (extended pass) — hence both are extended in FEATURE_REGISTRY. The formula is
-    // `crate::vocal::vocalness_heuristic_v2`; the same file keeps the superseded v1.
-    let vocalness_val = if config.wants("vocalness") || config.wants("instrumentalness") {
-        vocalness_heuristic_v2(
-            spectral_contrast_mean.as_deref(),
-            spectral_flatness_mean,
-            rms_mean,
-        )
-    } else {
-        None
-    };
-    let vocalness = if config.wants("vocalness") {
-        vocalness_val
-    } else {
-        None
-    };
-    let instrumentalness = if config.wants("instrumentalness") {
-        instrumentalness_from_vocalness(vocalness_val)
     } else {
         None
     };
@@ -919,12 +863,6 @@ pub(crate) fn analyze_signal_inner(
         embedding: None,
         aggression_harshness: measured.sharpness_roughness.map(|(sharpness, _)| sharpness),
         aggression_tension: measured.sharpness_roughness.map(|(_, roughness)| roughness),
-        // Mood + instrumentalness: heuristic v1 (opt-in), None unless computed.
-        mood_happy: mood.as_ref().map(|m| m.happy),
-        mood_aggressive: mood.as_ref().map(|m| m.aggressive),
-        mood_relaxed: mood.as_ref().map(|m| m.relaxed),
-        mood_sad: mood.as_ref().map(|m| m.sad),
-        instrumentalness,
 
         // --- beat grid ---
         grid_offset_sec,
@@ -948,8 +886,6 @@ pub(crate) fn analyze_signal_inner(
         trailing_silence_sec,
         // --- key candidates ---
         key_candidates,
-        // --- vocalness ---
-        vocalness,
         // --- fingerprint ---
         fingerprint,
         // --- similarity ---
@@ -974,10 +910,6 @@ pub(crate) fn analyze_signal_inner(
     // Only explicitly requested groups belong in the returned TrackAnalysis.
     if config.features.is_some() {
         suppress_unrequested_spectral_summaries(&mut result, config);
-        // Computed for mood even when not requested (see `AnalysisConfig::wants`).
-        if !config.emits("dissonance") {
-            result.dissonance = None;
-        }
     }
 
     Ok(result)
@@ -985,8 +917,8 @@ pub(crate) fn analyze_signal_inner(
 
 /// Drop the spectral summaries the extended pass computed but nobody requested.
 ///
-/// The pass computes all six for its own features (`energy`, `key`,
-/// `vocalness`, ...); only the groups the caller named belong in the result.
+/// The pass computes all six for its own features (`energy`, `key`, ...);
+/// only the groups the caller named belong in the result.
 fn suppress_unrequested_spectral_summaries(result: &mut TrackAnalysis, config: &AnalysisConfig) {
     if !config.emits("bandwidth") {
         result.spectral_bandwidth_mean = None;

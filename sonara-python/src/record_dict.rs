@@ -258,23 +258,6 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         d.set_item("aggression_tension", r.aggression_tension)?;
     }
 
-    // Mood and instrumentalness (only included when not None)
-    if let Some(v) = r.mood_happy {
-        d.set_item("mood_happy", v)?;
-    }
-    if let Some(v) = r.mood_aggressive {
-        d.set_item("mood_aggressive", v)?;
-    }
-    if let Some(v) = r.mood_relaxed {
-        d.set_item("mood_relaxed", v)?;
-    }
-    if let Some(v) = r.mood_sad {
-        d.set_item("mood_sad", v)?;
-    }
-    if let Some(v) = r.instrumentalness {
-        d.set_item("instrumentalness", v)?;
-    }
-
     // --- beat grid ---
     // Opt-in (features=["beatgrid"]); keys absent by default.
     if let Some(ref v) = r.beat_times_sec {
@@ -345,11 +328,6 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
     if let Some(ref v) = r.key_candidates {
         let items: Vec<(String, String, f32)> = v.clone();
         d.set_item("key_candidates", items)?;
-    }
-
-    // --- vocalness --- (opt-in via features=["vocalness"])
-    if let Some(v) = r.vocalness {
-        d.set_item("vocalness", v)?;
     }
 
     // --- fingerprint ---
@@ -817,11 +795,6 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         embedding: opt_field!(cached, "embedding", Vec<f32>, "a list of floats"),
         aggression_harshness: opt_field!(cached, "aggression_harshness", f32, "a float"),
         aggression_tension: opt_field!(cached, "aggression_tension", f32, "a float"),
-        mood_happy: opt_field!(cached, "mood_happy", f32, "a float"),
-        mood_aggressive: opt_field!(cached, "mood_aggressive", f32, "a float"),
-        mood_relaxed: opt_field!(cached, "mood_relaxed", f32, "a float"),
-        mood_sad: opt_field!(cached, "mood_sad", f32, "a float"),
-        instrumentalness: opt_field!(cached, "instrumentalness", f32, "a float"),
         beat_times_sec: opt_field!(cached, "beat_times_sec", Vec<f64>, "a list of floats"),
         grid_offset_sec: opt_field!(cached, "grid_offset_sec", f32, "a float"),
         downbeats: opt_field!(cached, "downbeats", Vec<usize>, "a list of ints"),
@@ -856,7 +829,6 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         leading_silence_sec: opt_field!(cached, "leading_silence_sec", f32, "a float"),
         trailing_silence_sec: opt_field!(cached, "trailing_silence_sec", f32, "a float"),
         key_candidates,
-        vocalness: opt_field!(cached, "vocalness", f32, "a float"),
         fingerprint,
         embedding_version: opt_field!(cached, "embedding_version", u32, "an int"),
         tags,

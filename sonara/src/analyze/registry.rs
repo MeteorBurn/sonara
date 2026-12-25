@@ -232,48 +232,6 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     feature("stereo_field", false, true, false, A, &[]),
     feature("silence", false, true, false, C, &[]),
     feature("key_candidates", true, true, false, S, &["chroma_mean"]),
-    feature(
-        "vocalness",
-        true,
-        true,
-        false,
-        S,
-        &[
-            "spectral_contrast_mean",
-            "spectral_flatness_mean",
-            "rms_mean",
-        ],
-    ),
-    feature(
-        "mood",
-        true,
-        true,
-        false,
-        S,
-        &[
-            "chroma_mean",
-            "bpm",
-            "rms_mean",
-            "spectral_centroid_mean",
-            "onset_density",
-            "spectral_bandwidth_mean",
-            "beats",
-            "dissonance",
-            "dynamic_range_db",
-        ],
-    ),
-    feature(
-        "instrumentalness",
-        true,
-        true,
-        false,
-        S,
-        &[
-            "spectral_contrast_mean",
-            "spectral_flatness_mean",
-            "rms_mean",
-        ],
-    ),
     feature("tags", false, true, false, A, &[]),
 ];
 
@@ -337,7 +295,6 @@ pub struct FeatureDependency {
 ///   `sample_rate`/`hop_length` define the frame→seconds mapping for
 ///   frame-index evidence such as `beats`, and `schema_version` gates whether
 ///   stored fields still mean what the recompute expects.
-/// - `vocalness`/`instrumentalness` list the built-in heuristic's inputs.
 /// - The routing flags (`needs_extended`, `opt_in_only`, `full_only`) are
 ///   pass-routing concerns for planning a *fresh* run; they say nothing about
 ///   evidence requirements, which are `class`/`required_evidence`'s domain.
@@ -435,9 +392,6 @@ mod tests {
             "stereo_field",
             "silence",
             "key_candidates",
-            "vocalness",
-            "mood",
-            "instrumentalness",
             "tags",
         ];
         assert_eq!(analysis_feature_names().collect::<Vec<_>>(), expected);
@@ -505,8 +459,7 @@ mod tests {
         assert_eq!(class_of("structure"), DependencyClass::FrameCurves);
         assert_eq!(class_of("key"), DependencyClass::Scalars);
         assert_eq!(class_of("energy"), DependencyClass::Scalars);
-        assert_eq!(class_of("vocalness"), DependencyClass::Scalars);
-        assert_eq!(class_of("mood"), DependencyClass::Scalars);
+        assert_eq!(class_of("key_candidates"), DependencyClass::Scalars);
         assert_eq!(class_of("embedding"), DependencyClass::Embedding);
         assert_eq!(class_of("aggression"), DependencyClass::Audio);
 
@@ -533,12 +486,8 @@ mod tests {
             &["chroma_mean"]
         );
         assert_eq!(
-            feature_dependency("vocalness").unwrap().required_evidence,
-            &[
-                "spectral_contrast_mean",
-                "spectral_flatness_mean",
-                "rms_mean"
-            ]
+            feature_dependency("onset_density").unwrap().required_evidence,
+            &["onset_frames", "duration_sec"]
         );
 
         // Evidence lists are non-empty exactly for the decode-free classes,
