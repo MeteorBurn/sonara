@@ -804,16 +804,35 @@ pub(crate) fn fused_frame_dissonance(
     if n_peaks >= 2 {
         let mut diss_sum = 0.0_f32;
         let mut weight_sum = 0.0_f32;
+        // The exponent factors of a pair depend only on its lower frequency.
+        let factors: Vec<[Float; 2]> = peaks_freq[..n_peaks]
+            .iter()
+            .map(|&f| {
+                let s = SETHARES_D_MAX / (SETHARES_S1 * f + SETHARES_S2);
+                [-SETHARES_B1 * s, -SETHARES_B2 * s]
+            })
+            .collect();
         for i in 0..n_peaks {
             for j in (i + 1)..n_peaks {
-                let f_min = peaks_freq[i].min(peaks_freq[j]);
+                let lower = if peaks_freq[j] < peaks_freq[i] { j } else { i };
+                let [b1, b2] = factors[lower];
                 let f_diff = (peaks_freq[i] - peaks_freq[j]).abs();
-                let s = SETHARES_D_MAX / (SETHARES_S1 * f_min + SETHARES_S2);
-                let d = (-SETHARES_B1 * s * f_diff).exp() - (-SETHARES_B2 * s * f_diff).exp();
-                let d = d.max(0.0);
                 let w = peaks_mag[i] * peaks_mag[j];
-                diss_sum += w * d;
                 weight_sum += w;
+                // Skip a pair too weak to change the sum: 1.442 < log2(e), so d <= 2^-n, and a
+                // term of at most 2^-25 of a normal sum rounds away. Testing against 2^-26
+                // leaves a factor of two for the rounding of `exp` and of the products.
+                let y = b1 * f_diff;
+                let n = (y * -1.442).min(126.0) as u32;
+                let max_term = w.abs() * Float::from_bits((127 - n) << 23);
+                if diss_sum > 1e-20
+                    && diss_sum.is_finite()
+                    && max_term <= diss_sum * (Float::EPSILON / 8.0)
+                {
+                    continue;
+                }
+                let d = (y.exp() - (b2 * f_diff).exp()).max(0.0);
+                diss_sum += w * d;
             }
         }
         if weight_sum > 0.0 {
