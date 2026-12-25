@@ -505,8 +505,8 @@ pub fn get_duration(path: &Path) -> Result<Float> {
         Ok(n_samples / spec.sample_rate as Float)
     } else {
         // Fallback: load and measure (not ideal for large files)
-        let (samples, sr, _, _) = load_symphonia(path, false)?;
-        Ok(samples.len() as Float / sr as Float)
+        let (samples, sr, n_channels, _) = load_symphonia(path, false)?;
+        Ok((samples.len() / n_channels) as Float / sr as Float)
     }
 }
 
@@ -539,6 +539,24 @@ data\x02\x00\x00\x00\x34\x12"[..];
         assert_eq!(reader.spec().sample_rate, 8_000);
         let samples: Vec<i16> = reader.samples().map(|sample| sample.unwrap()).collect();
         assert_eq!(samples, vec![0x1234]);
+    }
+
+    #[test]
+    fn test_get_duration_counts_frames_of_a_stereo_file_other_than_wav() {
+        // AIFF, 2 channels of 16 bits at 8000 Hz, 4000 frames: half a second.
+        let data_len = 4000 * 2 * 2;
+        let mut aiff = b"FORM".to_vec();
+        aiff.extend((4 + 26 + 16 + data_len as u32).to_be_bytes());
+        aiff.extend(b"AIFFCOMM\x00\x00\x00\x12\x00\x02");
+        aiff.extend(4000_u32.to_be_bytes());
+        aiff.extend(b"\x00\x10\x40\x0b\xfa\x00\x00\x00\x00\x00\x00\x00SSND");
+        aiff.extend((8 + data_len as u32).to_be_bytes());
+        aiff.resize(aiff.len() + 8 + data_len, 0);
+        let path = std::env::temp_dir().join(format!("sonara-duration-{}.aiff", std::process::id()));
+        std::fs::write(&path, aiff).unwrap();
+        let duration = get_duration(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(duration.unwrap(), 0.5);
     }
 
     #[test]

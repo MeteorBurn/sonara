@@ -241,8 +241,8 @@ fn chord_templates() -> Vec<([Float; 12], &'static str, usize)> {
 
 /// Correlate an HPCP vector with all chord templates, return best match.
 ///
-/// Returns (chord_label, correlation).
-fn match_chord(hpcp_frame: &[Float]) -> (&'static str, usize, Float) {
+/// Returns (quality, root, correlation), or `None` for an empty profile (silence).
+fn match_chord(hpcp_frame: &[Float]) -> Option<(&'static str, usize, Float)> {
     let templates = chord_templates();
     let mut best_corr = -1.0_f32;
     let mut best_quality = "maj";
@@ -251,7 +251,7 @@ fn match_chord(hpcp_frame: &[Float]) -> (&'static str, usize, Float) {
     // Normalize hpcp for correlation
     let hpcp_norm: Float = hpcp_frame.iter().map(|v| v * v).sum::<Float>().sqrt();
     if hpcp_norm < 1e-10 {
-        return ("maj", 0, 0.0);
+        return None;
     }
 
     for (template, quality, root) in &templates {
@@ -272,7 +272,15 @@ fn match_chord(hpcp_frame: &[Float]) -> (&'static str, usize, Float) {
         }
     }
 
-    (best_quality, best_root, best_corr)
+    Some((best_quality, best_root, best_corr))
+}
+
+/// Label of the chord that matches a segment's mean profile; "N" when it is empty.
+fn segment_chord(avg: &[Float; 12]) -> String {
+    match_chord(avg).map_or_else(
+        || "N".to_string(),
+        |(quality, root, _corr)| format_chord(root, quality),
+    )
 }
 
 /// Format a chord label from root index and quality.
@@ -342,8 +350,7 @@ pub fn chords_from_beats(hpcp: ArrayView2<Float>, beats: &[usize]) -> Vec<String
             *v /= n;
         }
 
-        let (quality, root, _corr) = match_chord(&avg);
-        chords.push(format_chord(root, quality));
+        chords.push(segment_chord(&avg));
     }
 
     chords
@@ -378,8 +385,7 @@ pub fn chords_from_frames(hpcp: ArrayView2<Float>, segment_frames: usize) -> Vec
             *v /= n;
         }
 
-        let (quality, root, _corr) = match_chord(&avg);
-        chords.push(format_chord(root, quality));
+        chords.push(segment_chord(&avg));
     }
 
     chords
@@ -405,7 +411,7 @@ pub struct ChordDescriptors {
 /// - `duration_sec`: Total duration in seconds
 ///
 /// When multiple chords have the same highest count, the lexicographically
-/// smallest label is selected.
+/// smallest label is selected. "N" is predominant only when there is no chord.
 pub fn chord_descriptors(chords: &[String], duration_sec: Float) -> ChordDescriptors {
     if chords.is_empty() {
         return ChordDescriptors {
@@ -423,6 +429,7 @@ pub fn chord_descriptors(chords: &[String], duration_sec: Float) -> ChordDescrip
 
     let predominant_chord = counts
         .iter()
+        .filter(|(name, _)| **name != "N")
         .min_by(|(name_a, count_a), (name_b, count_b)| {
             count_b.cmp(count_a).then_with(|| name_a.cmp(name_b))
         })
@@ -911,7 +918,7 @@ mod tests {
         hpcp_frame[4] = 0.3; // E
         hpcp_frame[7] = 0.3; // G
 
-        let (quality, root, corr) = match_chord(&hpcp_frame);
+        let (quality, root, corr) = match_chord(&hpcp_frame).unwrap();
         assert_eq!(root, 0, "Should detect root C");
         assert_eq!(quality, "maj", "Should detect major");
         assert!(corr > 0.9, "Correlation should be high: {corr}");
@@ -924,10 +931,25 @@ mod tests {
         hpcp_frame[0] = 0.3; // C
         hpcp_frame[4] = 0.3; // E
 
-        let (quality, root, corr) = match_chord(&hpcp_frame);
+        let (quality, root, corr) = match_chord(&hpcp_frame).unwrap();
         assert_eq!(root, 9, "Should detect root A");
         assert_eq!(quality, "min", "Should detect minor");
         assert!(corr > 0.9, "Correlation should be high: {corr}");
+    }
+
+    #[test]
+    fn test_silent_segment_has_no_chord() {
+        // Frames 0-3 A minor, 4-9 empty, as digital silence gives.
+        let mut hpcp = Array2::<Float>::zeros((12, 10));
+        for t in 0..4 {
+            hpcp[(9, t)] = 0.4;
+            hpcp[(0, t)] = 0.3;
+            hpcp[(4, t)] = 0.3;
+        }
+        assert_eq!(chords_from_beats(hpcp.view(), &[4, 7]), ["Am", "N", "N"]);
+        let labels = chords_from_frames(hpcp.view(), 2);
+        assert_eq!(labels, ["Am", "Am", "N", "N", "N"]);
+        assert_eq!(chord_descriptors(&labels, 1.0).predominant_chord, "Am");
     }
 
     #[test]

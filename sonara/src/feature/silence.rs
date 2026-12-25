@@ -1,5 +1,6 @@
 //! Leading and trailing silence from the per-frame RMS (the `silence` feature).
 
+use crate::analyze::pipeline::N_FFT;
 use crate::types::Float;
 
 // ============================================================
@@ -12,10 +13,11 @@ use crate::types::Float;
 /// full scale (amplitude `10^(threshold_db/20)`; default -60 dBFS ≈ 0.001).
 ///
 /// Hysteresis rule: leading silence ends at the first frame that *begins a
-/// sustained run* of at least `HYST_FRAMES` consecutive above-threshold frames.
-/// A single loud click surrounded by silence is shorter than the run and is
-/// therefore ignored — it does not terminate the silence. Trailing silence is
-/// the symmetric quantity measured from the end.
+/// sustained run* of consecutive above-threshold frames that one short sound
+/// cannot fill. Frames overlap, so a sound of up to one hop reaches
+/// `N_FFT / hop_length + 1` of them; the run is one longer. A click surrounded
+/// by silence does not terminate it. Trailing silence is the symmetric
+/// quantity measured from the end.
 ///
 /// Returns `(leading_sec, trailing_sec)`, each clamped to `[0, duration]`.
 pub(crate) fn silence_offsets(
@@ -24,16 +26,13 @@ pub(crate) fn silence_offsets(
     hop_length: usize,
     threshold_db: Float,
 ) -> (Float, Float) {
-    /// Consecutive above-threshold frames required to count as real audio onset.
-    const HYST_FRAMES: usize = 3;
-
     let n = rms.len();
     let sec_per_frame = hop_length as Float / sr as Float;
     if n == 0 {
         return (0.0, 0.0);
     }
     let thresh = 10.0_f32.powf(threshold_db / 20.0);
-    let need = HYST_FRAMES.min(n);
+    let need = (N_FFT.div_ceil(hop_length) + 2).min(n);
 
     // Leading: first index that starts a sustained above-threshold run.
     let mut lead_frames = n; // all-silence fallback
@@ -122,10 +121,11 @@ mod tests {
 
     #[test]
     fn test_silence_offsets_click_hysteresis() {
-        // 30 silent, 1 loud click, 30 silent, then 100 sustained loud, then silent.
+        // 30 silent, a click as the overlapping frames see it, 26 silent, then 100
+        // sustained loud, then silent.
         let mut rms = vec![0.0_f32; 30];
-        rms.push(0.9); // isolated click
-        rms.extend(std::iter::repeat_n(0.0, 30));
+        rms.extend([0.02; 5]);
+        rms.extend(std::iter::repeat_n(0.0, 26));
         rms.extend(std::iter::repeat_n(0.5, 100));
         rms.extend(std::iter::repeat_n(0.0, 20));
         let (lead, _trail) = silence_offsets(&rms, SR, HOP, -60.0);

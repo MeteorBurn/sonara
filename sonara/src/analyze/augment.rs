@@ -408,7 +408,8 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
 ///   fields, at the record's own `sample_rate`/`hop_length`, reproducing the
 ///   *standalone* meaning of the feature. Features are processed in canonical
 ///   registry order against the progressively augmented clone, so one call
-///   can both recompute `key` and build the `embedding` that reads it.
+///   can both recompute `key` and build the `embedding` that reads it. The
+///   fields an audio fallback of the same call brings count as well.
 /// - **Audio fallback**: requested features of `Audio`/`FrameCurves` class,
 ///   or whose evidence is missing on this record, need the audio again. With
 ///   `audio: Some(path)`, one `analyze_file` run at the **record's**
@@ -479,10 +480,14 @@ pub fn augment_analysis(
 
     let mut out = cached.clone();
     let mut fallback: Vec<(&'static str, AugmentBlocker)> = Vec::new();
+    let mut decode_free: Vec<&'static str> = Vec::new();
 
     for name in &requested {
         match augment_blocker(&out, name) {
-            None => recompute_decode_free(&mut out, name),
+            None => {
+                recompute_decode_free(&mut out, name);
+                decode_free.push(name);
+            }
             Some(AugmentBlocker::EmbeddingVersionMismatch { record, current }) => {
                 return Err(SonaraError::InvalidParameter {
                     param: "cached",
@@ -531,6 +536,10 @@ pub fn augment_analysis(
         let fresh = analyze_file(path, cached.provenance.sample_rate, &fallback_config)?;
         for (name, _) in &fallback {
             merge_feature_fields(&mut out, &fresh, name);
+        }
+        // The merge may have replaced what these read.
+        for name in &decode_free {
+            recompute_decode_free(&mut out, name);
         }
     }
 
@@ -881,6 +890,25 @@ mod tests {
         assert_eq!(aug.provenance.sample_rate, 22050);
         assert_eq!(aug.rms_mean, record.rms_mean);
         assert_eq!(aug.duration_sec, record.duration_sec);
+
+        // A decode-free feature reads what the same call re-measured, not the
+        // values the record held before.
+        let record = analyze_file(&path, 22050, &evidence_complete_config()).unwrap();
+        assert!(can_augment(&record, "embedding"));
+        let aug = augment_analysis(
+            &record,
+            &["bpm", "beats", "chords", "embedding"],
+            Some(&path),
+            &ranged,
+        )
+        .unwrap();
+        let direct_config = AnalysisConfig {
+            features: Some(HashSet::from(["embedding".to_string()])),
+            ..ranged
+        };
+        let direct = analyze_file(&path, 22050, &direct_config).unwrap();
+        assert_ne!(record.bpm, direct.bpm);
+        assert_eq!(aug.embedding, direct.embedding);
 
         // So does the grid mode.
         let normal = AnalysisConfig { grid_mode: GridMode::Normal, ..Default::default() };

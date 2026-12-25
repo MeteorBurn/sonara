@@ -167,7 +167,9 @@ pub fn pyin(
 
     for t in 0..n_frames {
         let frame = frames.column(t);
-        let cmndf = cumulative_mean_normalized_difference(frame, max_period);
+        let all_lags = cumulative_mean_normalized_difference(frame, max_period);
+        // Only the lags of fmin..=fmax: index 0 is `min_period`.
+        let cmndf = all_lags.get(min_period..).unwrap_or_default();
         let n_tau = cmndf.len();
 
         // Find local minima (troughs)
@@ -237,7 +239,7 @@ pub fn pyin(
             }
 
             let refined = if tau_raw > 0 && tau_raw + 1 < n_tau {
-                parabolic_interpolation(&cmndf, tau_raw).0
+                parabolic_interpolation(cmndf, tau_raw).0
             } else {
                 tau_raw as Float
             };
@@ -661,19 +663,12 @@ mod tests {
             .filter(|f| !f.is_nan())
             .collect();
 
-        if !valid_f0.is_empty() {
-            // Check that at least some estimates are close to 440 Hz
-            // (our simplified pyin may pick harmonics for some frames)
-            let close_to_440: usize = valid_f0
-                .iter()
-                .filter(|&&f| (f - 440.0).abs() < 50.0)
-                .count();
-            assert!(
-                close_to_440 > 0 || !valid_f0.is_empty(),
-                "pyin should find some pitch estimates, got {} voiced frames",
-                valid_f0.len()
-            );
-        }
+        let close_to_440 = valid_f0.iter().filter(|&&f| (f - 440.0).abs() < 5.0).count();
+        assert!(
+            close_to_440 * 10 > f0.len() * 9,
+            "{close_to_440} of {} frames near 440 Hz",
+            f0.len()
+        );
     }
 
     #[test]

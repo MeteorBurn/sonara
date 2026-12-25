@@ -241,6 +241,18 @@ All notable changes to sonara are documented in this file.
 
 ### Fixed
 
+- `augment_analysis` rebuilds `embedding`, `key` and the other decode-free
+  features from the values the same call re-measures. With `bpm` or `beats` in
+  the call, the vector was computed from the old ones.
+- `pyin` counted the shortest lag twice and read 440 Hz as about 307 Hz.
+  `melody_separate`, which masks the harmonics of that pitch, follows.
+- `get_duration` divides by the channel count for formats other than WAV: a
+  stereo FLAC read twice its length.
+- A chord window of digital silence is `"N"`, not `"C"`. `predominant_chord` is
+  `"N"` only when the track has no chord.
+- A click of up to one hop no longer ends `leading_silence_sec` or
+  `trailing_silence_sec`: the sounding run has to be longer than the overlap of
+  the frames. The end of a steady beat grid follows the same rule.
 - A panic or a bad file fails that file only, not the whole `analyze_batch`
   call. Non-finite samples are rejected before resampling.
 - Bad settings fail once, before any file is read: an unknown feature name or
