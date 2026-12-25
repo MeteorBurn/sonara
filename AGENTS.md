@@ -46,7 +46,7 @@ Adding, renaming or removing a result field reaches all of these:
 - **Modes:** opt-in families such as `beatgrid` and `hpss` run in `full` mode or through `features=[...]`. `compact` and `playlist` never enable them. A result holds what was requested, without leaked dependencies.
 - **Stored results:** additive fields use per-feature freshness. Before changing stored fields, the schema or the similarity layout, read the [consumer contract](docs/consumer-contract.md).
 - **Packaging:** wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. Symphonia is pinned to `=0.6.1`, Hound is a patched vendored copy. Update `BUILD-METADATA.md` only for a published fork release.
-- **Where files go:** the library description in `README.md`, user docs in `docs/`, decisions that are expensive to reverse in `docs/decisions/`, shipped changes in `CHANGELOG.md`. Plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
+- **Where files go:** the library description in `README.md`, user docs in `docs/`, decisions that are expensive to reverse in `docs/decisions/`, shipped changes in `CHANGELOG.md`. Change plans made with OpenSpec go to `openspec/`; other plans, research and benchmark harnesses with their datasets go to `dev-docs/`. Never create `locals/` or a root `benchmarks/`.
 
 ### User documentation
 
