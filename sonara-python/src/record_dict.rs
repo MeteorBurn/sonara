@@ -253,11 +253,9 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
     if let Some(v) = r.embedding_version {
         d.set_item("embedding_version", v)?;
     }
-    if let Some(v) = r.aggression_forcefulness {
-        d.set_item("aggression_forcefulness", v)?;
-        d.set_item("aggression_harshness", r.aggression_harshness)?;
+    if let Some(v) = r.aggression_harshness {
+        d.set_item("aggression_harshness", v)?;
         d.set_item("aggression_tension", r.aggression_tension)?;
-        d.set_item("aggression_rhythm", r.aggression_rhythm)?;
     }
 
     // Mood and instrumentalness (only included when not None)
@@ -817,10 +815,8 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         valence: opt_field!(cached, "valence", f32, "a float"),
         acousticness: opt_field!(cached, "acousticness", f32, "a float"),
         embedding: opt_field!(cached, "embedding", Vec<f32>, "a list of floats"),
-        aggression_forcefulness: opt_field!(cached, "aggression_forcefulness", f32, "a float"),
         aggression_harshness: opt_field!(cached, "aggression_harshness", f32, "a float"),
         aggression_tension: opt_field!(cached, "aggression_tension", f32, "a float"),
-        aggression_rhythm: opt_field!(cached, "aggression_rhythm", f32, "a float"),
         mood_happy: opt_field!(cached, "mood_happy", f32, "a float"),
         mood_aggressive: opt_field!(cached, "mood_aggressive", f32, "a float"),
         mood_relaxed: opt_field!(cached, "mood_relaxed", f32, "a float"),

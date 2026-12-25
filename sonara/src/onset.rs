@@ -23,8 +23,7 @@ pub(crate) const BEAT_ENVELOPE_MAX_HZ: Float = 3200.0;
 /// This is one frame less than librosa's `lag + n_fft / (2 * hop_length)`,
 /// which places the onsets and the beats tracked on them one hop after the
 /// audible onset. Every flux envelope of the analysis path (fused pass,
-/// aggression lane, `onset_strength`) pads through this function so they stay
-/// on one frame grid.
+/// `onset_strength`) pads through this function so they stay on one frame grid.
 pub(crate) fn onset_envelope_pad_frames(lag: usize, n_fft: usize, hop_length: usize) -> usize {
     (lag + n_fft / (2 * hop_length)).saturating_sub(1)
 }
@@ -79,8 +78,7 @@ impl RhythmEnvelopes {
 /// positive lag-1 difference of every mel bin, averaged over the bins of each
 /// role and left-padded with [`onset_envelope_pad_frames`] zeros. The onset,
 /// low and mid envelopes read the dB copy `s_db`; the beat envelope reads
-/// `s_log1p`, `ln(1 + P)` of the same mel power. One loop feeds all four, so
-/// the fused pass and the aggression lane share them.
+/// `s_log1p`, `ln(1 + P)` of the same mel power. One loop feeds all four.
 pub(crate) fn rhythm_envelopes_from_log_mel(
     s_db: ArrayView2<Float>,
     s_log1p: ArrayView2<Float>,

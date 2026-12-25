@@ -286,8 +286,7 @@ def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "com
 # analysis dict (as returned by analyze_* — or the same shape loaded back from
 # JSON; tuples-as-lists are accepted). Decode-free where the record's evidence
 # allows; otherwise pass audio_path to enable ONE re-analysis at the record's
-# own provenance["sample_rate"] computing exactly the blocked features (an
-# "aggression" request auto-routes through its dedicated 22.05 kHz lane).
+# own provenance["sample_rate"] computing exactly the blocked features.
 # Feature names are case-insensitive; unknown names raise ValueError;
 # vocalness/instrumentalness always update together. A schema_version mismatch
 # raises ValueError (re-analyze instead). Fields not asked about are never
@@ -607,11 +606,8 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #                                  # Prominence of vocal/broadband energy filling the ~0.8-5.6 kHz spectral
 #                                  # valleys; rises harsh > clean > instrumental.
 # --- aggression --- features=["aggression"]
-#   "aggression_forcefulness": float # in [0, 1], measured at 22.05 kHz
 #   "aggression_harshness": float    # sharpness in acum (DIN 45692), no upper limit
 #   "aggression_tension": float      # roughness in asper (ECMA-418-2), no upper limit
-#   "aggression_rhythm": float       # in [0, 1], measured at 22.05 kHz
-#                                  # dependencies stay internal unless separately requested.
 # --- mood --- features=["mood"]
 #   "mood_happy": float            # heuristic v1, not an ML classifier — in [0, 1]
 #   "mood_aggressive": float       # heuristic v1, not an ML classifier — in [0, 1]

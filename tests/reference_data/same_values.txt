@@ -13,7 +13,7 @@ TrackAnalysis {
     duration_sec: 34.0,
     bpm: 124.045,
     bpm_raw: 124.045,
-    bpm_confidence: 0.77407455,
+    bpm_confidence: 0.77407444,
     bpm_candidates: [
         (
             123.046875,
@@ -348,10 +348,8 @@ TrackAnalysis {
     valence: None,
     acousticness: None,
     embedding: None,
-    aggression_forcefulness: None,
     aggression_harshness: None,
     aggression_tension: None,
-    aggression_rhythm: None,
     mood_happy: None,
     mood_aggressive: None,
     mood_relaxed: None,
@@ -394,7 +392,7 @@ TrackAnalysis {
     duration_sec: 34.0,
     bpm: 124.045,
     bpm_raw: 124.045,
-    bpm_confidence: 0.77407455,
+    bpm_confidence: 0.77407444,
     bpm_candidates: [
         (
             123.046875,
@@ -691,7 +689,7 @@ TrackAnalysis {
         [
             0.49473602,
             0.21556334,
-            0.24732111,
+            0.2473211,
             0.27980587,
             0.7451451,
             0.39657587,
@@ -822,7 +820,7 @@ TrackAnalysis {
         [
             0.031275824,
             0.024420312,
-            0.02818311,
+            0.028183112,
             0.022026083,
             0.026965596,
             0.02431645,
@@ -1304,7 +1302,7 @@ TrackAnalysis {
         "A minor",
     ),
     key_confidence: Some(
-        0.48579976,
+        0.4857998,
     ),
     key_camelot: Some(
         "8A",
@@ -1316,10 +1314,8 @@ TrackAnalysis {
         0.68382317,
     ),
     embedding: None,
-    aggression_forcefulness: None,
     aggression_harshness: None,
     aggression_tension: None,
-    aggression_rhythm: None,
     mood_happy: None,
     mood_aggressive: None,
     mood_relaxed: None,
@@ -1368,7 +1364,7 @@ TrackAnalysis {
     duration_sec: 34.0,
     bpm: 124.045,
     bpm_raw: 124.045,
-    bpm_confidence: 0.77407455,
+    bpm_confidence: 0.77407444,
     bpm_candidates: [
         (
             123.046875,
@@ -3196,7 +3192,7 @@ TrackAnalysis {
         [
             0.49473602,
             0.21556334,
-            0.24732111,
+            0.2473211,
             0.27980587,
             0.7451451,
             0.39657587,
@@ -3327,7 +3323,7 @@ TrackAnalysis {
         [
             0.031275824,
             0.024420312,
-            0.02818311,
+            0.028183112,
             0.022026083,
             0.026965596,
             0.02431645,
@@ -3886,7 +3882,7 @@ TrackAnalysis {
         "A minor",
     ),
     key_confidence: Some(
-        0.48579976,
+        0.4857998,
     ),
     key_camelot: Some(
         "8A",
@@ -3914,7 +3910,7 @@ TrackAnalysis {
             0.42877483,
             0.49473602,
             0.21556334,
-            0.24732111,
+            0.2473211,
             0.27980587,
             0.7451451,
             0.39657587,
@@ -3949,17 +3945,11 @@ TrackAnalysis {
             0.32888868,
         ],
     ),
-    aggression_forcefulness: Some(
-        0.35256016,
-    ),
     aggression_harshness: Some(
         1.5763271,
     ),
     aggression_tension: Some(
         0.4792155,
-    ),
-    aggression_rhythm: Some(
-        0.73845655,
     ),
     mood_happy: Some(
         0.34190363,
@@ -4214,7 +4204,7 @@ TrackAnalysis {
             (
                 "A major",
                 "11B",
-                0.4617985,
+                0.46179846,
             ),
             (
                 "E major",

@@ -447,10 +447,8 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
             out.embedding_version = fresh.embedding_version;
         }
         "aggression" => {
-            out.aggression_forcefulness = fresh.aggression_forcefulness;
             out.aggression_harshness = fresh.aggression_harshness;
             out.aggression_tension = fresh.aggression_tension;
-            out.aggression_rhythm = fresh.aggression_rhythm;
         }
         "fingerprint" => out.fingerprint = fresh.fingerprint.clone(),
         "loudness" => {
@@ -526,12 +524,11 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
 ///   or whose evidence is missing on this record, need the audio again. With
 ///   `audio: Some(path)`, one `analyze_file` run at the **record's**
 ///   `provenance.sample_rate` (never a caller default — frame-domain fields
-///   must stay in the record's rate) computes exactly those features (an
-///   `aggression` request thereby routes through its dedicated 22.05 kHz
-///   lane automatically), and only the requested fields are merged into the
-///   clone. The fallback inherits the record's `bpm_min`/`bpm_max`, falling
-///   back to `config`'s range only when the record's provenance carries
-///   `None` (records predating range recording). With `audio: None` the call
+///   must stay in the record's rate) computes exactly those features, and
+///   only the requested fields are merged into the clone. The fallback
+///   inherits the record's `bpm_min`/`bpm_max`, falling back to `config`'s
+///   range only when the record's provenance carries `None` (records
+///   predating range recording). With `audio: None` the call
 ///   fails, naming each blocked feature and why.
 /// - **Version gates**: a `schema_version` mismatch is a hard error for the
 ///   whole call — patching a stale-schema record would mix field eras;
@@ -1116,7 +1113,7 @@ mod tests {
     }
 
     #[test]
-    fn test_augment_aggression_routes_through_audio_fallback_lane() {
+    fn test_augment_aggression_through_audio_fallback() {
         let path = std::env::temp_dir().join(format!(
             "sonara-augment-aggression-{}.wav",
             std::process::id()
@@ -1131,7 +1128,7 @@ mod tests {
         let err = augment_analysis(&record, &["aggression"], None, &AnalysisConfig::default())
             .unwrap_err();
         assert!(err.to_string().contains("aggression"), "{err}");
-        // With audio, the fallback routes through the dedicated 22.05 kHz lane.
+        // With audio, the fallback measures it on the file.
         let aug = augment_analysis(
             &record,
             &["aggression"],
@@ -1148,11 +1145,9 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(direct.aggression_forcefulness.is_some());
-        assert_eq!(aug.aggression_forcefulness, direct.aggression_forcefulness);
+        assert!(direct.aggression_harshness.is_some() && direct.aggression_tension.is_some());
         assert_eq!(aug.aggression_harshness, direct.aggression_harshness);
         assert_eq!(aug.aggression_tension, direct.aggression_tension);
-        assert_eq!(aug.aggression_rhythm, direct.aggression_rhythm);
         // Cached generic fields stay in the caller-rate domain, untouched.
         assert_eq!(aug.bpm, record.bpm);
         assert_eq!(aug.rms_mean, record.rms_mean);

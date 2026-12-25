@@ -495,9 +495,8 @@ pub struct TrackAnalysis {
     /// Opt-in via `features=["embedding"]` or Full mode.
     pub embedding: Option<Vec<Float>>,
 
-    /// Aggression components. Opt-in via `features=["aggression"]` or Full mode; all
-    /// four populate together. In `[0, 1]`, measured from the signal at 22.05 kHz.
-    pub aggression_forcefulness: Option<Float>,
+    // -- Aggression components: opt-in via `features=["aggression"]` or Full mode; both
+    //    populate together --
     /// Sharpness in acum (DIN 45692, stationary method) of the mono mix, played at 73 dB
     /// SPL whatever its own loudness. 1 acum is a narrow noise at 1 kHz; higher is sharper, with no
     /// upper limit. 0 for silence and for less than 400 ms.
@@ -506,8 +505,6 @@ pub struct TrackAnalysis {
     /// 1 asper is a 1 kHz tone at 60 dB modulated at 70 Hz; no upper limit. 0 for silence
     /// and for less than 400 ms.
     pub aggression_tension: Option<Float>,
-    /// In `[0, 1]`, measured from the signal at 22.05 kHz.
-    pub aggression_rhythm: Option<Float>,
 
     // -- Mood + instrumentalness (heuristic v1, opt-in) --
     /// Mood affinities in `[0, 1]`, **heuristic v1 (not ML)**. Opt-in via

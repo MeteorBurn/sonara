@@ -1,6 +1,5 @@
 //! Entry points of the analysis: a file, channels, a mono signal or a batch of files;
-//! what is measured on the input's own channels, and the separate 22 050 Hz lane of the
-//! aggression's forcefulness and rhythm.
+//! and what is measured on the input's own channels.
 
 use std::path::Path;
 
@@ -10,14 +9,13 @@ use ndarray::ArrayView2;
 use rayon::prelude::*;
 
 use super::config::AnalysisConfig;
-use super::registry::analysis_feature_names;
 use super::track_analysis::TrackAnalysis;
 #[cfg(feature = "bench-internals")]
 use super::pipeline::RHYTHM_CAPTURE;
 use super::pipeline::{analyze_signal_inner, FRAME_CHUNK};
 use crate::core::audio;
 use crate::error::{Result, SonaraError};
-use crate::feature::aggression as aggression_dsp;
+use crate::feature::aggression::aggression_sharpness_roughness;
 use crate::feature::stereo_field::{stereo_field, StereoField};
 use crate::feature::zero_crossing::validated_zero_crossing_rate;
 use crate::types::Float;
@@ -103,8 +101,8 @@ pub(crate) fn measure_channels(
                         },
                         || {
                             config
-                                .needs_aggression()
-                                .then(|| aggression_dsp::aggression_sharpness_roughness(channels, sr))
+                                .wants("aggression")
+                                .then(|| aggression_sharpness_roughness(channels, sr))
                                 .transpose()
                         },
                     )
@@ -191,41 +189,6 @@ fn analyze_native_mono(
     // The resampler panics on non-finite samples: reject them before it runs.
     let native_zcr = validated_zero_crossing_rate(native.view())?;
     let caller_sr = if sr == 0 { native_sr } else { sr };
-    // At the aggression lane's own rate one lane serves both: the plain path
-    // below, which also frees the native copy once it is resampled.
-    if config.needs_aggression() && caller_sr != aggression_dsp::AGGRESSION_SAMPLE_RATE {
-        // Derive the caller and aggression lanes independently from the source
-        // rate. This prevents a lossy caller-rate roundtrip, preserves generic
-        // field semantics, and avoids a second file decode.
-        let caller = (caller_sr != native_sr)
-            .then(|| audio::resample(native.view(), native_sr, caller_sr))
-            .transpose()?;
-        let caller_view = caller
-            .as_ref()
-            .map(|audio| audio.view())
-            .unwrap_or_else(|| native.view());
-        let canonical = (native_sr != aggression_dsp::AGGRESSION_SAMPLE_RATE)
-            .then(|| {
-                audio::resample(
-                    native.view(),
-                    native_sr,
-                    aggression_dsp::AGGRESSION_SAMPLE_RATE,
-                )
-            })
-            .transpose()?;
-        let canonical_view = canonical
-            .as_ref()
-            .map(|audio| audio.view())
-            .unwrap_or_else(|| native.view());
-        return analyze_signal_with_precomputed_aggression(
-            caller_view,
-            caller_sr,
-            canonical_view,
-            aggression_dsp::AGGRESSION_SAMPLE_RATE,
-            config,
-            measured,
-        );
-    }
     let (y, zero_crossing_rate) = if caller_sr != native_sr {
         let resampled = audio::resample(native.view(), native_sr, caller_sr)?;
         // The analysis reads only the resampled copy: free the native one first.
@@ -271,71 +234,6 @@ pub fn analyze_signal(
     config: &AnalysisConfig,
 ) -> Result<TrackAnalysis> {
     analyze_channels(y.insert_axis(ndarray::Axis(0)), sr, sr, config)
-}
-
-#[inline(never)]
-fn analyze_signal_with_precomputed_aggression(
-    y: ndarray::ArrayView1<Float>,
-    sr: u32,
-    canonical: ndarray::ArrayView1<Float>,
-    canonical_sr: u32,
-    config: &AnalysisConfig,
-    measured: ChannelMeasures,
-) -> Result<TrackAnalysis> {
-    if canonical_sr != aggression_dsp::AGGRESSION_SAMPLE_RATE {
-        return Err(SonaraError::InvalidParameter {
-            param: "canonical_sr",
-            reason: format!(
-                "aggression lane requires {} Hz audio, got {canonical_sr} Hz",
-                aggression_dsp::AGGRESSION_SAMPLE_RATE
-            ),
-        });
-    }
-    // Preserve every generic field in the caller's sample-rate domain. Merely
-    // remove the opt-in aggression request so its DSP dependencies do
-    // not force an unnecessary native-rate extended pass.
-    let mut native_config = config.clone();
-    match native_config.features.as_mut() {
-        Some(features) => features.retain(|feature| !feature.eq_ignore_ascii_case("aggression")),
-        // No list means Full mode turned aggression on: Full emits every
-        // feature, so the same run without aggression is the full list minus it.
-        None => {
-            native_config.features = Some(
-                analysis_feature_names()
-                    .filter(|name| *name != "aggression")
-                    .map(str::to_owned)
-                    .collect(),
-            )
-        }
-    }
-    let native_zcr = validated_zero_crossing_rate(y)?;
-    let mut result = analyze_signal_inner(
-        y,
-        sr,
-        native_config.needs_extended(),
-        native_zcr,
-        &native_config,
-        FRAME_CHUNK,
-        measured,
-    )?;
-
-    let aggression = analyze_canonical_aggression(canonical)?;
-    result.aggression_forcefulness = Some(aggression.forcefulness);
-    result.aggression_rhythm = Some(aggression.rhythm);
-    result.provenance.requested_features = config.requested_feature_names();
-    Ok(result)
-}
-
-pub(crate) fn analyze_canonical_aggression(
-    canonical: ndarray::ArrayView1<Float>,
-) -> Result<aggression_dsp::AggressionAnalysis> {
-    if canonical.is_empty() {
-        return Err(SonaraError::InvalidAudio(
-            "signal must contain at least one sample".into(),
-        ));
-    }
-    validated_zero_crossing_rate(canonical)?;
-    aggression_dsp::aggression_canonical_lane(canonical)
 }
 
 /// Analyze multiple files in parallel.
@@ -388,18 +286,14 @@ mod tests {
     use crate::analyze::*;
     use ndarray::Array1;
     use std::collections::HashSet;
-    use std::f32::consts::PI;
 
     /// A file's channels as (n_channels, n_samples), de-interleaved one sample
     /// at a time: built apart from the view `analyze_file` measures on.
-    fn decoded_channels(
-        path: &Path,
-        want_tags: bool,
-    ) -> (ndarray::Array2<Float>, u32, Option<audio::TrackTags>) {
-        let (samples, sr, n, tags) = audio::decode_interleaved(path, want_tags).unwrap();
+    fn decoded_channels(path: &Path) -> (ndarray::Array2<Float>, u32) {
+        let (samples, sr, n, _) = audio::decode_interleaved(path, false).unwrap();
         let channels =
             ndarray::Array2::from_shape_fn((n, samples.len() / n), |(ch, i)| samples[i * n + ch]);
-        (channels, sr, tags)
+        (channels, sr)
     }
 
     #[test]
@@ -495,9 +389,7 @@ mod tests {
 
     #[test]
     fn test_aggression_ignores_the_bpm_range_fold() {
-        // The in-pass lane (22050 Hz) must not read the range-folded tempo and the
-        // beats retracked at it: the canonical lane tracks without a range, so a
-        // folding range would move the rhythm component at 22050 Hz only.
+        // A folding range moves the tempo and the beats, never the aggression.
         let (y, sr) = audio::load(&fixture("corrupt.mp3"), 22050, true, 0.0, 0.0).unwrap();
         let free = analyze_signal(y.view(), sr, &feature_config(&["aggression"])).unwrap();
         let mut folding = feature_config(&["aggression"]);
@@ -510,30 +402,25 @@ mod tests {
             folded.beats != free.beats,
             "the folded tempo must retrack the beats"
         );
-        assert_eq!(folded.aggression_rhythm, free.aggression_rhythm);
-        assert_eq!(folded.aggression_forcefulness, free.aggression_forcefulness);
         assert_eq!(folded.aggression_harshness, free.aggression_harshness);
         assert_eq!(folded.aggression_tension, free.aggression_tension);
     }
 
     #[test]
-    fn test_aggression_uses_fused_evidence_without_dependency_leakage() {
+    fn test_aggression_without_dependency_leakage() {
         let y = sine(440.0, 22050, 2.0);
         let aggression_only = AnalysisConfig {
             features: Some(HashSet::from(["aggression".to_owned()])),
             ..Default::default()
         };
-        assert!(aggression_only.needs_extended());
+        assert!(!aggression_only.needs_extended());
         let result = analyze_signal(y.view(), 22050, &aggression_only).unwrap();
         let components = [
-            result.aggression_forcefulness,
             result.aggression_harshness,
             result.aggression_tension,
-            result.aggression_rhythm,
         ]
         .map(|value| value.expect("aggression requested"));
-        let [forcefulness, sharpness, roughness, rhythm] = components;
-        assert!((0.0..=1.0).contains(&forcefulness) && (0.0..=1.0).contains(&rhythm));
+        let [sharpness, roughness] = components;
         // Acum and asper have no upper limit.
         assert!(sharpness > 0.0 && sharpness.is_finite());
         assert!(roughness >= 0.0 && roughness.is_finite());
@@ -560,10 +447,8 @@ mod tests {
         assert_eq!(
             components.map(Float::to_bits),
             [
-                both.aggression_forcefulness,
                 both.aggression_harshness,
                 both.aggression_tension,
-                both.aggression_rhythm,
             ]
             .map(|value| value.expect("aggression requested").to_bits())
         );
@@ -571,95 +456,6 @@ mod tests {
             both.embedding_version,
             Some(crate::similarity::SIMILARITY_VERSION)
         );
-    }
-
-    fn same_lane_file_config() -> AnalysisConfig {
-        AnalysisConfig {
-            mode: AnalysisMode::Playlist,
-            features: Some(HashSet::from([
-                "aggression".to_owned(),
-                "embedding".to_owned(),
-                "key".to_owned(),
-                "key_candidates".to_owned(),
-                "loudness".to_owned(),
-                "structure".to_owned(),
-                "tags".to_owned(),
-                "vocalness".to_owned(),
-            ])),
-            ..Default::default()
-        }
-    }
-
-    fn legacy_same_lane_file(path: &Path, config: &AnalysisConfig) -> TrackAnalysis {
-        let (channels, native_sr, tags) = decoded_channels(path, true);
-        let measured = measure_channels(channels.view(), native_sr, config).unwrap();
-        let native = audio::to_mono(channels.view());
-        let canonical = (native_sr != aggression_dsp::AGGRESSION_SAMPLE_RATE)
-            .then(|| {
-                audio::resample(
-                    native.view(),
-                    native_sr,
-                    aggression_dsp::AGGRESSION_SAMPLE_RATE,
-                )
-            })
-            .transpose()
-            .unwrap();
-        let canonical_view = canonical
-            .as_ref()
-            .map(|audio| audio.view())
-            .unwrap_or_else(|| native.view());
-        let mut result = analyze_signal_with_precomputed_aggression(
-            canonical_view,
-            aggression_dsp::AGGRESSION_SAMPLE_RATE,
-            canonical_view,
-            aggression_dsp::AGGRESSION_SAMPLE_RATE,
-            config,
-            measured,
-        )
-        .unwrap();
-        result.tags = tags;
-        result
-    }
-
-    #[test]
-    fn test_aggression_file_same_lane_is_bit_identical_to_two_pass_route() {
-        let config = same_lane_file_config();
-        let native_canonical = fixture("tagged.flac");
-        assert_eq!(
-            analyze_file(&native_canonical, 0, &config).unwrap(),
-            legacy_same_lane_file(&native_canonical, &config),
-        );
-
-        let noncanonical = std::env::temp_dir().join(format!(
-            "sonara-aggression-same-lane-{}.wav",
-            std::process::id()
-        ));
-        let specification = hound::WavSpec {
-            channels: 1,
-            sample_rate: 44_100,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut writer = hound::WavWriter::create(&noncanonical, specification).unwrap();
-        for index in 0..44_100 * 2 {
-            let time = index as Float / 44_100.0;
-            let sample =
-                0.4 * (2.0 * PI * 220.0 * time).sin() + 0.2 * (2.0 * PI * 2_317.0 * time).sin();
-            writer
-                .write_sample((sample * i16::MAX as Float) as i16)
-                .unwrap();
-        }
-        writer.finalize().unwrap();
-        assert_eq!(
-            analyze_file(
-                &noncanonical,
-                aggression_dsp::AGGRESSION_SAMPLE_RATE,
-                &config,
-            )
-            .unwrap(),
-            legacy_same_lane_file(&noncanonical, &config),
-        );
-        std::fs::remove_file(noncanonical).unwrap();
     }
 
     #[test]
@@ -724,7 +520,6 @@ mod tests {
     fn test_non_finite_audio_is_an_error_before_resampling() {
         let mut y = sine(440.0, 48000, 1.0);
         y[1000] = Float::NAN;
-        // Full computes aggression in a separate 22.05 kHz lane off its rate.
         assert!(matches!(
             analyze_signal(y.view(), 48000, &full()),
             Err(SonaraError::InvalidAudio(_))
@@ -799,7 +594,7 @@ mod tests {
         write_float_wav(&at_48k, None);
         let stereo = write_stereo_field_wav("route");
         for path in [&at_44k, &at_48k, &stereo] {
-            let (channels, native_sr, _) = decoded_channels(path, false);
+            let (channels, native_sr) = decoded_channels(path);
             for sr in [0, 22050] {
                 let from_channels =
                     analyze_channels(channels.view(), native_sr, sr, &full()).unwrap();
@@ -1000,8 +795,7 @@ mod tests {
         let bases = [vec!["rms"], vec!["rms", "tags"], vec!["rms", "aggression"]];
         for path in [wav.clone(), fixture("tagged.flac")] {
             for base in &bases {
-                // 0 = native rate; 22050 and 16000 resample (and split the
-                // aggression lanes).
+                // 0 = native rate; 22050 and 16000 resample.
                 for sr in [0, 22050, 16000] {
                     let mut names = base.clone();
                     names.extend(NATIVE_FEATURES);

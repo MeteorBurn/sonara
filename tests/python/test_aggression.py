@@ -13,18 +13,13 @@ sys.path.insert(0, str(ROOT / "python"))
 import sonara
 
 
-# The rate forcefulness and rhythm are measured at.
-CANONICAL_RATE = 22_050
-COMPONENT_KEYS = (
-    "aggression_forcefulness", "aggression_harshness",
-    "aggression_tension", "aggression_rhythm",
-)
+REFERENCE_RATE = 22_050
+COMPONENT_KEYS = ("aggression_harshness", "aggression_tension")
 
 # Relative and absolute tolerance between routes. Harshness (acum): DIN 45692, clause 6.
 # Tension (asper): the acceptance limit against the reference implementation.
 TOLERANCE = {
-    "aggression_forcefulness": (0.0, 0.03), "aggression_harshness": (0.05, 0.05),
-    "aggression_tension": (0.05, 0.01), "aggression_rhythm": (0.0, 0.03),
+    "aggression_harshness": (0.05, 0.05), "aggression_tension": (0.05, 0.01),
 }
 
 passed = 0
@@ -38,14 +33,12 @@ def test(name, fn):
 
 
 def components_only():
-    sr = CANONICAL_RATE
+    sr = REFERENCE_RATE
     time = np.arange(sr, dtype=np.float32) / sr
     signal = (0.3 * np.sin(2 * np.pi * 220 * time) + 0.2 * np.sin(2 * np.pi * 660 * time)).astype(np.float32)
     fused = sonara.analyze_signal(signal, sr=sr, features=["aggression"])
-    for key in ("aggression_forcefulness", "aggression_rhythm"):
-        assert 0.0 <= fused[key] <= 1.0, key
     # Acum and asper have no upper limit.
-    for key in ("aggression_harshness", "aggression_tension"):
+    for key in COMPONENT_KEYS:
         assert 0.0 <= fused[key] < float("inf"), key
     assert "aggression_score" not in fused
     assert "aggression_confidence" not in fused
@@ -58,8 +51,8 @@ def components_only():
         assert dependency not in fused, dependency
 
 
-def _canonical_fixture():
-    sr = CANONICAL_RATE
+def _fixture():
+    sr = REFERENCE_RATE
     time = np.arange(sr * 10, dtype=np.float32) / sr
     carrier = np.sin(2 * np.pi * 180 * time)
     edge = np.sign(np.sin(2 * np.pi * 2_900 * time))
@@ -83,10 +76,10 @@ def _upsample(signal, source_rate, target_rate):
 
 
 def cross_rate_routes():
-    canonical = _canonical_fixture()
-    reference = sonara.analyze_signal(canonical, sr=CANONICAL_RATE, features=["aggression"])
+    fixture = _fixture()
+    reference = sonara.analyze_signal(fixture, sr=REFERENCE_RATE, features=["aggression"])
     for sr in (32_000, 44_100, 48_000):
-        signal = _upsample(canonical, CANONICAL_RATE, sr)
+        signal = _upsample(fixture, REFERENCE_RATE, sr)
         fused = sonara.analyze_signal(signal, sr=sr, features=["aggression"])
         for key in COMPONENT_KEYS:
             relative, absolute = TOLERANCE[key]
@@ -95,7 +88,7 @@ def cross_rate_routes():
         assert fused["provenance"]["sample_rate"] == sr
 
     sr = 48_000
-    signal = _upsample(canonical, CANONICAL_RATE, sr)
+    signal = _upsample(fixture, REFERENCE_RATE, sr)
     generic = sonara.analyze_signal(signal, sr=sr, features=["rms"])
     fused = sonara.analyze_signal(signal, sr=sr, features=["rms", "aggression"])
     for key in ("bpm", "beats", "rms_mean", "spectral_centroid_mean"):
@@ -110,7 +103,7 @@ def cross_rate_routes():
             output.setframerate(sr)
             output.writeframes((np.clip(signal, -1, 1) * 32767).astype("<i2").tobytes())
         file_reference = sonara.analyze_file(
-            str(path), sr=CANONICAL_RATE, features=["aggression"]
+            str(path), sr=REFERENCE_RATE, features=["aggression"]
         )
         for requested_rate in (0, 32_000, 44_100, 48_000):
             file_result = sonara.analyze_file(
@@ -120,7 +113,7 @@ def cross_rate_routes():
                 assert file_result[key] == file_reference[key], (requested_rate, key)
 
 
-test("four components, no score, no dependency leakage", components_only)
+test("two components, no score, no dependency leakage", components_only)
 test("cross-rate signal and file routes", cross_rate_routes)
 
 print(f"\n{passed} aggression API checks passed")

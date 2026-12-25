@@ -153,8 +153,7 @@ def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bp
     of the feature. Anything else (class ``"audio"``/``"frame_curves"``, or
     missing evidence) needs the audio again: pass ``audio_path`` to enable one
     re-analysis at the record's own ``provenance.sample_rate`` computing exactly
-    the blocked features (an ``aggression`` request auto-routes through its
-    dedicated 22.05 kHz lane); without it the call raises ``ValueError`` naming
+    the blocked features; without it the call raises ``ValueError`` naming
     each blocked feature and why.
 
     ``vocalness``/``instrumentalness`` are one shared value and always update

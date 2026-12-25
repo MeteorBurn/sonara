@@ -277,7 +277,7 @@ pub fn beat_track_detailed_with_dp_envelope(
     bpm_max: Option<Float>,
     dp_envelope: Option<ArrayView1<Float>>,
 ) -> Result<(TempoEstimate, Vec<usize>)> {
-    let (estimate, beats, _, _) = beat_track_with_range_free_beats(
+    let (estimate, beats, _) = beat_track_with_positions(
         y,
         onset_envelope,
         sr,
@@ -288,13 +288,11 @@ pub fn beat_track_detailed_with_dp_envelope(
         bpm_min,
         bpm_max,
         dp_envelope,
-        false,
     )?;
     Ok((estimate, beats))
 }
 
-/// Sub-frame positions (frames) of the beats [`beat_track_with_range_free_beats`]
-/// returns.
+/// Sub-frame positions (frames) of the beats [`beat_track_with_positions`] returns.
 #[derive(Default)]
 pub(crate) struct BeatPositions {
     /// One position per returned beat: the tempo curve is measured on them.
@@ -325,12 +323,9 @@ impl BeatPositions {
     }
 }
 
-/// [`beat_track_detailed_with_dp_envelope`], plus, when `range_free_beats` is
-/// set, the beats a call without a BPM range would return (bit-identical to
-/// one). `tempo_raw` is that call's tempo. The aggression lane reads both, so
-/// its rhythm component does not move with the caller's display range.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn beat_track_with_range_free_beats(
+/// [`beat_track_detailed_with_dp_envelope`], plus the sub-frame positions of the beats.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn beat_track_with_positions(
     y: Option<ArrayView1<Float>>,
     onset_envelope: Option<ArrayView1<Float>>,
     sr: u32,
@@ -341,8 +336,7 @@ pub(crate) fn beat_track_with_range_free_beats(
     bpm_min: Option<Float>,
     bpm_max: Option<Float>,
     dp_envelope: Option<ArrayView1<Float>>,
-    range_free_beats: bool,
-) -> Result<(TempoEstimate, Vec<usize>, Option<Vec<usize>>, BeatPositions)> {
+) -> Result<(TempoEstimate, Vec<usize>, BeatPositions)> {
     let sr_f = sr as Float;
     let frame_rate = sr_f / hop_length as Float;
 
@@ -374,7 +368,6 @@ pub(crate) fn beat_track_with_range_free_beats(
         return Ok((
             TempoEstimate::fallback(start_bpm),
             vec![],
-            range_free_beats.then(Vec::new),
             BeatPositions::default(),
         ));
     }
@@ -393,7 +386,6 @@ pub(crate) fn beat_track_with_range_free_beats(
         return Ok((
             TempoEstimate::fallback(start_bpm),
             vec![],
-            range_free_beats.then(Vec::new),
             BeatPositions::default(),
         ));
     }
@@ -431,7 +423,7 @@ pub(crate) fn beat_track_with_range_free_beats(
         let mut estimate = TempoEstimate::fallback(start_bpm);
         let frames_per_beat = frames_per_beat_of(start_bpm);
         if frames_per_beat == 0 {
-            return Ok((estimate, vec![], range_free_beats.then(Vec::new), BeatPositions::default()));
+            return Ok((estimate, vec![], BeatPositions::default()));
         }
         let (beats, local_score) = track(frames_per_beat);
         let (times, strength) = refine_beats(&beats, local_score.view());
@@ -441,10 +433,8 @@ pub(crate) fn beat_track_with_range_free_beats(
             estimate.tempo = tempo;
             estimate.tempo_raw = tempo_raw;
         }
-        // Tracked at start_bpm whatever the range: the range-free beats are these.
-        let range_free = range_free_beats.then(|| beats.clone());
         let positions = BeatPositions { reported: times.clone(), tracked: times, grid_period: None };
-        return Ok((estimate, beats, range_free, positions));
+        return Ok((estimate, beats, positions));
     };
     let candidates = acf.ranked();
 
@@ -483,7 +473,7 @@ pub(crate) fn beat_track_with_range_free_beats(
                     tempo_raw: refined.clamp(30.0, 320.0),
                     candidates,
                 };
-                return Ok((estimate, vec![], range_free_beats.then(Vec::new), BeatPositions::default()));
+                return Ok((estimate, vec![], BeatPositions::default()));
             }
             continue;
         }
@@ -554,12 +544,12 @@ pub(crate) fn beat_track_with_range_free_beats(
 
     // The beats of the chosen level as the caller's range folds it: retracked
     // only when that changes the integer beat period.
-    let beats_at = |frames_per_beat: usize, tempo: Float| {
-        if frames_per_beat == 0 {
-            return (vec![], BeatPositions::default());
-        }
+    let frames_per_beat = frames_per_beat_of(acf_tempo);
+    let (beats, positions) = if frames_per_beat == 0 {
+        (vec![], BeatPositions::default())
+    } else {
         let (beats, times) = if frames_per_beat == level.frames_per_beat {
-            (level.beats.clone(), level.times.clone())
+            (level.beats, level.times)
         } else {
             let (beats, local_score) = track(frames_per_beat);
             let times = refine_beats(&beats, local_score.view()).0;
@@ -579,18 +569,6 @@ pub(crate) fn beat_track_with_range_free_beats(
             None => (beats, BeatPositions { reported: times.clone(), tracked: times, grid_period: None }),
         }
     };
-    let frames_per_beat = frames_per_beat_of(acf_tempo);
-    let (beats, positions) = beats_at(frames_per_beat, tempo);
-    // The same level's beats as a call without a range tracks them (`raw` is
-    // `acf_tempo` unfolded); the level choice itself never depends on the range.
-    let range_free_beats = range_free_beats.then(|| {
-        let raw_frames_per_beat = frames_per_beat_of(raw);
-        if raw_frames_per_beat == frames_per_beat {
-            beats.clone()
-        } else {
-            beats_at(raw_frames_per_beat, tempo_raw).0
-        }
-    });
 
     Ok((
         TempoEstimate {
@@ -599,7 +577,6 @@ pub(crate) fn beat_track_with_range_free_beats(
             candidates,
         },
         beats,
-        range_free_beats,
         positions,
     ))
 }
@@ -1901,8 +1878,8 @@ mod tests {
             envelope[at.floor() as usize] += (1.0 - at.fract()) as Float;
             envelope[at.floor() as usize + 1] += at.fract() as Float;
         }
-        let (estimate, beats, _, positions) = beat_track_with_range_free_beats(
-            None, Some(envelope.view()), 22050, 512, 120.0, 100.0, true, None, None, None, false,
+        let (estimate, beats, positions) = beat_track_with_positions(
+            None, Some(envelope.view()), 22050, 512, 120.0, 100.0, true, None, None, None,
         )
         .unwrap();
         assert_eq!(estimate.tempo, 128.0);

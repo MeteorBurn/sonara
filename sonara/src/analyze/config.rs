@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::registry::{
-    analysis_feature_names, canonical_feature_name, feature_spec, AnalysisMode, AGGRESSION_DEPS,
+    analysis_feature_names, canonical_feature_name, feature_spec, AnalysisMode,
     EMBEDDING_COMPONENTS,
 };
 use crate::error::{Result, SonaraError};
@@ -114,7 +114,7 @@ pub struct AnalysisConfig {
     /// `hpss` (percussive share of the energy),
     /// `structure` (energy curve, segments, intro/outro, energy level),
     /// `embedding` (similarity vector; auto-pulls the features it is built from),
-    /// `aggression` (forcefulness, harshness, tension and rhythm components),
+    /// `aggression` (harshness and tension components),
     /// `fingerprint` (duplicate-detection fingerprint),
     /// `loudness` (true peak, ReplayGain, loudness curve, momentary and
     /// short-term max, LRA), `native_dynamics` (sample peak and crest factors),
@@ -217,9 +217,6 @@ impl AnalysisConfig {
     /// Check if a feature should be computed.
     pub(crate) fn wants(&self, name: &str) -> bool {
         let spec = feature_spec(name).expect("internal feature name must be registered");
-        if self.needs_aggression() && AGGRESSION_DEPS.contains(&name) {
-            return true;
-        }
         // mood_aggressive weighs dissonance; computing it whenever mood is wanted
         // keeps the score independent of whether dissonance was also requested.
         if name == "dissonance" && self.wants("mood") {
@@ -262,15 +259,8 @@ impl AnalysisConfig {
         }
     }
 
-    pub(crate) fn needs_aggression(&self) -> bool {
-        self.emits("aggression")
-    }
-
     /// Check if extended features (anything beyond compact) are needed.
     pub(crate) fn needs_extended(&self) -> bool {
-        if self.needs_aggression() {
-            return true;
-        }
         if let Some(ref features) = self.features {
             features.iter().any(|name| {
                 feature_spec(name)

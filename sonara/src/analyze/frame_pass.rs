@@ -9,7 +9,6 @@ use super::config::AnalysisConfig;
 use super::pipeline::{HOP_LENGTH, N_BINS, N_FFT, N_MELS, PARALLEL_THRESHOLD};
 use super::tables::AnalysisTables;
 use crate::core::fft;
-use crate::feature::aggression::aggression_frame_crest_db;
 use crate::feature::chroma::frame_chroma;
 use crate::feature::contrast::{frame_contrast, N_CONTRAST_BANDS};
 use crate::feature::frame_basics::{
@@ -49,7 +48,6 @@ struct FrameResult {
     tuning: [f64; 3],
     /// `(|X|, its median over frequency)` for `hpss`; `None` when unwanted.
     hpss: Option<(Vec<Float>, Vec<Float>)>,
-    aggression_crest_db: Float,
 }
 
 /// What the frame pass hands to the track-level part of the analysis: the per-frame series,
@@ -65,8 +63,6 @@ pub(crate) struct FramePass {
     pub(crate) chroma_raw: Array2<Float>,
     pub(crate) contrast_frames: Array2<Float>,
     pub(crate) hpcp_raw: Array2<Float>,
-    /// Crest factor per frame; present exactly when the aggression components are requested.
-    pub(crate) aggression_crest_db: Option<Vec<Float>>,
     pub(crate) wants_spectral_shape: bool,
     pub(crate) wants_spectral_texture: bool,
     pub(crate) wants_tuning: bool,
@@ -97,7 +93,6 @@ pub(crate) fn frame_pass(
     let hop_length = HOP_LENGTH;
     let n_mels = N_MELS;
     let n_bins = N_BINS;
-    let wants_aggression = config.needs_aggression();
     let wants_dissonance = config.wants("dissonance");
     let win_raw = tables.win_padded.as_slice().unwrap();
 
@@ -137,7 +132,6 @@ pub(crate) fn frame_pass(
     } else {
         Array2::zeros((0, 0))
     };
-    let mut aggression_crest_db = wants_aggression.then(|| vec![0.0; n_frames]);
 
     let wants_spectral_shape = extended && config.wants("spectral_shape");
     let shape_bands = if wants_spectral_shape {
@@ -183,11 +177,6 @@ pub(crate) fn frame_pass(
 
         let rms = frame_rms(y_padded, start, n_fft);
 
-        let aggression_crest_db = if wants_aggression {
-            aggression_frame_crest_db(y_padded, start, n_fft, rms)
-        } else {
-            0.0
-        };
         let basics = if extended {
             frame_bandwidth_rolloff_flatness(
                 freqs_raw,
@@ -306,7 +295,6 @@ pub(crate) fn frame_pass(
                 let percussive = hpss_median(&mag_col, hpss_bins);
                 (mag_col, percussive)
             }),
-            aggression_crest_db,
         }
     };
 
@@ -359,9 +347,6 @@ pub(crate) fn frame_pass(
             tuning_frames += (fr.tuning[2] > 0.0) as usize;
             for (sum, v) in tuning_sum.iter_mut().zip(fr.tuning) {
                 *sum += v;
-            }
-            if let Some(crest_db) = aggression_crest_db.as_mut() {
-                crest_db[t] = fr.aggression_crest_db;
             }
             for (m, val) in fr.mel_col.into_iter().enumerate() {
                 mel_spec[(m, t)] = val;
@@ -431,7 +416,6 @@ pub(crate) fn frame_pass(
         chroma_raw,
         contrast_frames,
         hpcp_raw,
-        aggression_crest_db,
         wants_spectral_shape,
         wants_spectral_texture,
         wants_tuning,

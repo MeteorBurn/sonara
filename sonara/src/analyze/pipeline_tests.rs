@@ -89,8 +89,9 @@ fn another_grid_replaces_the_beats_but_not_the_aggression() {
     let place = |b: &usize| r.beats.binary_search(b).unwrap();
     let bars: Vec<usize> = r.downbeats.as_ref().unwrap().iter().map(place).collect();
     assert!(bars.len() >= 8 && bars.windows(2).all(|pair| pair[1] - pair[0] == 4));
-    // The aggression lane of other rates tracks its own beats, so this one does too.
-    assert_eq!(r.aggression_rhythm, own.aggression_rhythm);
+    assert!(r.aggression_harshness.is_some() && r.aggression_tension.is_some());
+    assert_eq!(r.aggression_harshness, own.aggression_harshness);
+    assert_eq!(r.aggression_tension, own.aggression_tension);
 }
 
 #[test]
@@ -385,17 +386,14 @@ fn test_full_mode_computes_every_feature() {
         .is_none());
 }
 
-// Full turns aggression on without a feature list: in the fused pass at
-// 22.05 kHz, through the separate 22.05 kHz lane off it.
+// Full turns aggression on without a feature list.
 #[test]
 fn test_full_mode_computes_aggression_at_any_rate() {
     for sr in [SR, 44100] {
         let y = sine(440.0, sr, 15.0);
         let r = analyze_signal(y.view(), sr, &full()).unwrap();
-        assert!(r.aggression_forcefulness.is_some(), "{sr}");
         assert!(r.aggression_harshness.is_some(), "{sr}");
         assert!(r.aggression_tension.is_some(), "{sr}");
-        assert!(r.aggression_rhythm.is_some(), "{sr}");
         assert!(r.provenance.requested_features.is_none(), "{sr}");
         assert!(r.tempo_curve.is_some(), "full-only kept");
         assert!(r.embedding.is_some(), "opt-in kept");

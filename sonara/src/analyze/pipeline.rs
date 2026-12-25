@@ -16,7 +16,6 @@ use super::tables::analysis_tables;
 use super::track_analysis::{AnalysisProvenance, TrackAnalysis, ANALYSIS_SCHEMA_VERSION};
 use crate::core::spectrum;
 use crate::error::{Result, SonaraError};
-use crate::feature::aggression::{aggression_from_frames, AggressionRhythm};
 use crate::feature::chroma::chroma_series_mean;
 use crate::feature::contrast::{contrast_mean, contrast_std};
 use crate::feature::frame_stats::{
@@ -90,8 +89,6 @@ pub(crate) fn analyze_signal_inner(
     frame_chunk: usize,
     measured: ChannelMeasures,
 ) -> Result<TrackAnalysis> {
-    let wants_aggression = config.needs_aggression();
-
     let sr_f = sr as Float;
     let n_fft = N_FFT;
     let hop_length = HOP_LENGTH;
@@ -134,7 +131,6 @@ pub(crate) fn analyze_signal_inner(
         chroma_raw,
         contrast_frames,
         mut hpcp_raw,
-        aggression_crest_db,
         wants_spectral_shape,
         wants_spectral_texture,
         wants_tuning,
@@ -192,13 +188,10 @@ pub(crate) fn analyze_signal_inner(
     // BEAT TRACKING + ONSET DETECTION
     // ================================================================
 
-    // The aggression components must not see the caller's range fold (the canonical
-    // lane tracks without one), so with a range they also get the range-free beats.
-    let want_range_free_beats = wants_aggression && config.bpm_min.is_some();
     // `beat_positions`: the beats at sub-frame precision, for the tempo curve and
     // the grid stability (whole frames quantize both).
-    let (tempo_estimate, mut beats, range_free_beats, mut beat_positions) =
-        crate::beat::beat_track_with_range_free_beats(
+    let (tempo_estimate, mut beats, mut beat_positions) =
+        crate::beat::beat_track_with_positions(
             None,
             Some(oenv_padded.view()),
             sr,
@@ -209,31 +202,24 @@ pub(crate) fn analyze_signal_inner(
             config.bpm_min,
             config.bpm_max,
             Some(beat_env_padded.view()),
-            want_range_free_beats,
         )?;
-    let tracked_bpm_raw = tempo_estimate.tempo_raw;
-    let (mut bpm, mut bpm_raw) = (tempo_estimate.tempo, tracked_bpm_raw);
+    let (mut bpm, mut bpm_raw) = (tempo_estimate.tempo, tempo_estimate.tempo_raw);
     let bpm_candidates = tempo_estimate.candidates;
 
     // The beats of an ending are carried on by the grid, not heard: the meter, the
-    // bar phase, the tempo confidence and the aggression read the first `n_tracked`.
+    // bar phase and the tempo confidence read the first `n_tracked`.
     let mut n_tracked = beats.len();
     let (leading_silence, trailing_silence) =
         silence_offsets(rms_frames.as_slice().unwrap(), sr, hop_length, -60.0);
     let silent_frames = (trailing_silence * sr_f / hop_length as Float).round() as usize;
     beat_positions.carry_grid_to(n_frames - silent_frames, &mut beats);
 
-    // Another algorithm's grid takes the place of the tracked beats and their tempo. The
-    // aggression components keep the tracked ones: their own lane knows no other. So does
-    // `grid_stability`, which asks how evenly the music keeps time. Where that algorithm
-    // finds no beats there are none; only the tempo is then the tracker's.
-    let mut range_free_beats = range_free_beats;
+    // Another algorithm's grid takes the place of the tracked beats and their tempo;
+    // `grid_stability`, which asks how evenly the music keeps time, keeps the tracked ones.
+    // Where that algorithm finds no beats there are none; only the tempo is then the tracker's.
     let mut bar_numbers = None;
     if let Some(grid) = measured.grid {
         let heard_until = n_tracked.checked_sub(1).map(|last| beats[last]);
-        if wants_aggression && range_free_beats.is_none() {
-            range_free_beats = Some(beats[..n_tracked].to_vec());
-        }
         if !grid.beats.is_empty() {
             (bpm, bpm_raw) = (grid.bpm, grid.bpm_raw);
         }
@@ -698,23 +684,6 @@ pub(crate) fn analyze_signal_inner(
         None
     };
 
-    let aggression_analysis = match &aggression_crest_db {
-        Some(crest_db) => Some(aggression_from_frames(
-            crest_db,
-            &oenv_padded,
-            duration_sec,
-            &AggressionRhythm {
-                beats: &beats,
-                // As in the canonical lane, without the beats carried on by the grid.
-                range_free_beats: Some(range_free_beats.as_deref().unwrap_or(&beats[..n_tracked])),
-                bpm_raw: tracked_bpm_raw,
-                onset_density,
-                danceability,
-            },
-        )?),
-        None => None,
-    };
-
     // --- fingerprint ---
     // Opt-in (see FEATURE_REGISTRY): runs only in Full mode or when the caller
     // requested the "fingerprint" feature, so Compact and Playlist
@@ -948,13 +917,8 @@ pub(crate) fn analyze_signal_inner(
         acousticness,
         // Filled below when the similarity embedding is wanted.
         embedding: None,
-        aggression_forcefulness: aggression_analysis
-            .as_ref()
-            .map(|analysis| analysis.forcefulness),
-        // Measured on the channels, so present on both routes of the aggression.
         aggression_harshness: measured.sharpness_roughness.map(|(sharpness, _)| sharpness),
         aggression_tension: measured.sharpness_roughness.map(|(_, roughness)| roughness),
-        aggression_rhythm: aggression_analysis.as_ref().map(|analysis| analysis.rhythm),
         // Mood + instrumentalness: heuristic v1 (opt-in), None unless computed.
         mood_happy: mood.as_ref().map(|m| m.happy),
         mood_aggressive: mood.as_ref().map(|m| m.aggressive),
@@ -1007,11 +971,8 @@ pub(crate) fn analyze_signal_inner(
         result.embedding_version = Some(crate::similarity::SIMILARITY_VERSION);
     }
 
-    // Aggression reuses computed components, but only explicitly requested
-    // groups belong in the returned TrackAnalysis.
-    if config.needs_aggression() {
-        suppress_internal_embedding_components(&mut result, config);
-    } else if config.features.is_some() {
+    // Only explicitly requested groups belong in the returned TrackAnalysis.
+    if config.features.is_some() {
         suppress_unrequested_spectral_summaries(&mut result, config);
         // Computed for mood even when not requested (see `AnalysisConfig::wants`).
         if !config.emits("dissonance") {
@@ -1080,33 +1041,6 @@ fn suppress_unrequested_spectral_summaries(result: &mut TrackAnalysis, config: &
     if !config.emits("tuning") {
         result.tuning_offset_cents = None;
         result.tuning_confidence = None;
-    }
-}
-
-fn suppress_internal_embedding_components(result: &mut TrackAnalysis, config: &AnalysisConfig) {
-    suppress_unrequested_spectral_summaries(result, config);
-    if !config.emits("chords") {
-        result.chord_sequence = None;
-        result.chord_events = None;
-        result.chord_change_rate = None;
-        result.predominant_chord = None;
-    }
-    if !config.emits("dissonance") {
-        result.dissonance = None;
-    }
-    if !config.emits("energy") {
-        result.energy = None;
-    }
-    if !config.emits("danceability") {
-        result.danceability = None;
-    }
-    if !config.emits("key") && !config.emits("valence") {
-        result.key = None;
-        result.key_confidence = None;
-        result.key_camelot = None;
-    }
-    if !config.emits("valence") {
-        result.valence = None;
     }
 }
 

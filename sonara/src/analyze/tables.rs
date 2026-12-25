@@ -51,8 +51,8 @@ thread_local! {
 }
 
 thread_local! {
-    // A canonical aggression pass commonly alternates between the caller's
-    // rate and 22.05 kHz. Keep the established primary-cache hot path and one
+    // A batch analyzed at the files' own rates (`sr = 0`) alternates between them,
+    // commonly 44.1 and 48 kHz. Keep the established primary-cache hot path and one
     // secondary entry so neither table is rebuilt per track.
     static SECONDARY_ANALYSIS_CACHE: RefCell<Option<AnalysisCache>> = const { RefCell::new(None) };
 }

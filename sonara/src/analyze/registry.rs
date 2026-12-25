@@ -221,7 +221,8 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     feature("rhythm_levels", false, false, false, C, &[]),
     feature("structure", true, true, false, C, &[]),
     feature("embedding", true, true, false, E, EMBEDDING_EVIDENCE),
-    feature("aggression", true, true, false, A, &[]),
+    // Measured on the input's own channels, like `loudness`.
+    feature("aggression", false, true, false, A, &[]),
     feature("fingerprint", false, true, false, A, &[]),
     // Measured on the input's own channels and sample rate, before the mono
     // mix: see `measure_channels`.
@@ -381,8 +382,6 @@ pub(crate) const EMBEDDING_COMPONENTS: &[&str] = &[
     "dissonance",
     "chords",
 ];
-
-pub(crate) const AGGRESSION_DEPS: &[&str] = &["danceability"];
 
 #[cfg(test)]
 mod tests {
