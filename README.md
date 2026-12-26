@@ -44,7 +44,7 @@ The result is a dictionary. `mode` decides how much goes into it:
 |---|---|
 | `compact` (default) | tempo, beats, onsets, level, brightness, loudness |
 | `playlist` | the above, plus the spectrum, timbre, chroma, key and chords |
-| `full` | everything, including bars, sections, stereo field, the similarity vector and the fingerprint |
+| `full` | everything, including bars, sections, stereo field, the embedding and the fingerprint |
 
 Or name exactly what you need:
 
@@ -77,7 +77,7 @@ print(sonara.fingerprint_match(a, b))  # near 1 for copies of one recording
 
 - **Tempo** can be read at half or double speed. If you know the octave you want, pass `bpm_min` and
   `bpm_max`.
-- **An undecidable value** is either `None` or a documented fallback. A silent track, for example, reads
+- **An undecidable value** is either `None` or a documented stand-in value. A silent track, for example, reads
   120 BPM.
 - **Stored records** carry the version of the analysis that made them. Compare it before you mix old and
   new results.

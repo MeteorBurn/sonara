@@ -61,7 +61,7 @@ _Avoid_: failure, error
 
 **Stand-in value**:
 An ordinary-looking value stored where the property is undefined on the track, such as 120 BPM for silence.
-_Avoid_: fallback, placeholder, default
+_Avoid_: fallback (for a value), placeholder, default
 
 ### Rhythm and form
 
@@ -78,8 +78,8 @@ The choice of the algorithm that places the beats and gives the tempo.
 _Avoid_: grid preset
 
 **Segment**:
-A stretch of a track between two changes in its sound, with no label such as verse or drop.
-_Avoid_: section, part, phrase
+A stretch of a track between two changes in its sound: Sonara's estimate of a section of the music, with no label such as verse or drop.
+_Avoid_: part, phrase
 
 ### Comparing tracks
 
