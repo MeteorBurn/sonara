@@ -88,7 +88,8 @@ All notable changes to sonara are documented in this file.
   `"outro"` or `None` for an undecided section. The list is short, has no gaps
   and never repeats a name in two neighbours. The edges are bar starts, chosen
   by the CBM segmentation (Marmoret, Cohen & Bimbot, TISMIR 2023) on the log mel
-  spectrum of every bar. A track that is silent, constant or shorter than 16
+  spectrum of every bar, read at -18 LUFS of the mono mix whatever the level of
+  the file. A track that is silent, constant or shorter than 16
   bars is one segment without a name; the novelty boundaries are gone.
   `intro_end_sec` is the end of the `intro` and `outro_start_sec` the start of
   the `outro`, `0` and the duration without one. `features=["structure"]` now

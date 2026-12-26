@@ -13,14 +13,15 @@
 //! The CBM segmentation of A. Marmoret, J. E. Cohen and F. Bimbot, "Barwise
 //! Music Structure Analysis with the Correlation Block-Matching Segmentation
 //! Algorithm" (TISMIR, 2023; their code `as_seg` 0.1.12, BSD-3). The constants are
-//! the authors', except the half bar in step 1 and `MIN_BARS`, which are ours:
+//! the authors', except the half bar, `CUT_LEVEL_LUFS` and `MIN_BARS`, which are ours:
 //!
 //! 1. **Bars** — the downbeats of the beat grid that lie on heard beats, without
 //!    those `downbeats` carries on over an ending. The audio before the first and
 //!    after the last of them counts as a bar when it lasts at least half a median
 //!    bar.
 //! 2. **Descriptor** — `ln(1 + P)` of the mel power at `BAR_SAMPLES` = 96
-//!    equally spaced moments of the bar, L2-normalised as one vector.
+//!    equally spaced moments of the bar, L2-normalised as one vector. One gain first
+//!    brings the mono mix to `CUT_LEVEL_LUFS` = -18 LUFS ([`level_for_cuts`]).
 //! 3. **Similarity** — `exp(-d² / (2·std))` of two bars, `d` the distance
 //!    between their vectors and `std` the standard deviation of `d` over all
 //!    pairs of bars.
@@ -75,7 +76,7 @@
 
 use std::ops::Range;
 
-use ndarray::{s, ArrayView2};
+use ndarray::{s, Array2, ArrayView2};
 use rayon::prelude::*;
 
 use crate::feature::bar_levels::{bar_frames, POWER_FLOOR, POWER_SCALE};
@@ -103,6 +104,11 @@ const PENALTY_WEIGHT: f64 = 0.04;
 const NOVELTY_HALF_BARS: usize = 4;
 /// Bars per block of the distance matrix; bounds the memory of one thread.
 const DISTANCE_BLOCK: usize = 64;
+
+/// Loudness of the mono mix at which the cuts read every track, in LUFS. `ln(1 + P)` is not
+/// scale-free: at its own level a quieter copy of a track would be cut elsewhere. The number
+/// is ReplayGain's reference, its use on the mono mix a project choice.
+const CUT_LEVEL_LUFS: f64 = -18.0;
 
 // ---- Names ----
 /// Smallest strength of a cut between parts: the peak threshold of Automix (the code of
@@ -172,7 +178,7 @@ pub struct StructureResult {
 ///
 /// `s_db` is the mel dB spectrogram `(n_mels, n_frames)`; `dct_matrix` is
 /// `(N_MFCC, n_mels)`.
-/// `log_mel` is `ln(1 + P)` of the mel power, shaped like `s_db`. `downbeats` are the bar
+/// `log_mel` is `ln(1 + P)` of the mel power at [`CUT_LEVEL_LUFS`], shaped like `s_db`. `downbeats` are the bar
 /// starts in frame units, ascending, and `heard_downbeats` the leading ones on heard beats,
 /// which choose the cuts. `band_power` holds Σ|X|² of the low, mid and high band and
 /// `percussive_power` that of the percussive part, per frame.
@@ -276,6 +282,18 @@ pub fn analyze_structure(
         intro_end_sec,
         outro_start_sec,
     }
+}
+
+/// Brings `log_mel`, the `ln(1 + P)` of the mel power, to [`CUT_LEVEL_LUFS`] with one gain for
+/// the whole track. `lufs` is the loudness of the mono mix; without one nothing changes.
+pub(crate) fn level_for_cuts(log_mel: &mut Array2<Float>, lufs: Option<Float>) {
+    let Some(lufs) = lufs else { return };
+    let gain = 10.0_f64.powf((CUT_LEVEL_LUFS - f64::from(lufs)) / 10.0);
+    log_mel
+        .as_slice_memory_order_mut()
+        .expect("owned matrix is contiguous")
+        .par_iter_mut()
+        .for_each(|v| *v = (f64::from(*v).exp_m1() * gain).ln_1p() as Float);
 }
 
 /// How a part compares with the reference: see "Names" in the module docs.
@@ -754,7 +772,6 @@ fn has_variation(descriptors: &[[Float; N_MFCC]]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndarray::Array2;
 
     // Contrasting blocks come back as they are. (A uniform block of 12 or 16 bars
     // does not: with the 7-band kernel 8 + 4 and 8 + 8 score higher, a property
@@ -791,6 +808,26 @@ mod tests {
         // The kernel needs 4 bars on either side.
         assert!(strength[3].is_none() && strength[4].is_some());
         assert!(strength[28].is_some() && strength[29].is_none());
+    }
+
+    // A copy 12 dB quieter reaches the cuts at the same level; without a loudness the level
+    // stays.
+    #[test]
+    fn test_the_cuts_read_every_level_alike() {
+        let powers = [0.0, 1e-3, 0.4, 7.0, 2e4];
+        let at = |level_db: f64, lufs: Option<Float>| {
+            let gain = 10.0_f64.powf(level_db / 10.0);
+            let mut log_mel = Array2::from_shape_fn((1, powers.len()), |(_, i)| (powers[i] * gain).ln_1p() as Float);
+            level_for_cuts(&mut log_mel, lufs);
+            log_mel
+        };
+        let (loud, quiet) = (at(0.0, Some(-10.0)), at(-12.0, Some(-22.0)));
+        let expected = powers.map(|p| (p * 10.0_f64.powf(-0.8)).ln_1p() as Float);
+        for i in 0..powers.len() {
+            assert!((loud[(0, i)] - expected[i]).abs() <= 1e-5 * expected[i].max(1e-3), "{i}");
+            assert!((quiet[(0, i)] - expected[i]).abs() <= 1e-5 * expected[i].max(1e-3), "{i}");
+        }
+        assert_eq!(at(0.0, None)[(0, 3)], 7.0_f64.ln_1p() as Float);
     }
 
     /// Low and percussive mean square of a bar, and whether its mid sound is steady.

@@ -661,11 +661,12 @@ pub(crate) fn analyze_signal_inner(
     // no extra decode or FFT pass.
     // ================================================================
     // --- structure ---
-    let structure = match (&phrase_mel, &downbeats) {
-        (Some(log_mel), Some(downbeats))
+    let structure = match (phrase_mel, &downbeats) {
+        (Some(mut log_mel), Some(downbeats))
             if extended && config.wants("structure") && n_frames > 0 =>
         {
             let fps = sr_f / hop_length as Float;
+            crate::structure::level_for_cuts(&mut log_mel, measured.mono_lufs);
             Some(crate::structure::analyze_structure(
                 s_db.view(),
                 tables.dct_matrix.view(),

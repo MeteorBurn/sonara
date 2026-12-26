@@ -229,6 +229,12 @@ pub fn ebur128(channels: ArrayView2<Float>, sr: u32) -> Ebur128 {
     ebur128_with(channels, sr, true)
 }
 
+/// Integrated loudness of a mono signal in LUFS. The same sound reads 3 dB more from two
+/// equal channels.
+pub(crate) fn mono_lufs(mono: ndarray::ArrayView1<Float>, sr: u32) -> Option<Float> {
+    ebur128_with(mono.insert_axis(Axis(0)), sr, false).integrated_lufs
+}
+
 /// [`ebur128`]; without `true_peak` the 4x oversampling is skipped and
 /// `true_peak_dbtp` stays `None`.
 pub(crate) fn ebur128_with(channels: ArrayView2<Float>, sr: u32, true_peak: bool) -> Ebur128 {

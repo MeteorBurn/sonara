@@ -47,6 +47,9 @@ pub(crate) struct ChannelMeasures {
     pub(crate) loudness: crate::native_dynamics::Ebur128,
     pub(crate) dynamics: Option<crate::native_dynamics::NativeDynamics>,
     pub(crate) stereo: Option<StereoField>,
+    /// Integrated loudness of the mono mix, for `structure` and `aggression`; `None` when
+    /// unwanted, silent or shorter than one 400 ms block.
+    pub(crate) mono_lufs: Option<Float>,
     /// The aggression's harshness (acum) and tension (asper).
     pub(crate) sharpness_roughness: Option<(Float, Float)>,
     /// The beat grid of a [`GridMode`](super::config::GridMode) other than SONARA's own.
@@ -83,7 +86,7 @@ pub(crate) fn measure_channels(
     }
     // Independent measures that only read the channels: running them side by
     // side changes no value.
-    let (loudness, (dynamics, (stereo, sharpness_roughness))) = rayon::join(
+    let (loudness, (dynamics, (stereo, mono))) = rayon::join(
         // The true peak is the costly part: only the `loudness` group reads it.
         || crate::native_dynamics::ebur128_with(channels, sr, config.wants("loudness")),
         || {
@@ -100,23 +103,31 @@ pub(crate) fn measure_channels(
                                 .then(|| stereo_field(channels, sr))
                         },
                         || {
-                            config
-                                .wants("aggression")
-                                .then(|| aggression_sharpness_roughness(channels, sr))
+                            let wants_aggression = config.wants("aggression");
+                            if !wants_aggression && !config.wants("structure") {
+                                return Ok((None, None));
+                            }
+                            let mono = audio::to_mono(channels);
+                            let lufs = crate::native_dynamics::mono_lufs(mono.view(), sr);
+                            wants_aggression
+                                .then(|| aggression_sharpness_roughness(mono, lufs, sr))
                                 .transpose()
+                                .map(|pair| (lufs, pair))
                         },
                     )
                 },
             )
         },
     );
+    let (mono_lufs, sharpness_roughness) = mono?;
     Ok(ChannelMeasures {
         channels: channels.nrows(),
         sample_rate: sr,
         loudness,
         dynamics,
         stereo,
-        sharpness_roughness: sharpness_roughness?,
+        mono_lufs,
+        sharpness_roughness,
         grid: crate::rekordbox::beat_grid(channels, sr, config.grid_mode, config.bpm_range())?,
     })
 }

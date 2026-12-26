@@ -2,7 +2,7 @@
 //! and the roughness (`feature/roughness.rs`) of the input's own mono mix, measured once per
 //! input from `measure_channels` (`analyze/input.rs`), whatever the analysis rate.
 
-use ndarray::{ArrayView2, Axis};
+use ndarray::Array1;
 
 use crate::core::audio;
 use crate::error::Result;
@@ -16,16 +16,14 @@ use crate::types::Float;
 const LISTENING_LEVEL_DB: f64 = 73.0;
 
 /// Harshness and tension: the sharpness in acum and the roughness in asper of the mono mix of
-/// `channels` (n_channels, n_samples) at `sr`, played at [`LISTENING_LEVEL_DB`]. Both are 0
-/// when the mix has no integrated loudness: silence, or less than one 400 ms gating block.
+/// an input at `sr`, played at [`LISTENING_LEVEL_DB`]; `lufs` is the integrated loudness of
+/// `mono`. Both are 0 without one: silence, or less than one 400 ms gating block.
 pub(crate) fn aggression_sharpness_roughness(
-    channels: ArrayView2<'_, Float>,
+    mono: Array1<Float>,
+    lufs: Option<Float>,
     sr: u32,
 ) -> Result<(Float, Float)> {
-    let mono = audio::to_mono(channels);
-    let loudness =
-        crate::native_dynamics::ebur128_with(mono.view().insert_axis(Axis(0)), sr, false);
-    let Some(lufs) = loudness.integrated_lufs else {
+    let Some(lufs) = lufs else {
         return Ok((0.0, 0.0));
     };
     let gain_db = LISTENING_LEVEL_DB - f64::from(lufs);
@@ -41,7 +39,7 @@ pub(crate) fn aggression_sharpness_roughness(
 mod tests {
     use super::*;
     use crate::analyze::test_support::feature_config;
-    use ndarray::Array1;
+    use crate::native_dynamics::mono_lufs;
 
     fn aggression_fixture(sample_rate: u32) -> Array1<Float> {
         let duration = 10 * sample_rate as usize;
@@ -61,7 +59,8 @@ mod tests {
     #[test]
     fn sharpness_and_roughness_are_sample_rate_robust() {
         let measure = |signal: &Array1<Float>, sample_rate: u32| {
-            aggression_sharpness_roughness(signal.view().insert_axis(Axis(0)), sample_rate).unwrap()
+            let lufs = mono_lufs(signal.view(), sample_rate);
+            aggression_sharpness_roughness(signal.clone(), lufs, sample_rate).unwrap()
         };
         let signal = aggression_fixture(22_050);
         let (sharpness, roughness) = measure(&signal, 22_050);
@@ -87,7 +86,8 @@ mod tests {
             let tone = Array1::from_shape_fn(length, |index| {
                 amplitude * (2.0 * std::f32::consts::PI * 440.0 * index as Float / 44_100.0).sin()
             });
-            aggression_sharpness_roughness(tone.view().insert_axis(Axis(0)), 44_100).unwrap()
+            let lufs = mono_lufs(tone.view(), 44_100);
+            aggression_sharpness_roughness(tone, lufs, 44_100).unwrap()
         };
         assert_eq!(measure(88_200, 0.0), (0.0, 0.0));
         // Below one 400 ms gating block (17 640 samples) the loudness is undefined.
