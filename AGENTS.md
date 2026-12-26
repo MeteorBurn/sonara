@@ -7,7 +7,7 @@ This file serves every agent: Claude Code and Codex both read it directly. It is
 ## Start of a task
 
 1. Run `git status --short` and read the relevant diff. Preserve work that is not yours.
-2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. If it is missing, stop and ask the owner. The file is closed: new plans and decisions go where [Agent skills](#agent-skills) says, and a newer decision wins over an older one.
+2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. If it is missing, stop and ask the owner. The file is closed: new plans and decisions go where [Agent skills](#agent-skills) says, and a newer decision wins over an older one. Then read `docs/agents/technical/INDEX.md` *(local)* and take the route of the task: see [Technical documentation](#technical-documentation).
 3. For a code question, use graphify before searching the sources: see [Code navigation](#code-navigation) and [graphify](#graphify).
 4. Before any edit, load the `rust-skills` and `andrej-karpathy-skills:karpathy-guidelines` skills. This holds for the lead and for every sub-agent.
 
@@ -100,6 +100,14 @@ The last section, `## graphify`, is graphify's own text. Keep it verbatim and al
 - **Not in the graph:** `tests/`, `sonara/tests/`, `bench/`, `docs/` and `vendor/`. Search them directly and skip `graphify tests`: it always reports none here.
 - **Ambiguous name:** exit code 3 lists the candidates; repeat it as `FILE:NAME`.
 - **Installation:** do not install or upgrade graphify, and skip the skill's interpreter detection. Do not run the skill's full build (`/graphify .`): the graph is code-only, and that build may call a model.
+
+## Technical documentation
+
+`docs/agents/technical/` *(local)* describes the code at one revision, named in its entry point `INDEX.md`: every function, every descriptor with its mathematics, the recorded reason for each construct that looks wrong, the invariants, and what moves when a component changes.
+
+- **Before changing code:** read `INDEX.md`, take the route of the task, then follow `CHANGE_SAFETY.md`. Look up code that seems wrong, redundant or unusual in `decisions/`, `invariants/` and `OPEN_QUESTIONS.md` first: it stays as it is until its behavior, its reason and everything that depends on it are established.
+- **The source decides.** The documents were written without running anything, and the code may have changed since their revision: `INDEX.md` gives the command that shows what changed in a file. Confirm a predicted test outcome by running the test.
+- **A change updates its documents in the same task:** the module document, the descriptor document, and the decision, invariant and impact entries that name the changed lines; then the checks listed in `COVERAGE.md`. Record a suspected defect that you leave alone in `OPEN_QUESTIONS.md`.
 
 ## Research
 
