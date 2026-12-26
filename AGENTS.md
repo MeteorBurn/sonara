@@ -7,9 +7,9 @@ This file serves every agent: Claude Code and Codex both read it directly. It is
 ## Start of a task
 
 1. Run `git status --short` and read the relevant diff. Preserve work that is not yours.
-2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. If it is missing, stop and ask the owner. The file is closed: new plans and decisions go where [Agent skills](#agent-skills) says, and a newer decision wins over an older one. Then read `docs/agents/technical/INDEX.md` *(local)* and take the route of the task: see [Technical documentation](#technical-documentation).
+2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. Read sections 1–6 and the parts of 7 and 8 about the quantity you change. If it is missing, stop and ask the owner. The file is closed: new plans and decisions go where [Agent skills](#agent-skills) says, and a newer decision wins over an older one. Then read `GLOSSARY.md`, the ADRs in `docs/adr/` *(local)* that touch the area, and `docs/agents/technical/INDEX.md` *(local)* and take the route of the task: see [Technical documentation](#technical-documentation).
 3. For a code question, use graphify before searching the sources: see [Code navigation](#code-navigation) and [graphify](#graphify).
-4. Before any edit, load the `rust-skills` and `andrej-karpathy-skills:karpathy-guidelines` skills. This holds for the lead and for every sub-agent.
+4. Before any code edit, load `andrej-karpathy-skills:karpathy-guidelines`; for `.rs` files also `rust-skills`. This holds for the lead and for every sub-agent.
 
 If UTF-8 text looks corrupted in the console, check its codepoints before editing it.
 
@@ -72,7 +72,7 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 - **`check_tracks.py`** only reports. A refactor moves nothing. After any other edit tell the owner which fields moved, on how many tracks and by how much; `--save` makes the new values the snapshot and runs only after the owner accepts them. The script and `tracks.json` stay out of git: the snapshot names the owner's tracks.
 - **Tests:** unit tests sit at the bottom of their module. Files in `tests/python/` run as plain scripts: a pytest-style function without a driver silently runs nothing. `scripts/run_python_tests.py` runs that set alone.
 - **Analysis speed:** benchmark the Rust runner on real files with `bench/refactor-tools/speed/compare.ps1` *(local)*.
-- **Independent references** on the owner's machine: `audio-python` from `C:\Utils\tools\audio` (librosa, pyloudnorm), both Essentia executables, `ffmpeg` and `ffprobe` on PATH. For native dynamics run `audio-python bench/native-dynamics/verify.py ebu` with bindings built; `itu` covers BS.2217, `tracks` regenerates the 30-track report.
+- **Independent references** on the owner's machine: `audio-python` from `C:\Utils\tools\audio` (librosa, pyloudnorm), the Essentia executables (mainly `essentia_streaming_extractor_music`), `ffmpeg` and `ffprobe` on PATH. For native dynamics run `audio-python bench/native-dynamics/verify.py ebu` with bindings built; `itu` covers BS.2217, `tracks` regenerates the 30-track report.
 
 ## Before a commit
 
@@ -89,7 +89,7 @@ In the report, give passed mandatory checks in one line; name a check only when 
 - The main session is the lead, an orchestrator: it plans, hands the work to sub-agents with the context and the skills they need, verifies the result and answers for it. A sub-agent carries out its own brief and never delegates further.
 - Delegate research, implementation, tests and measurements. Parallel agents work within one task on files that do not overlap; steps that share files run one after another.
 - Order: research, the lead's check of the report against its sources, written definition and acceptance rules, implementation. Implementation never starts while its research is running.
-- A brief states the goal, context, files it owns and must not touch, the rules from this file that apply, the skills to load (always `rust-skills` and `andrej-karpathy-skills:karpathy-guidelines` for edits), the done criterion and a time limit. It forbids commits, background jobs and the gate. While the lead rebuilds the bindings, no sub-agent builds or imports `sonara`.
+- A brief states the goal, context, files it owns and must not touch, the rules from this file that apply, the skills to load (for code edits `andrej-karpathy-skills:karpathy-guidelines`, for `.rs` files also `rust-skills`), the done criterion and a time limit. It forbids commits, background jobs and the gate. While the lead rebuilds the bindings, no sub-agent builds or imports `sonara`.
 - A report is a claim. Read the whole diff, check key facts at the source and run the required checks yourself. Send findings back to the sub-agent. Before calling the work ready to commit, the lead runs `ponytail:ponytail-review` itself. For a large change also get a review from a fresh sub-agent that receives the code and the specification, not your conclusions.
 
 ## Code navigation
