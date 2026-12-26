@@ -521,102 +521,88 @@ fn test_structure_is_opt_in() {
     assert!(rs.intro_end_sec.is_some() && rs.outro_start_sec.is_some());
 }
 
-// `segments` sit on the bars of the grid whether or not the grid or the meter is
-// requested, and asking for the structure alone does not report the grid.
+/// Bars and whether kick and bass play in them; one bar lasts 1.875 s.
+const CLUB_TRACK: [(usize, bool); 5] = [(8, false), (16, true), (8, false), (16, true), (8, false)];
+
+/// A tick on every beat at 128 BPM all through, in the band the beats are tracked on, so that the ending is
+/// heard; in full force a kick and a chord, otherwise another chord.
+fn club_track() -> Array1<Float> {
+    let sr = SR as Float;
+    let beat = 60.0 / 128.0;
+    let bars = CLUB_TRACK.iter().flat_map(|&(bars, full)| std::iter::repeat_n(full, bars));
+    let full: Vec<bool> = bars.collect();
+    Array1::from_shape_fn((full.len() as Float * 4.0 * beat * sr) as usize, |i| {
+        let t = i as Float / sr;
+        let tone = |hz: Float| (2.0 * PI * (hz * t).fract()).sin();
+        let since_beat = t % beat;
+        let tick = 0.15 * tone(2000.0) * (-since_beat / 0.01).exp();
+        if full[((t / (4.0 * beat)) as usize).min(full.len() - 1)] {
+            let kick = (2.0 * PI * 55.0 * since_beat).sin() * (-since_beat / 0.045).exp();
+            tick + 0.7 * kick + 0.05 * (tone(440.0) + tone(554.0) + tone(659.0))
+        } else {
+            tick + 0.05 * (tone(294.0) + tone(1175.0))
+        }
+    })
+}
+
+// `segments` sit on the bars of the grid whatever else is requested, and asking for the
+// structure alone reports nothing it reads.
 #[test]
 fn segments_follow_the_bar_grid_whatever_is_requested() {
-    // Bars 8..14 of 22 carry a tone, so the block matching has sections to find.
-    let sr = 22050u32;
-    let mut y = four_on_the_floor(sr, 128.0, 22);
-    let bar = 4.0 * 60.0 / 128.0 * sr as Float;
-    for i in (8.0 * bar) as usize..(14.0 * bar) as usize {
-        y[i] += 0.3 * (2.0 * PI * 1000.0 * i as Float / sr as Float).sin();
-    }
-    let alone = analyze_signal(y.view(), sr, &structure_config()).unwrap();
-    assert!(alone.downbeats.is_none());
+    let y = club_track();
+    let structure = |r: &TrackAnalysis| (r.segments.clone(), r.intro_end_sec, r.outro_start_sec);
+    let alone = analyze_signal(y.view(), SR, &structure_config()).unwrap();
+    assert!(alone.downbeats.is_none() && alone.four_bar_starts.is_none());
     assert!(alone.grid_offset_sec.is_none() && alone.grid_stability.is_none());
-    assert!(alone.time_signature.is_none());
+    assert!(alone.beat_times_sec.is_none() && alone.time_signature.is_none());
+    assert_eq!(bar_level_fields(&alone), [None, None, None, None]);
+    assert!(alone.hpss_percussive_ratio.is_none());
 
-    let with_grid =
-        analyze_signal(y.view(), sr, &feature_config(&["structure", "beatgrid"])).unwrap();
-    let with_meter =
-        analyze_signal(y.view(), sr, &feature_config(&["structure", "time_signature"])).unwrap();
-    assert_eq!(alone.segments, with_grid.segments);
-    assert_eq!(alone.segments, with_meter.segments);
+    for names in [&["structure", "time_signature"][..], &["structure", "bar_levels", "hpss"]] {
+        let r = analyze_signal(y.view(), SR, &feature_config(names)).unwrap();
+        assert_eq!(structure(&alone), structure(&r), "{names:?}");
+    }
+    let all = analyze_signal(y.view(), SR, &full()).unwrap();
+    assert_eq!(structure(&alone), structure(&all));
 
-    let segments = alone.segments.unwrap();
-    assert!(segments.len() >= 3, "{segments:?}");
-    let fps = sr as Float / HOP_LENGTH as Float;
-    let bars = with_grid.downbeats.unwrap();
-    for seg in &segments[1..] {
-        assert!(
-            bars.contains(&((seg.start_sec * fps).round() as usize)),
-            "{seg:?} does not start on a bar of {bars:?}"
-        );
+    // A grid with its own bar numbers takes another path to the bars.
+    let normal = |names: &[&str]| {
+        let config = AnalysisConfig { grid_mode: GridMode::Normal, ..feature_config(names) };
+        analyze_signal(y.view(), SR, &config).unwrap()
+    };
+    let normal_grid = normal(&["structure", "beatgrid"]);
+    assert_eq!(structure(&normal(&["structure"])), structure(&normal_grid));
+
+    for r in [all, normal_grid] {
+        let (segments, bars) = (r.segments.unwrap(), r.downbeats.unwrap());
+        assert!(segments.len() >= 3, "{segments:?}");
+        let fps = SR as Float / HOP_LENGTH as Float;
+        for seg in &segments[1..] {
+            assert!(
+                bars.contains(&((seg.start_sec * fps).round() as usize)),
+                "{seg:?} does not start on a bar of {bars:?}"
+            );
+        }
     }
 }
 
 #[test]
 fn test_structure_pipeline_known_shape() {
-    // Synthetic audio with known structure:
-    // 30s quiet 200 Hz sine -> 60s loud broadband -> 30s quiet sine.
-    let sr = 22050u32;
-    let seg = |dur: Float, loud: bool| -> Vec<Float> {
-        let n = (dur * sr as Float) as usize;
-        (0..n)
-            .map(|i| {
-                if loud {
-                    // Broadband: sum of several partials, high amplitude.
-                    let t = i as Float / sr as Float;
-                    0.5 * ((2.0 * PI * 200.0 * t).sin()
-                        + (2.0 * PI * 1500.0 * t).sin()
-                        + (2.0 * PI * 4000.0 * t).sin())
-                        / 3.0
-                        * 3.0
-                } else {
-                    0.04 * (2.0 * PI * 200.0 * i as Float / sr as Float).sin()
-                }
-            })
-            .collect()
-    };
-    let mut samples = seg(30.0, false);
-    samples.extend(seg(60.0, true));
-    samples.extend(seg(30.0, false));
-    let y = Array1::from(samples);
-
-    let r = analyze_signal(y.view(), sr, &structure_config()).unwrap();
-    let segs = r.segments.as_ref().unwrap();
-    // Covering + ordered + non-overlapping.
-    assert!(
-        segs.first().unwrap().start_sec.abs() < 1e-2,
-        "first segment must start at 0"
-    );
-    assert!(
-        (segs.last().unwrap().end_sec - r.duration_sec).abs() < 0.5,
-        "last must end at duration"
-    );
-    for w in segs.windows(2) {
-        assert!(
-            (w[0].end_sec - w[1].start_sec).abs() < 1e-2,
-            "segments must be contiguous"
-        );
+    let r = analyze_signal(club_track().view(), SR, &structure_config()).unwrap();
+    let segments = r.segments.unwrap();
+    let names: Vec<_> = segments.iter().map(|s| s.name.map_or("None", |n| n.as_str())).collect();
+    assert_eq!(names, ["intro", "drop", "breakdown", "drop", "outro"], "{segments:?}");
+    assert_eq!(segments[0].start_sec, 0.0);
+    assert_eq!(segments[4].end_sec, r.duration_sec);
+    let mut bars = 0;
+    for (pair, (length, _)) in segments.windows(2).zip(CLUB_TRACK) {
+        bars += length;
+        let truth = bars as Float * 1.875;
+        assert_eq!(pair[0].end_sec, pair[1].start_sec);
+        assert!((pair[0].end_sec - truth).abs() < 0.1, "{truth}: {segments:?}");
     }
-    // Boundaries near 30s and 90s.
-    let interior: Vec<Float> = segs.iter().skip(1).map(|s| s.start_sec).collect();
-    let near = |target: Float| interior.iter().any(|&b| (b - target).abs() < 8.0);
-    assert!(
-        near(30.0),
-        "expected boundary near 30s, interior={:?}",
-        interior
-    );
-    assert!(
-        near(90.0),
-        "expected boundary near 90s, interior={:?}",
-        interior
-    );
-    // Intro/outro land in the quiet regions.
-    assert!(r.intro_end_sec.unwrap() < 45.0);
-    assert!(r.outro_start_sec.unwrap() > 80.0);
+    assert_eq!(r.intro_end_sec, Some(segments[0].end_sec));
+    assert_eq!(r.outro_start_sec, Some(segments[4].start_sec));
 }
 
 #[test]

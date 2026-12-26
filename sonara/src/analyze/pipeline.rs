@@ -173,8 +173,8 @@ pub(crate) fn analyze_signal_inner(
         n_fft,
         hop_length,
     );
-    // `structure` cuts on the bars of the grid and `bar_levels` measures them, so both
-    // need them too.
+    // `structure` cuts on the bars of the grid and measures them, as `bar_levels` does, so
+    // both need them too.
     let wants_grid = config.wants("beatgrid");
     let wants_bar_levels = config.wants("bar_levels");
     let wants_bars = wants_grid || wants_bar_levels || config.wants("structure");
@@ -639,35 +639,11 @@ pub(crate) fn analyze_signal_inner(
         None => (None, None, None),
     };
 
-    // ================================================================
-    // STRUCTURE (opt-in): segmentation on the bars of the grid
-    // Reuses the mel spectrogram and the bar starts already computed above —
-    // no extra decode or FFT pass.
-    // ================================================================
-    // --- structure ---
-    let structure = match (&phrase_mel, &bar_starts) {
-        (Some(log_mel), Some(bar_starts))
-            if extended && config.wants("structure") && n_frames > 0 =>
-        {
-            let fps = sr_f / hop_length as Float;
-            Some(crate::structure::analyze_structure(
-                s_db.view(),
-                tables.dct_matrix.view(),
-                log_mel.view(),
-                crate::onset::mel_bins_below(
-                    sr,
-                    log_mel.nrows(),
-                    crate::structure::LOW_BAND_MAX_HZ,
-                ),
-                &bar_starts.downbeats,
-                fps,
-                duration_sec,
-            ))
-        }
-        _ => None,
-    };
+    // The bars of the heard beats choose the cuts of `structure`; its sections and the bar
+    // levels are measured on all the bars `beatgrid` reports, those of an ending included.
+    let n_heard_bars = bar_starts.as_ref().map_or(0, |starts| starts.downbeats.len());
     let (downbeats, four_bar_starts) = match bar_starts {
-        Some(mut starts) if wants_grid || wants_bar_levels => {
+        Some(mut starts) => {
             if beats.len() > n_tracked {
                 starts.carry_over(&beats, beats_per_bar);
             }
@@ -676,7 +652,33 @@ pub(crate) fn analyze_signal_inner(
             }
             (Some(starts.downbeats), starts.four_bar_starts)
         }
-        _ => (None, None),
+        None => (None, None),
+    };
+
+    // ================================================================
+    // STRUCTURE (opt-in): named sections on the bars of the grid
+    // Reuses the mel spectrogram, the bars and the powers already computed above —
+    // no extra decode or FFT pass.
+    // ================================================================
+    // --- structure ---
+    let structure = match (&phrase_mel, &downbeats) {
+        (Some(log_mel), Some(downbeats))
+            if extended && config.wants("structure") && n_frames > 0 =>
+        {
+            let fps = sr_f / hop_length as Float;
+            Some(crate::structure::analyze_structure(
+                s_db.view(),
+                tables.dct_matrix.view(),
+                log_mel.view(),
+                &downbeats[..n_heard_bars],
+                downbeats,
+                &band_power,
+                &percussive_power,
+                fps,
+                duration_sec,
+            ))
+        }
+        _ => None,
     };
 
     // --- bar levels ---

@@ -1,26 +1,24 @@
-//! Structural segmentation.
+//! The large sections of a club track: `intro`, `drop`, `breakdown`, `outro`.
 //!
-//! Turns a track from "one number per feature" into "where things happen":
-//! section boundaries on bar starts and an intro/outro estimate.
-//!
-//! Everything here is derived from the mel spectrogram that the fused analysis
-//! pass already computed and from the bar starts of the beat grid. No second
-//! decode or FFT pass is required.
+//! Everything here is derived from the mel spectrogram and the frame powers that the
+//! fused analysis pass already computed and from the bar starts of the beat grid. No
+//! second decode or FFT pass is required.
 //!
 //! This module is **opt-in**: it runs when the caller requests
 //! `features=["structure"]` or uses the full mode. The compact and playlist
 //! modes never compute it, so it adds zero cost to the default pipelines.
 //!
-//! ## Segment boundaries (correlation block matching)
+//! ## Cuts (correlation block matching)
 //!
 //! The CBM segmentation of A. Marmoret, J. E. Cohen and F. Bimbot, "Barwise
 //! Music Structure Analysis with the Correlation Block-Matching Segmentation
 //! Algorithm" (TISMIR, 2023; their code `as_seg` 0.1.12, BSD-3). The constants are
 //! the authors', except the half bar in step 1 and `MIN_BARS`, which are ours:
 //!
-//! 1. **Bars** — the downbeats of the beat grid, the same ones `downbeats`
-//!    reports. The audio before the first and after the last downbeat counts as
-//!    a bar when it lasts at least half a median bar.
+//! 1. **Bars** — the downbeats of the beat grid that lie on heard beats, without
+//!    those `downbeats` carries on over an ending. The audio before the first and
+//!    after the last of them counts as a bar when it lasts at least half a median
+//!    bar.
 //! 2. **Descriptor** — `ln(1 + P)` of the mel power at `BAR_SAMPLES` = 96
 //!    equally spaced moments of the bar, L2-normalised as one vector.
 //! 3. **Similarity** — `exp(-d² / (2·std))` of two bars, `d` the distance
@@ -34,62 +32,53 @@
 //! 5. **Segmentation** — dynamic programming finds the segments of at most
 //!    `MAX_SEGMENT_BARS` = 32 bars with the largest total score. On a tie the
 //!    longest segment wins.
-//! 6. **Boundary strength** — the segmentation cuts a uniform stretch as well as a
-//!    real change, so each boundary carries the checkerboard novelty (Foote 2000)
+//! 6. **Cut strength** — the segmentation cuts a uniform stretch as well as a
+//!    real change, so each cut carries the checkerboard novelty (Foote 2000)
 //!    of the similarities of step 3 over the `NOVELTY_HALF_BARS` = 4 bars on either
 //!    side (the 8-bar kernel of Zehren, Alunno & Bientinesi 2020), divided by the
-//!    track's largest. It moves no boundary.
+//!    track's largest. It moves no cut.
 //!
 //! The input differs from the paper, which takes an 80-band log mel at hop 32:
 //! here it is the 128-band mel of the pass at its own hop.
 //!
-//! ## Fallback boundaries (Foote novelty)
+//! ## Names
 //!
-//! With fewer than `MIN_BARS` = 16 bars the boundaries come from classical
-//! self-similarity novelty segmentation (J. Foote, 2000), which needs no bars:
+//! A project rule: no published one gives these names without training. It reads the bars
+//! that `downbeats` reports, those of an ending included, and the power of every frame
+//! from 20 Hz to 180 Hz (*low*), from 180 Hz to 3000 Hz (*mid*) and of the percussive
+//! sound, the series behind `bar_levels`.
 //!
-//! 1. **Descriptor** — per overlapping window (`WIN_SEC` = 1.0 s long,
-//!    `HOP_SEC` = 0.5 s apart), a 13-dim timbral descriptor: the mean MFCC
-//!    over the window's frames (MFCC = DCT of the mel dB spectrum). Timbre is a
-//!    good cue for section changes (e.g. a breakdown vs a drop).
-//! 2. **Self-similarity matrix (SSM)** — descriptors are mean-centred per
-//!    dimension and L2-normalised, then `S[i,j]` = cosine similarity of windows
-//!    `i` and `j`.
-//! 3. **Checkerboard novelty** — a Gaussian-tapered checkerboard kernel
-//!    (half-width `KERNEL_SEC` ≈ 4 s) is slid down the SSM diagonal. It responds
-//!    strongly where within-block similarity is high but cross-block similarity
-//!    is low — i.e. a boundary between two homogeneous sections.
-//! 4. **Peak-pick** — the novelty curve is normalised, thresholded at
-//!    `mean + NOVELTY_THRESH_STD·std` (floored at `NOVELTY_THRESH_FLOOR`),
-//!    and peaks are greedily selected in
-//!    novelty-descending order subject to a `MIN_SEGMENT_SEC` (8 s) minimum
-//!    spacing, capped at `MAX_BOUNDARIES` interior boundaries. This keeps the
-//!    count sane (typically 4-12 segments for a 5-minute track).
+//! 1. **Parts** — the track between the cuts with a strength of at least
+//!    `STRONG_BOUNDARY` = 0.3.
+//! 2. **Reference** — of the parts of at least `REFERENCE_BARS` = 8 bars, the one with the
+//!    largest mean low power.
+//! 3. **Force** — a part is *full* when its low and its percussive power are both at least
+//!    `FULL_SHARE` = 1/2 of the reference, *empty* when neither is, else *mixed*.
+//! 4. **Runs** — neighbours of the same force are joined, and a run shorter than
+//!    `SECTION_BARS` = 4 bars between two of the same force takes theirs.
+//! 5. **Names** — a full run is a `drop`, an empty one between two full ones or after
+//!    another sound at the start a `breakdown`. What comes before the first of them is the
+//!    `intro`, and so is a full run that opens the track when another follows. What comes
+//!    after the last full run is the `outro`. A mixed run elsewhere and a section shorter
+//!    than 4 bars have no name.
+//! 6. **Edges** — an intro or outro with a full beat differs from the drop in what sounds
+//!    between the hits: the *steadiness* of a bar, the geometric over the arithmetic mean of
+//!    its mid power. The strong cut that best divides a last `drop` into steadier bars and
+//!    barer ones starts the `outro`, and the reverse one inside the first section ends the
+//!    `intro`, when Vargha and Delaney's A is at least `LARGE_EFFECT` = 0.71.
 //!
-//! `segments` is a list of [`SegmentEvent`]s, contiguous and
-//! covering the whole track (first starts at 0, last ends at the duration).
-//! A constant or silent track yields a single whole-track segment, whichever
-//! method would apply.
-//!
-//! ## Intro / outro
-//!
-//! The intro ends where the main part enters with kick and bass in full; the
-//! outro starts where it ends. Only boundaries with a strength of at least
-//! `STRONG_BOUNDARY` = 0.3 count, which joins the sections between them into large
-//! parts. A part is a main part when its mean power below `LOW_BAND_MAX_HZ` =
-//! 150 Hz (Peeters & Papadopoulos 2011) is above the track's mean: the core
-//! rule of Automix (the code of Zehren et al., `CoreFinder`), in the band of the
-//! kick and the bass.
-//!
-//! `intro_end_sec` is the first strong boundary with a main part after it that has
-//! more low power than the part before. `outro_start_sec` is the last one after it
-//! with a main part before it that has more low power than the part after.
-//! Without such a boundary, as with fewer than `MIN_BARS` bars, there is no intro
-//! (0) or no outro (the duration). Silence in the file counts as part of them.
+//! `segments` is a list of [`SegmentEvent`]s, contiguous and covering the whole track
+//! (first starts at 0, last ends at the duration); two neighbours never share a name. The
+//! track is one section without a name when it is constant or silent, has fewer than
+//! `MIN_BARS` bars, or has no reference. `intro_end_sec` and `outro_start_sec` are edges
+//! of the same list.
 
-use ndarray::{s, ArrayView2, Axis};
+use std::ops::Range;
+
+use ndarray::{s, ArrayView2};
 use rayon::prelude::*;
 
+use crate::feature::bar_levels::{bar_frames, POWER_FLOOR, POWER_SCALE};
 use crate::feature::mfcc::N_MFCC;
 use crate::types::Float;
 
@@ -100,7 +89,7 @@ const WIN_SEC: Float = 1.0;
 const HOP_SEC: Float = 0.5;
 
 // ---- Segmentation: correlation block matching on bars ----
-/// Fewest bars the block matching runs on.
+/// Fewest bars the block matching runs on and the names are given on: a project choice.
 const MIN_BARS: usize = 16;
 /// Moments sampled in every bar.
 const BAR_SAMPLES: usize = 96;
@@ -115,33 +104,48 @@ const NOVELTY_HALF_BARS: usize = 4;
 /// Bars per block of the distance matrix; bounds the memory of one thread.
 const DISTANCE_BLOCK: usize = 64;
 
-// ---- Intro / outro ----
-/// Smallest strength of a boundary between large parts: the peak threshold of
-/// Automix (the code of Zehren et al.), a share of the track's largest novelty.
+// ---- Names ----
+/// Smallest strength of a cut between parts: the peak threshold of Automix (the code of
+/// Zehren et al.), a share of the track's largest novelty.
 const STRONG_BOUNDARY: Float = 0.3;
-/// Upper edge of the kick and bass band (Peeters & Papadopoulos 2011).
-pub(crate) const LOW_BAND_MAX_HZ: Float = 150.0;
+/// Shortest reference part (bars): the phrase of Vande Veire & De Bie 2018.
+const REFERENCE_BARS: usize = 8;
+/// Shortest named section (bars): the four-bar period of Zehren et al. 2020.
+const SECTION_BARS: usize = 4;
+/// Share of the reference power at which a part is in full force: a project choice.
+const FULL_SHARE: f64 = 0.5;
+/// Vargha and Delaney's A of a large effect (Vargha & Delaney 2000).
+const LARGE_EFFECT: f64 = 0.71;
+/// Smallest mean square of a frame in the steadiness, which takes its logarithm: a project
+/// choice.
+const STEADINESS_FLOOR: f64 = 1e-12;
 
-// ---- Segmentation: novelty fallback ----
-/// Checkerboard kernel half-width (seconds) — the novelty "look-around".
-const KERNEL_SEC: Float = 4.0;
-/// Minimum spacing between novelty boundaries / minimum segment length (seconds).
-const MIN_SEGMENT_SEC: Float = 8.0;
-/// Maximum number of interior novelty boundaries (→ at most this + 1 segments).
-const MAX_BOUNDARIES: usize = 11;
-/// Novelty peak threshold: `mean + this·std` of the normalised novelty curve.
-/// Calibrated on a real commercial library (60-track random sample): at 0.5
-/// the MAX_BOUNDARIES cap bound on most 3-4 minute pop tracks (median 12
-/// segments, cap binding >50%); at 2.0 the distribution centres on ~8 segments
-/// (p25=6, p75=9) with the cap binding <10% and no degenerate
-/// under-segmentation, while the synthetic known-structure tests still recover
-/// their boundaries. Tuning for boundary *accuracy* (vs. plausibility) needs
-/// annotated structure data and is future work.
-const NOVELTY_THRESH_STD: Float = 2.0;
-/// Absolute floor for the normalised novelty threshold.
-const NOVELTY_THRESH_FLOOR: Float = 0.25;
+/// What a large section of a club track is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionName {
+    /// The start, until the full beat or all instruments enter or the first breakdown begins.
+    Intro,
+    /// Low end and percussive sound both in full force.
+    Drop,
+    /// Low end and percussive sound both clearly fallen.
+    Breakdown,
+    /// The end, after the last full beat or from where only the bare beat is left.
+    Outro,
+}
 
-/// A structural section with its time span, in seconds.
+impl SectionName {
+    /// The name in the Python API and in stored results.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SectionName::Intro => "intro",
+            SectionName::Drop => "drop",
+            SectionName::Breakdown => "breakdown",
+            SectionName::Outro => "outro",
+        }
+    }
+}
+
+/// A large section with its time span, in seconds.
 ///
 /// Segments are contiguous, ordered, and cover the whole track: the first
 /// starts at 0.0 and the last ends at the track duration.
@@ -149,20 +153,18 @@ const NOVELTY_THRESH_FLOOR: Float = 0.25;
 pub struct SegmentEvent {
     pub start_sec: Float,
     pub end_sec: Float,
-    /// How much the music changes where the section starts, from 0 to 1, the
-    /// track's largest change. `None` at the start of the track, within 4 bars of
-    /// its ends, and with fewer than 16 bars.
-    pub strength: Option<Float>,
+    /// `None` means undecided: only one of the low end and the percussive sound has
+    /// fallen, the section is shorter than 4 bars, or the track gives nothing to compare with.
+    pub name: Option<SectionName>,
 }
 
 /// Result of structural analysis.
 pub struct StructureResult {
     /// Contiguous sections covering the track. See [`SegmentEvent`].
     pub segments: Vec<SegmentEvent>,
-    /// Where the main part enters, kick and bass in full (seconds); 0 without an
-    /// intro.
+    /// The end of the `intro` (seconds); 0 without one.
     pub intro_end_sec: Float,
-    /// Where the main part ends for good (seconds); the duration without an outro.
+    /// The start of the `outro` (seconds); the duration without one.
     pub outro_start_sec: Float,
 }
 
@@ -170,15 +172,20 @@ pub struct StructureResult {
 ///
 /// `s_db` is the mel dB spectrogram `(n_mels, n_frames)`; `dct_matrix` is
 /// `(N_MFCC, n_mels)`.
-/// `log_mel` is `ln(1 + P)` of the mel power, shaped like `s_db`, and
-/// `downbeats` are the bar starts in frame units, ascending. The first `low_bands`
-/// mel bands are those below 150 Hz. `fps` is frames/second (`sr / hop_length`).
+/// `log_mel` is `ln(1 + P)` of the mel power, shaped like `s_db`. `downbeats` are the bar
+/// starts in frame units, ascending, and `heard_downbeats` the leading ones on heard beats,
+/// which choose the cuts. `band_power` holds Σ|X|² of the low, mid and high band and
+/// `percussive_power` that of the percussive part, per frame.
+/// `fps` is frames/second (`sr / hop_length`).
+#[allow(clippy::too_many_arguments)]
 pub fn analyze_structure(
     s_db: ArrayView2<Float>,
     dct_matrix: ArrayView2<Float>,
     log_mel: ArrayView2<Float>,
-    low_bands: usize,
+    heard_downbeats: &[usize],
     downbeats: &[usize],
+    band_power: &[[f64; 3]],
+    percussive_power: &[f64],
     fps: Float,
     duration_sec: Float,
 ) -> StructureResult {
@@ -188,15 +195,12 @@ pub fn analyze_structure(
     let hop_frames = ((HOP_SEC * fps).round() as usize).max(1);
 
     // ---- Build per-window timbral descriptors ----
-    let mut win_start_sec: Vec<Float> = Vec::new();
     let mut descriptors: Vec<[Float; N_MFCC]> = Vec::new();
 
     let mut start_frame = 0usize;
     while start_frame < n_frames.max(1) {
         let end_frame = (start_frame + win_frames).min(n_frames);
         let nf = end_frame.saturating_sub(start_frame).max(1);
-
-        win_start_sec.push(start_frame as Float / fps);
 
         // Timbral descriptor: mean MFCC over the window.
         // MFCC[k] = sum_m dct[k,m] * s_db[m,t]; mean over frames == DCT of the
@@ -223,66 +227,259 @@ pub fn analyze_structure(
         start_frame += hop_frames;
     }
 
-    let n_win = descriptors.len();
-
-    // ---- Segment boundaries: block matching on bars, else Foote novelty ----
-    let boundaries: Vec<(Float, Option<Float>)> = if !has_variation(&descriptors) {
-        Vec::new()
-    } else if let Some(bar_starts) = bar_boundaries(log_mel, downbeats, fps, duration_sec) {
-        bar_starts
-    } else {
-        let kernel_half = ((KERNEL_SEC / HOP_SEC).round() as usize).max(2);
-        let min_gap = ((MIN_SEGMENT_SEC / HOP_SEC).round() as usize).max(1);
-        let mut picked = if n_win >= 4 * kernel_half {
-            let novelty = checkerboard_novelty(&normalised_descriptors(&descriptors), kernel_half);
-            pick_boundaries(&novelty, &win_start_sec, min_gap)
-        } else {
-            Vec::new()
+    // ---- Sections on the reported bars ----
+    let bars = bar_frames(downbeats, band_power.len(), 0.0);
+    // Without cuts there is nothing to compare: the track stays undivided.
+    let boundaries = has_variation(&descriptors)
+        .then(|| bar_boundaries(log_mel, heard_downbeats, fps, duration_sec))
+        .flatten();
+    let sections = if let Some(boundaries) = boundaries {
+        // The time of a cut is a bar start; without bars there is none.
+        let bar_at = |sec: Float| {
+            let frame = f64::from(sec) * f64::from(fps);
+            let distance = |&bar: &usize| (downbeats[bar] as f64 - frame).abs();
+            (0..downbeats.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)))
         };
-        picked.retain(|&b| b > MIN_SEGMENT_SEC * 0.5 && b < duration_sec - MIN_SEGMENT_SEC * 0.5);
-        picked.into_iter().map(|b| (b, None)).collect()
+        let mut cuts: Vec<usize> = boundaries
+            .into_iter()
+            .filter(|(_, strength)| strength.is_some_and(|v| v >= STRONG_BOUNDARY))
+            .filter_map(|(sec, _)| bar_at(sec))
+            .collect();
+        cuts.dedup();
+        named_sections(band_power, percussive_power, &bars, &cuts)
+    } else {
+        vec![(0..bars.len(), None)]
     };
 
-    // ---- Assemble contiguous segments ----
-    let mut cuts: Vec<(Float, Option<Float>)> = Vec::with_capacity(boundaries.len() + 2);
-    cuts.push((0.0, None));
-    cuts.extend(boundaries);
-    cuts.push((duration_sec, None));
-    cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    cuts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
-
-    let mut segments: Vec<SegmentEvent> = Vec::new();
-    for w in cuts.windows(2) {
-        let ((start, strength), (end, _)) = (w[0], w[1]);
-        if end - start < 1e-3 {
-            continue;
-        }
-        segments.push(SegmentEvent {
-            start_sec: start,
-            end_sec: end,
-            strength,
-        });
-    }
-    if segments.is_empty() {
-        segments.push(SegmentEvent {
-            start_sec: 0.0,
-            end_sec: duration_sec.max(0.0),
-            strength: None,
-        });
-    }
-
-    let low_power: Vec<f64> = log_mel
-        .slice(s![..low_bands, ..])
-        .axis_iter(Axis(1))
-        .map(|bands| bands.iter().map(|&v| f64::from(v).exp_m1()).sum())
+    // The first section starts with the track, not with its first bar.
+    let mut start_sec = 0.0;
+    let segments: Vec<SegmentEvent> = sections
+        .iter()
+        .enumerate()
+        .map(|(i, (section, name))| {
+            let end_sec = if i + 1 == sections.len() {
+                duration_sec
+            } else {
+                (downbeats[section.end] as f64 / f64::from(fps)) as Float
+            };
+            let start = std::mem::replace(&mut start_sec, end_sec);
+            SegmentEvent { start_sec: start, end_sec, name: *name }
+        })
         .collect();
-    let (intro_end_sec, outro_start_sec) = intro_outro(&segments, &low_power, fps, duration_sec);
 
+    let intro = segments.first().filter(|s| s.name == Some(SectionName::Intro));
+    let intro_end_sec = intro.map_or(0.0, |s| s.end_sec);
+    let outro = segments.last().filter(|s| s.name == Some(SectionName::Outro));
+    let outro_start_sec = outro.map_or(duration_sec, |s| s.start_sec);
     StructureResult {
         segments,
         intro_end_sec,
         outro_start_sec,
     }
+}
+
+/// How a part compares with the reference: see "Names" in the module docs.
+#[derive(Clone, Copy, PartialEq)]
+enum Force {
+    Full,
+    Mixed,
+    Empty,
+}
+
+/// Bars and what they have in common.
+type Run<T> = (Range<usize>, T);
+
+/// Joins neighbours that have the same in common.
+fn merge<T: PartialEq>(runs: &mut Vec<Run<T>>) {
+    runs.dedup_by(|next, kept| {
+        let same = next.1 == kept.1;
+        if same {
+            kept.0.end = next.0.end;
+        }
+        same
+    });
+}
+
+/// The sections of the track in bars, in order and without gaps: "Names" in the module
+/// docs. `bars` are the frames of every bar and `cuts` the bars at which a strong cut lies,
+/// ascending.
+fn named_sections(
+    band_power: &[[f64; 3]],
+    percussive_power: &[f64],
+    bars: &[Range<usize>],
+    cuts: &[usize],
+) -> Vec<Run<Option<SectionName>>> {
+    let n = bars.len();
+    let undivided = vec![(0..n, None)];
+    if n < MIN_BARS {
+        return undivided;
+    }
+    // Low and percussive mean square over the frames of a stretch of bars.
+    let power = |part: &Range<usize>| -> [f64; 2] {
+        let frames = bars[part.start].start..bars[part.end - 1].end;
+        let scale = POWER_SCALE / frames.len().max(1) as f64;
+        let low: f64 = band_power[frames.clone()].iter().map(|bands| bands[0]).sum();
+        let percussive: f64 = percussive_power[frames].iter().sum();
+        [scale * low, scale * percussive]
+    };
+
+    let mut edges = vec![0];
+    edges.extend(cuts.iter().copied().filter(|cut| (1..n).contains(cut)));
+    edges.push(n);
+    let parts: Vec<Run<[f64; 2]>> = edges
+        .windows(2)
+        .map(|w| (w[0]..w[1], power(&(w[0]..w[1]))))
+        .collect();
+    // `max_by` keeps the last of equals; reversed, the first.
+    let reference = parts
+        .iter()
+        .rev()
+        .filter(|(part, _)| part.len() >= REFERENCE_BARS)
+        .map(|&(_, power)| power)
+        .max_by(|a, b| a[0].total_cmp(&b[0]));
+    let Some(reference) = reference.filter(|r| r.iter().all(|&p| p > POWER_FLOOR)) else {
+        return undivided;
+    };
+    let force = |power: [f64; 2]| {
+        let [low, percussive] = [0, 1].map(|k| power[k] >= FULL_SHARE * reference[k]);
+        match (low, percussive) {
+            (true, true) => Force::Full,
+            (false, false) => Force::Empty,
+            _ => Force::Mixed,
+        }
+    };
+
+    let runs = parts.into_iter().map(|(part, power)| (part, force(power))).collect();
+    let mut sections = name_runs(runs);
+    let steadiness: Vec<f64> = bars.iter().map(|bar| steadiness(&band_power[bar.clone()])).collect();
+    split_edges(&mut sections, &steadiness, cuts, |rest| force(power(rest)) == Force::Full);
+    sections
+}
+
+/// Steps 4 and 5 of "Names" in the module docs. `runs` hold a full one of at least
+/// [`SECTION_BARS`] bars, the reference part.
+fn name_runs(mut runs: Vec<Run<Force>>) -> Vec<Run<Option<SectionName>>> {
+    merge(&mut runs);
+    let is_long = |run: &Run<Force>| run.0.len() >= SECTION_BARS;
+    // The shortest first, the first of equals.
+    while let Some(i) = (1..runs.len() - 1)
+        .filter(|&i| !is_long(&runs[i]) && runs[i - 1].1 == runs[i + 1].1)
+        .min_by_key(|&i| runs[i].0.len())
+    {
+        runs[i].1 = runs[i - 1].1;
+        merge(&mut runs);
+    }
+    // Short runs at the very start join the run after them.
+    let lead = runs.iter().take_while(|run| !is_long(run)).count();
+    runs.drain(..lead);
+    runs[0].0.start = 0;
+
+    let is_full = |run: &Run<Force>| run.1 == Force::Full;
+    let entry = runs.iter().take_while(|run| !is_full(run)).count();
+    let last_full = runs.iter().rposition(is_full).unwrap_or(entry);
+    let intro_runs = if entry == 0 {
+        // An opening in full force is an intro when the full beat returns.
+        usize::from(last_full > 0)
+    } else {
+        let is_break = |&i: &usize| runs[i].1 == Force::Empty && is_long(&runs[i]);
+        (1..entry).find(is_break).unwrap_or(entry)
+    };
+    let mut sections: Vec<Run<Option<SectionName>>> = runs
+        .into_iter()
+        .enumerate()
+        .map(|(i, (bars, force))| {
+            let name = match force {
+                _ if i < intro_runs => Some(SectionName::Intro),
+                _ if i > last_full => Some(SectionName::Outro),
+                Force::Full => Some(SectionName::Drop),
+                Force::Empty => Some(SectionName::Breakdown),
+                Force::Mixed => None,
+            };
+            (bars, name)
+        })
+        .collect();
+    // Joined before the short ones lose their name: an intro or outro is one stretch.
+    merge(&mut sections);
+    for (bars, name) in &mut sections {
+        if bars.len() < SECTION_BARS {
+            *name = None;
+        }
+    }
+    merge(&mut sections);
+    sections
+}
+
+/// Geometric over arithmetic mean of the mid power in the frames of one bar, the spectral
+/// flatness taken over time: 1 for a steady sound, near 0 for bare hits.
+fn steadiness(frames: &[[f64; 3]]) -> f64 {
+    let n = frames.len().max(1) as f64;
+    let (sum, log_sum) = frames.iter().fold((0.0, 0.0), |(sum, log_sum), &[_, mid, _]| {
+        let power = (POWER_SCALE * mid).max(STEADINESS_FLOOR);
+        (sum + power, log_sum + power.ln())
+    });
+    (log_sum / n).exp() / (sum / n)
+}
+
+/// Step 6 of "Names" in the module docs. `is_full` tells whether a stretch of bars is in
+/// full force: without its full beat the rest of the first section is no `drop`.
+fn split_edges(
+    sections: &mut Vec<Run<Option<SectionName>>>,
+    steadiness: &[f64],
+    cuts: &[usize],
+    is_full: impl Fn(&Range<usize>) -> bool,
+) {
+    let (intro, drop, outro) = (SectionName::Intro, SectionName::Drop, SectionName::Outro);
+    if !sections.iter().any(|(_, name)| *name == Some(drop)) {
+        return;
+    }
+    let last = sections.len() - 1;
+    let (bars, name) = sections[last].clone();
+    if name == Some(drop) {
+        if let Some(cut) = edge_cut(steadiness, cuts, &bars, false) {
+            sections[last].0.end = cut;
+            sections.push((cut..bars.end, Some(outro)));
+        }
+    }
+    let (bars, name) = sections[0].clone();
+    if name == Some(intro) || name == Some(drop) {
+        let cut = edge_cut(steadiness, cuts, &bars, true);
+        if let Some(cut) = cut.filter(|&cut| is_full(&(cut..bars.end))) {
+            sections[0] = (cut..bars.end, Some(drop));
+            sections.insert(0, (0..cut, Some(intro)));
+        }
+    }
+    merge(sections);
+}
+
+/// The strong cut inside `section`, at least [`SECTION_BARS`] from its ends, that best
+/// divides barer bars from steadier ones after them (`rising`) or before them; `None`
+/// below [`LARGE_EFFECT`]. The first of equals.
+fn edge_cut(
+    steadiness: &[f64],
+    cuts: &[usize],
+    section: &Range<usize>,
+    rising: bool,
+) -> Option<usize> {
+    let mut best: Option<(f64, usize)> = None;
+    let inside = |cut: usize| section.start + SECTION_BARS <= cut && cut + SECTION_BARS <= section.end;
+    for cut in cuts.iter().copied().filter(|&cut| inside(cut)) {
+        let (before, after) = (&steadiness[section.start..cut], &steadiness[cut..section.end]);
+        let effect = if rising { superiority(after, before) } else { superiority(before, after) };
+        if effect >= LARGE_EFFECT && best.is_none_or(|(largest, _)| effect > largest) {
+            best = Some((effect, cut));
+        }
+    }
+    best.map(|(_, cut)| cut)
+}
+
+/// Vargha and Delaney's A: how often a value of `high` exceeds one of `low`, a tie counting
+/// half.
+fn superiority(high: &[f64], low: &[f64]) -> f64 {
+    let wins: f64 = high
+        .iter()
+        .flat_map(|h| low.iter().map(move |l| if h > l { 1.0 } else if h == l { 0.5 } else { 0.0 }))
+        .sum();
+    wins / (high.len() * low.len()) as f64
 }
 
 /// Interior section boundaries (seconds, strength) from the block matching on
@@ -529,8 +726,8 @@ fn descriptor_mean(descriptors: &[[Float; N_MFCC]]) -> [Float; N_MFCC] {
 ///
 /// A constant or silent track has descriptors that are all essentially equal;
 /// the only differences are floating-point residuals (e.g. from trailing
-/// partial windows). Running the SSM/novelty pipeline on those would fabricate
-/// boundaries out of numerical noise, so we bail out when the largest deviation
+/// partial windows). Block matching on those would fabricate
+/// cuts out of numerical noise, so we bail out when the largest deviation
 /// from the mean is negligible relative to the descriptor scale.
 fn has_variation(descriptors: &[[Float; N_MFCC]]) -> bool {
     if descriptors.len() < 2 {
@@ -554,231 +751,10 @@ fn has_variation(descriptors: &[[Float; N_MFCC]]) -> bool {
     max_dev > 1e-2 * scale.max(1e-6) && max_dev > 1e-3
 }
 
-/// Prepare the per-window descriptors for the cosine self-similarity matrix.
-///
-/// Descriptors are mean-centred per dimension (removes the constant timbral
-/// offset so the SSM reflects *relative* change) then L2-normalised per window,
-/// so `S[i,j]`, the dot product of rows `i` and `j`, is a cosine similarity in
-/// roughly [-1, 1].
-fn normalised_descriptors(descriptors: &[[Float; N_MFCC]]) -> Vec<[Float; N_MFCC]> {
-    let n = descriptors.len();
-    let mean = descriptor_mean(descriptors);
-    // Centre + L2 normalise.
-    let mut norm: Vec<[Float; N_MFCC]> = Vec::with_capacity(n);
-    for d in descriptors {
-        let mut v = [0.0_f32; N_MFCC];
-        let mut mag = 0.0;
-        for k in 0..N_MFCC {
-            v[k] = d[k] - mean[k];
-            mag += v[k] * v[k];
-        }
-        let mag = mag.sqrt();
-        if mag > 1e-9 {
-            for k in 0..N_MFCC {
-                v[k] /= mag;
-            }
-        }
-        norm.push(v);
-    }
-    norm
-}
-
-/// Slide a Gaussian-tapered checkerboard kernel down the SSM diagonal.
-///
-/// The kernel reads the matrix only within `2 * l` windows of the diagonal, so
-/// each `S[i,j]` it needs is computed on the spot from the normalised
-/// descriptors: the full matrix, quadratic in the track length, is never built.
-fn checkerboard_novelty(norm: &[[Float; N_MFCC]], l: usize) -> Vec<Float> {
-    let n = norm.len();
-    let size = 2 * l;
-    let sigma = l as Float / 2.0;
-    let two_sig2 = 2.0 * sigma * sigma;
-
-    // Kernel[a,b] = sign(da·db) · Gaussian(da,db), da/db centred on the corner.
-    let mut kernel = vec![0.0_f32; size * size];
-    for a in 0..size {
-        for b in 0..size {
-            let da = a as Float - l as Float + 0.5;
-            let db = b as Float - l as Float + 0.5;
-            let g = (-(da * da + db * db) / two_sig2).exp();
-            let sign = (da * db).signum();
-            kernel[a * size + b] = sign * g;
-        }
-    }
-
-    let mut novelty = vec![0.0_f32; n];
-    for i in 0..n {
-        // Need indices i-l .. i+l-1 in range.
-        if i < l || i + l > n {
-            continue;
-        }
-        let mut acc = 0.0;
-        for a in 0..size {
-            let row = &norm[i + a - l];
-            let krow = &kernel[a * size..a * size + size];
-            for b in 0..size {
-                let other = &norm[i + b - l];
-                let mut dot = 0.0;
-                for k in 0..N_MFCC {
-                    dot += row[k] * other[k];
-                }
-                acc += krow[b] * dot;
-            }
-        }
-        novelty[i] = acc;
-    }
-    novelty
-}
-
-/// Normalise novelty, threshold adaptively, and greedily pick peaks.
-fn pick_boundaries(novelty: &[Float], win_start_sec: &[Float], min_gap: usize) -> Vec<Float> {
-    let n = novelty.len();
-    let max_nov = novelty.iter().copied().fold(0.0_f32, Float::max);
-    if max_nov <= 1e-6 {
-        return Vec::new();
-    }
-    // Normalise positive part to [0, 1].
-    let norm: Vec<Float> = novelty.iter().map(|&v| (v / max_nov).max(0.0)).collect();
-
-    // Adaptive threshold over the region where the kernel is defined (nonzero).
-    let valid: Vec<Float> = norm.iter().copied().filter(|&v| v > 0.0).collect();
-    let thresh = if valid.is_empty() {
-        return Vec::new();
-    } else {
-        let mean = valid.iter().sum::<Float>() / valid.len() as Float;
-        let var = valid.iter().map(|&v| (v - mean).powi(2)).sum::<Float>() / valid.len() as Float;
-        (mean + NOVELTY_THRESH_STD * var.sqrt()).max(NOVELTY_THRESH_FLOOR)
-    };
-
-    // Candidate = strict local maximum above threshold.
-    let mut candidates: Vec<usize> = Vec::new();
-    for i in 1..n.saturating_sub(1) {
-        if norm[i] >= thresh && norm[i] > norm[i - 1] && norm[i] >= norm[i + 1] {
-            candidates.push(i);
-        }
-    }
-    // Greedy selection in novelty-descending order with min-gap spacing.
-    candidates.sort_by(|&a, &b| norm[b].partial_cmp(&norm[a]).unwrap());
-    let mut chosen: Vec<usize> = Vec::new();
-    for &c in &candidates {
-        if chosen.len() >= MAX_BOUNDARIES {
-            break;
-        }
-        if chosen
-            .iter()
-            .all(|&s| (s as isize - c as isize).unsigned_abs() >= min_gap)
-        {
-            chosen.push(c);
-        }
-    }
-    chosen.sort_unstable();
-    chosen.iter().map(|&i| win_start_sec[i]).collect()
-}
-
-/// Where the main part enters and where it ends (seconds): see "Intro / outro" in
-/// the module docs. `low_power` is the power below [`LOW_BAND_MAX_HZ`] per frame.
-fn intro_outro(
-    segments: &[SegmentEvent],
-    low_power: &[f64],
-    fps: Float,
-    duration_sec: Float,
-) -> (Float, Float) {
-    let strong = |seg: &&SegmentEvent| seg.strength.is_some_and(|v| v >= STRONG_BOUNDARY);
-    let boundaries: Vec<Float> = segments.iter().filter(strong).map(|seg| seg.start_sec).collect();
-
-    let mean = |power: &[f64]| power.iter().sum::<f64>() / power.len().max(1) as f64;
-    let frame = |sec: Float| ((sec * fps).round() as usize).min(low_power.len());
-    let mut edges = vec![0];
-    edges.extend(boundaries.iter().map(|&sec| frame(sec)));
-    edges.push(low_power.len());
-    let parts: Vec<f64> = edges.windows(2).map(|w| mean(&low_power[w[0]..w[1]])).collect();
-    let track = mean(low_power);
-
-    // Boundary `i` lies between parts `i` and `i + 1`.
-    let enters = |i: usize| parts[i + 1] > track && parts[i + 1] > parts[i];
-    let ends = |i: usize| parts[i] > track && parts[i] > parts[i + 1];
-    let intro = (0..boundaries.len()).find(|&i| enters(i));
-    let after_intro = intro.map_or(0, |i| i + 1);
-    let outro = (after_intro..boundaries.len()).rev().find(|&i| ends(i));
-    (
-        intro.map_or(0.0, |i| boundaries[i]),
-        outro.map_or(duration_sec, |i| boundaries[i]),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use ndarray::Array2;
-
-    // Build synthetic per-frame arrays with a known low/high/low structure.
-    struct Synth {
-        s_db: Array2<Float>,
-        dct: Array2<Float>,
-        fps: Float,
-        dur: Float,
-    }
-
-    fn synth_low_high_low() -> Synth {
-        // 30s quiet -> 60s loud/broadband -> 30s quiet, at ~43 fps.
-        let fps = 43.0;
-        let n_mels = 16;
-        let secs = [(30.0, false), (60.0, true), (30.0, false)];
-        let mut mel_cols: Vec<Vec<Float>> = Vec::new();
-        for &(dur, loud) in &secs {
-            let nf = (dur * fps) as usize;
-            for _ in 0..nf {
-                if loud {
-                    // broadband spectrum
-                    mel_cols.push((0..n_mels).map(|m| -10.0 - m as Float).collect());
-                } else {
-                    // low-frequency, narrowband spectrum
-                    mel_cols.push(
-                        (0..n_mels)
-                            .map(|m| if m < 2 { -20.0 } else { -70.0 })
-                            .collect(),
-                    );
-                }
-            }
-        }
-        let n_frames = mel_cols.len();
-        let mut s_db = Array2::<Float>::zeros((n_mels, n_frames));
-        for (t, col) in mel_cols.iter().enumerate() {
-            for m in 0..n_mels {
-                s_db[(m, t)] = col[m];
-            }
-        }
-        // Simple DCT-II matrix (13 x n_mels).
-        let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| {
-            let norm = if k == 0 {
-                (1.0 / n_mels as Float).sqrt()
-            } else {
-                (2.0 / n_mels as Float).sqrt()
-            };
-            norm * (std::f32::consts::PI * k as Float * (2 * m + 1) as Float
-                / (2.0 * n_mels as Float))
-                .cos()
-        });
-        let dur = n_frames as Float / fps;
-        Synth {
-            s_db,
-            dct,
-            fps,
-            dur,
-        }
-    }
-
-    fn run(s: &Synth) -> StructureResult {
-        analyze_structure(
-            s.s_db.view(),
-            s.dct.view(),
-            s.s_db.view(),
-            2,
-            &[],
-            s.fps,
-            s.dur,
-        )
-    }
 
     // Contrasting blocks come back as they are. (A uniform block of 12 or 16 bars
     // does not: with the 7-band kernel 8 + 4 and 8 + 8 score higher, a property
@@ -817,193 +793,209 @@ mod tests {
         assert!(strength[28].is_some() && strength[29].is_none());
     }
 
-    // Sections of 8, 6 and 8 bars with the first downbeat late enough for a bar
-    // of its own before it: the boundaries are downbeats, although the last one
-    // is too close to its neighbour for the novelty fallback's spacing.
-    #[test]
-    fn test_boundaries_are_bar_starts() {
-        let fps = 43.0;
-        let (n_mels, bar, lead) = (16, 43, 30);
-        let sections = [8, 6, 8];
-        let n_frames = lead + 22 * bar + 10;
-        let downbeats: Vec<usize> = (0..=22).map(|b| lead + b * bar).collect();
-        let section = |t: usize| match t.saturating_sub(lead) / bar {
-            b if b < sections[0] => 0,
-            b if b < sections[0] + sections[1] => 1,
-            _ => 2,
-        };
-        // Each section fills its own five mel bands.
-        let power = Array2::from_shape_fn((n_mels, n_frames), |(m, t)| {
-            if m / 5 == section(t) {
-                100.0
-            } else {
-                0.01
+    /// Low and percussive mean square of a bar, and whether its mid sound is steady.
+    fn level(kind: &str, bar: usize) -> ([f64; 2], bool) {
+        match kind {
+            "F" => ([1.0, 1.0], true),
+            "E" => ([0.01, 0.01], true),
+            "K" => ([0.01, 1.0], true),
+            "B" => ([1.0, 0.01], true),
+            "S" => ([0.0, 0.0], true),
+            // Bare hits: in full force, with every other bar or every fourth one bare, and
+            // without a bass.
+            "D" => ([1.0, 1.0], false),
+            "H" => ([1.0, 1.0], !bar.is_multiple_of(2)),
+            "Q" => ([1.0, 1.0], !bar.is_multiple_of(4)),
+            "k" => ([0.01, 1.0], false),
+            _ => unreachable!("{kind}"),
+        }
+    }
+
+    /// The sections of a made-up track, ten frames to a bar: "F16 E8" is 16 bars at level F,
+    /// a strong cut and 8 bars at level E.
+    fn sections_of(pattern: &str) -> Vec<Run<Option<SectionName>>> {
+        let (mut bands, mut percussive, mut cuts) = (Vec::new(), Vec::new(), Vec::new());
+        for part in pattern.split(' ') {
+            let (kind, bars) = part.split_at(1);
+            cuts.push(bands.len() / 10);
+            for bar in 0..bars.parse::<usize>().unwrap() {
+                let ([low, perc], steady) = level(kind, bar);
+                for frame in 0..10 {
+                    let mid = if steady || frame == 0 { 1.0 } else { 1e-4 };
+                    bands.push([low, mid, 0.0].map(|p| p / POWER_SCALE));
+                    percussive.push(perc / POWER_SCALE);
+                }
             }
-        });
-        let s_db = power.mapv(|p: Float| 10.0 * p.log10());
-        let log_mel = power.mapv(Float::ln_1p);
-        let dct = synth_low_high_low().dct;
-        let dur = n_frames as Float / fps;
-        let r = analyze_structure(
-            s_db.view(),
-            dct.view(),
-            log_mel.view(),
-            2,
-            &downbeats,
-            fps,
-            dur,
-        );
-        let starts: Vec<Float> = r.segments.iter().map(|seg| seg.start_sec).collect();
-        let sec = |b: usize| downbeats[b] as Float / fps;
-        assert_eq!(starts.len(), 3, "{starts:?}");
-        assert_eq!(starts[0], 0.0);
-        assert!((starts[1] - sec(8)).abs() < 1e-5 && (starts[2] - sec(14)).abs() < 1e-5);
-        assert_eq!(r.segments[2].end_sec, dur);
-        assert!(r.segments[0].strength.is_none());
-        assert!(r.segments[1..].iter().all(|seg| seg.strength.is_some_and(|v| v > 0.5)));
-        for w in r.segments.windows(2) {
-            assert_eq!(w[0].end_sec, w[1].start_sec);
+        }
+        let downbeats: Vec<usize> = (0..bands.len()).step_by(10).collect();
+        let bars = bar_frames(&downbeats, bands.len(), 0.0);
+        let sections = named_sections(&bands, &percussive, &bars, &cuts);
+        assert_eq!(sections[0].0.start, 0, "{pattern}");
+        assert_eq!(sections[sections.len() - 1].0.end, bars.len(), "{pattern}");
+        for pair in sections.windows(2) {
+            assert_eq!(pair[0].0.end, pair[1].0.start, "{pattern}");
+            assert_ne!(pair[0].1, pair[1].1, "{pattern}");
+        }
+        sections
+    }
+
+    fn names(pattern: &str) -> String {
+        let names: Vec<&str> = sections_of(pattern)
+            .iter()
+            .map(|(_, name)| name.map_or("None", SectionName::as_str))
+            .collect();
+        names.join(" ")
+    }
+
+    #[test]
+    fn test_sections_are_named_by_the_low_end_and_the_percussive_sound() {
+        for (title, pattern, expected) in [
+            ("steady track", "F64", "drop"),
+            ("full, empty, full", "F16 E16 F16", "intro breakdown drop"),
+            ("mixed, empty, full", "K16 E16 F16", "intro breakdown drop"),
+            ("two quiet bars before a full opening", "E2 F16 E16 F16", "intro breakdown drop"),
+            ("full, quiet", "F32 E8", "drop outro"),
+            ("quiet at both ends", "E8 F16 E16 F16 E8", "intro drop breakdown drop outro"),
+            ("mixed middle", "E8 F16 B16 F16", "intro drop None drop"),
+            ("short fill inside a drop", "F16 E2 F16", "drop"),
+            ("fill split by a cut", "F16 E2 E1 F16", "drop"),
+            ("full, mixed, full from the start", "F32 B16 F32", "intro None drop"),
+            ("no part of 8 bars, so no full part", "F6 E6 F6 E6", "None"),
+            ("small changes inside a drop", "E8 F16 F16 F8 E8", "intro drop outro"),
+            ("breakdown between two drops", "E8 F32 E16 F32 E8", "intro drop breakdown drop outro"),
+            ("drop straight after the intro", "E16 F32", "intro drop"),
+            ("rise before a drop", "E8 F16 E8 E8 F16", "intro drop breakdown drop"),
+            ("bass without a kick", "E8 F32 B16 F32", "intro drop None drop"),
+            ("full beat from the first second", "F64 E16 F32", "intro breakdown drop"),
+            ("breakdown before the first drop", "K32 E16 F32", "intro breakdown drop"),
+            ("full beat with a quiet ending only", "F64 E16", "drop outro"),
+            ("steady track with cuts", "F16 F16 F32", "drop"),
+            ("track cut off in full force", "E16 F32 E16 F32", "intro drop breakdown drop"),
+            ("silence", "S64", "None"),
+            ("short file", "F15", "None"),
+            // The last full beat is too short for a name, so no drop is left and the
+            // opening is not divided.
+            ("short return of the beat", "D16 F16 E8 F2", "intro breakdown None"),
+        ] {
+            assert_eq!(names(pattern), expected, "{title} ({pattern})");
         }
     }
 
     #[test]
-    fn test_boundaries_near_truth() {
-        let s = synth_low_high_low();
-        let r = run(&s);
-        // Expect a boundary near 30s and near 90s.
-        let interior: Vec<Float> = r.segments.iter().skip(1).map(|seg| seg.start_sec).collect();
-        let near = |target: Float| interior.iter().any(|&b| (b - target).abs() < 6.0);
-        assert!(near(30.0), "expected boundary near 30s, got {:?}", interior);
-        assert!(near(90.0), "expected boundary near 90s, got {:?}", interior);
-        // Sane count.
-        assert!(
-            r.segments.len() >= 3 && r.segments.len() <= 12,
-            "segment count {} out of range",
-            r.segments.len()
-        );
+    fn test_edges_lie_where_the_sound_between_the_hits_changes() {
+        use SectionName::{Drop, Intro, Outro};
+        assert_eq!(sections_of("D32 F32"), [(0..32, Some(Intro)), (32..64, Some(Drop))]);
+        assert_eq!(sections_of("F32 D32"), [(0..32, Some(Drop)), (32..64, Some(Outro))]);
+        // Both cuts divide equally well (A = 0.875): the first one counts.
+        assert_eq!(sections_of("D16 H16 F16"), [(0..16, Some(Intro)), (16..48, Some(Drop))]);
+        for (title, pattern, expected) in [
+            ("both edges", "D16 F32 D16", "intro drop outro"),
+            ("inside an opening in full force", "D16 F16 E16 F32", "intro drop breakdown drop"),
+            ("a large effect, A = 0.75", "F32 H32", "drop outro"),
+            ("no large effect, A = 0.625", "F32 Q32", "drop"),
+            ("no change between the hits", "F32 F32", "drop"),
+            ("too close to the start", "D3 F32", "drop"),
+            ("too close to the end", "F32 D3", "drop"),
+            ("only the last drop has an outro", "F32 D16 E16 F32", "intro breakdown drop"),
+        ] {
+            assert_eq!(names(pattern), expected, "{title} ({pattern})");
+        }
+        // The rest of the intro has no bass, so it is no drop.
+        assert_eq!(sections_of("k16 K16 F32"), [(0..32, Some(Intro)), (32..64, Some(Drop))]);
     }
 
-    // Parts of 30 s; the boundaries at 30 s and 120 s are weak.
-    #[test]
-    fn test_intro_and_outro_are_strong_boundaries_of_the_main_part() {
-        let part = |low: &[f64]| -> (Float, Float) {
-            let strength = [None, Some(0.1), Some(0.5), Some(1.0), Some(0.2), Some(0.3)];
-            let segments: Vec<SegmentEvent> = (0..6)
-                .map(|i| SegmentEvent {
-                    start_sec: i as Float * 30.0,
-                    end_sec: (i + 1) as Float * 30.0,
-                    strength: strength[i],
-                })
-                .collect();
-            let low_power: Vec<f64> = low.iter().flat_map(|&v| std::iter::repeat_n(v, 300)).collect();
-            intro_outro(&segments, &low_power, 10.0, 180.0)
+    const FPS: Float = 43.0;
+    /// Frames before the first downbeat, and in a bar.
+    const LEAD: usize = 30;
+    const BAR: usize = 43;
+
+    /// Sections of (bars, in full force), each with its own five mel bands, in `reported`
+    /// bars of which the first `heard` choose the cuts.
+    fn run(sections: [(usize, bool); 3], reported: usize, heard: usize) -> StructureResult {
+        let n_frames = LEAD + reported * BAR;
+        let section = |t: usize| {
+            let bar = t.saturating_sub(LEAD) / BAR;
+            usize::from(bar >= sections[0].0) + usize::from(bar >= sections[0].0 + sections[1].0)
         };
-        // The kick alone, then the main part with a break in it, then the kick.
-        assert_eq!(part(&[1.0, 1.0, 9.0, 9.0, 9.0, 1.0]), (60.0, 150.0));
-        // The low end rises at a weak boundary: the next strong one counts.
-        assert_eq!(part(&[0.0, 9.0, 9.0, 9.0, 9.0, 1.0]), (60.0, 150.0));
-        // Main part from the first second to the last.
-        assert_eq!(part(&[5.0; 6]), (0.0, 180.0));
-        // An end before the entry is not the outro.
-        assert_eq!(part(&[9.0, 9.0, 1.0, 9.0, 9.0, 9.0]), (90.0, 180.0));
-        assert_eq!(intro_outro(&[], &[], 10.0, 0.0), (0.0, 0.0));
-    }
-
-    #[test]
-    fn test_segments_cover_and_order() {
-        let s = synth_low_high_low();
-        let r = run(&s);
-        assert!(
-            r.segments.first().unwrap().start_sec.abs() < 1e-3,
-            "first must start at 0"
-        );
-        assert!(
-            (r.segments.last().unwrap().end_sec - s.dur).abs() < 1e-2,
-            "last must end at duration"
-        );
-        for w in r.segments.windows(2) {
-            assert!(
-                (w[0].end_sec - w[1].start_sec).abs() < 1e-3,
-                "segments must be contiguous"
-            );
-            assert!(w[0].end_sec > w[0].start_sec, "segments must be ordered");
-        }
-    }
-
-    #[test]
-    fn test_constant_signal_no_spurious_boundaries() {
-        // Flat features → no interior boundaries (0 or 1 segment).
-        let fps = 43.0;
-        let n_mels = 16;
-        let n_frames = (120.0 * fps) as usize;
-        let s_db = Array2::<Float>::from_elem((n_mels, n_frames), -20.0);
-        let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| {
-            let norm = if k == 0 {
-                (1.0 / n_mels as Float).sqrt()
-            } else {
-                (2.0 / n_mels as Float).sqrt()
-            };
-            norm * (std::f32::consts::PI * k as Float * (2 * m + 1) as Float
-                / (2.0 * n_mels as Float))
-                .cos()
+        let power = Array2::from_shape_fn((16, n_frames), |(m, t)| {
+            if m / 5 == section(t) { 100.0 } else { 0.01 }
         });
-        let dur = n_frames as Float / fps;
-        let downbeats: Vec<usize> = (0..n_frames).step_by(86).collect();
-        let r = analyze_structure(
-            s_db.view(),
-            dct.view(),
-            s_db.view(),
-            2,
+        let level = |t: usize| if sections[section(t)].1 { 1e5 } else { 1.0 };
+        let downbeats: Vec<usize> = (0..reported).map(|bar| LEAD + bar * BAR).collect();
+        analyze_structure(
+            power.mapv(|p: Float| 10.0 * p.log10()).view(),
+            Array2::from_shape_fn((N_MFCC, 16), |(k, m)| {
+                (std::f32::consts::PI * k as Float * (2 * m + 1) as Float / 32.0).cos()
+            })
+            .view(),
+            power.mapv(Float::ln_1p).view(),
+            &downbeats[..heard],
             &downbeats,
-            fps,
-            dur,
+            &(0..n_frames).map(|t| [level(t); 3]).collect::<Vec<_>>(),
+            &(0..n_frames).map(level).collect::<Vec<_>>(),
+            FPS,
+            n_frames as Float / FPS,
+        )
+    }
+
+    // The first downbeat is late enough for a bar of its own before it, and the last bars
+    // are only reported.
+    #[test]
+    fn test_segments_cover_the_track_and_meet_on_downbeats() {
+        let r = run([(8, false), (12, true), (8, false)], 28, 25);
+        let at = |bar: usize| (LEAD + bar * BAR) as Float / FPS;
+        let end = at(28);
+        let segment = |start_sec, end_sec, name| SegmentEvent { start_sec, end_sec, name: Some(name) };
+        assert_eq!(
+            r.segments,
+            [
+                segment(0.0, at(8), SectionName::Intro),
+                segment(at(8), at(20), SectionName::Drop),
+                segment(at(20), end, SectionName::Outro),
+            ]
         );
-        assert!(
-            r.segments.len() <= 1,
-            "constant signal should not be split, got {} segments",
-            r.segments.len()
-        );
+        assert_eq!((r.intro_end_sec, r.outro_start_sec), (at(8), at(20)));
+
+        // Without an intro and an outro their times are the ends of the track.
+        let r = run([(8, true), (12, true), (8, true)], 28, 28);
+        assert_eq!(r.segments, [segment(0.0, end, SectionName::Drop)]);
+        assert_eq!((r.intro_end_sec, r.outro_start_sec), (0.0, end));
     }
 
     #[test]
-    fn test_short_track() {
-        // < 10s track: should not panic, single segment.
-        let fps = 43.0;
-        let n_mels = 16;
-        let n_frames = (5.0 * fps) as usize;
-        let s_db = Array2::<Float>::from_elem((n_mels, n_frames), -30.0);
-        let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| 0.1 * (k + m) as Float);
-        let dur = n_frames as Float / fps;
-        let r = analyze_structure(
-            s_db.view(),
-            dct.view(),
-            s_db.view(),
-            2,
-            &[],
-            fps,
-            dur,
-        );
+    fn test_short_track_is_one_section_without_a_name() {
+        for reported in [0, 1, 15] {
+            let r = run([(4, false), (8, true), (3, false)], reported, reported);
+            let end = (LEAD + reported * BAR) as Float / FPS;
+            assert_eq!(r.segments, [SegmentEvent { start_sec: 0.0, end_sec: end, name: None }]);
+            assert_eq!((r.intro_end_sec, r.outro_start_sec), (0.0, end));
+        }
+        // Enough bars are reported, but too few of them are heard to choose any cut.
+        let r = run([(8, false), (12, true), (8, false)], 28, 12);
         assert_eq!(r.segments.len(), 1);
+        assert_eq!(r.segments[0].name, None);
     }
 
     #[test]
-    fn test_silence() {
-        let fps = 43.0;
-        let n_mels = 16;
-        let n_frames = (60.0 * fps) as usize;
-        let s_db = Array2::<Float>::from_elem((n_mels, n_frames), -80.0);
-        let dct = Array2::from_shape_fn((N_MFCC, n_mels), |(k, m)| 0.1 * (k + m) as Float);
-        let dur = n_frames as Float / fps;
-        let r = analyze_structure(
-            s_db.view(),
-            dct.view(),
-            s_db.view(),
-            2,
-            &[],
-            fps,
-            dur,
-        );
-        assert!(r.segments.len() <= 1);
-        assert!(r.intro_end_sec < r.outro_start_sec);
+    fn test_silence_and_a_constant_signal_are_one_section_without_a_name() {
+        let n_frames = 28 * BAR;
+        let downbeats: Vec<usize> = (0..n_frames).step_by(BAR).collect();
+        let dct = Array2::from_shape_fn((N_MFCC, 16), |(k, m)| 0.1 * (k + m) as Float);
+        for (db, power) in [(-80.0, 0.0), (-20.0, 1e5)] {
+            let s_db = Array2::<Float>::from_elem((16, n_frames), db);
+            let r = analyze_structure(
+                s_db.view(),
+                dct.view(),
+                s_db.mapv(|db| Float::powf(10.0, db / 10.0).ln_1p()).view(),
+                &downbeats,
+                &downbeats,
+                &vec![[power; 3]; n_frames],
+                &vec![power; n_frames],
+                FPS,
+                28.0,
+            );
+            assert_eq!(r.segments, [SegmentEvent { start_sec: 0.0, end_sec: 28.0, name: None }]);
+            assert_eq!((r.intro_end_sec, r.outro_start_sec), (0.0, 28.0));
+        }
     }
 }

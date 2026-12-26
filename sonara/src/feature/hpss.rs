@@ -1,4 +1,5 @@
-//! Streaming median-filter separation: the percussive share (`hpss`) and energy per frame (`bar_levels`).
+//! Streaming median-filter separation: the percussive share (`hpss`) and energy per frame
+//! (`bar_levels`, `structure`).
 
 use std::collections::VecDeque;
 

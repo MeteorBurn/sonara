@@ -51,7 +51,7 @@ Or name exactly what you need:
 ```python
 track = sonara.analyze_file("track.wav", features=["key", "beatgrid", "structure"])
 for segment in track["segments"]:
-    print(segment["start_sec"], segment["end_sec"])
+    print(segment["name"], segment["start_sec"], segment["end_sec"])
 ```
 
 Analyze many files in parallel. A damaged file becomes a failed entry and does not stop the rest:

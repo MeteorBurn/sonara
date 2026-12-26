@@ -319,7 +319,14 @@ pub fn py_augment_analysis<'py>(
     let result = py
         .detach(|| rs::augment_analysis(&record, &name_refs, audio_path.as_deref(), &config))
         .into_pyresult()?;
-    result_to_dict(py, &result)
+    let d = result_to_dict(py, &result)?;
+    // Segments from before the names do not fit the struct: they come back as stored.
+    if result.segments.is_none() {
+        if let Some(stored) = cached.get_item("segments")?.filter(|v| !v.is_none()) {
+            d.set_item("segments", py.import("copy")?.call_method1("deepcopy", (stored,))?)?;
+        }
+    }
+    Ok(d)
 }
 
 /// Can `feature` be recomputed decode-free from this cached analysis dict?

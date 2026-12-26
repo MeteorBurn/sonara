@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for opt-in structural segmentation.
+"""Tests for the opt-in named sections.
 
 Structure is opt-in: it must be ABSENT from every default mode and PRESENT only
 when requested via features=["structure"].
@@ -34,20 +34,30 @@ STRUCTURE_KEYS = [
 ]
 
 
-def _seg(dur, loud):
-    n = int(dur * sr)
-    t = np.arange(n) / sr
-    if loud:
-        y = 0.5 * (np.sin(2 * np.pi * 200 * t)
-                   + np.sin(2 * np.pi * 1500 * t)
-                   + np.sin(2 * np.pi * 4000 * t))
-    else:
-        y = 0.04 * np.sin(2 * np.pi * 200 * t)
-    return y.astype(np.float32)
+# (bars, kick and bass in full force): one bar of four beats at 128 BPM lasts 1.875 s.
+FORM = [(8, False), (16, True), (8, False), (16, True), (8, False)]
+NAMES = ["intro", "drop", "breakdown", "drop", "outro"]
+BEAT = 60.0 / 128.0
 
 
-# 30s quiet -> 60s loud/broadband -> 30s quiet: known low-high-low structure.
-y_struct = np.concatenate([_seg(30, False), _seg(60, True), _seg(30, False)]).astype(np.float32)
+def _club_track():
+    """A tick on every beat; in full force a kick and a chord, otherwise another chord."""
+    full = np.repeat([f for _, f in FORM], [bars for bars, _ in FORM])
+    t = np.arange(int(len(full) * 4 * BEAT * sr)) / sr
+    since_beat = t % BEAT
+
+    def tone(hz):
+        return np.sin(2 * np.pi * hz * t)
+
+    kick = np.sin(2 * np.pi * 55.0 * since_beat) * np.exp(-since_beat / 0.045)
+    loud = 0.7 * kick + 0.05 * (tone(440.0) + tone(554.0) + tone(659.0))
+    quiet = 0.05 * (tone(294.0) + tone(1175.0))
+    in_force = full[np.minimum((t / (4 * BEAT)).astype(int), len(full) - 1)]
+    tick = 0.15 * tone(2000.0) * np.exp(-since_beat / 0.01)
+    return (tick + np.where(in_force, loud, quiet)).astype(np.float32)
+
+
+y_struct = _club_track()
 duration = len(y_struct) / sr
 
 print("=" * 70)
@@ -86,13 +96,13 @@ segs = r["segments"]
 
 test("segments is a list of dicts with the right keys",
      lambda: None if (isinstance(segs, list) and len(segs) >= 1
-                      and all(set(s) == {"start_sec", "end_sec", "strength"} for s in segs))
+                      and all(set(s) == {"start_sec", "end_sec", "name"} for s in segs))
      else (_ for _ in ()).throw(AssertionError("bad segment dicts")))
 
-test("segment strength is None at the start, else None or in [0, 1]",
-     lambda: None if segs[0]["strength"] is None
-     and all(s["strength"] is None or 0.0 <= s["strength"] <= 1.0 for s in segs)
-     else (_ for _ in ()).throw(AssertionError(f"{[s['strength'] for s in segs]}")))
+test("names are the four sections or None, never the same twice in a row",
+     lambda: None if all(s["name"] in ("intro", "drop", "breakdown", "outro", None) for s in segs)
+     and all(a["name"] != b["name"] for a, b in zip(segs, segs[1:]))
+     else (_ for _ in ()).throw(AssertionError(f"{[s['name'] for s in segs]}")))
 
 test("first segment starts at ~0",
      lambda: None if abs(segs[0]["start_sec"]) < 0.5
@@ -110,30 +120,30 @@ test("segments ordered, non-overlapping, contiguous",
      ) and segs[-1]["end_sec"] > segs[-1]["start_sec"]
      else (_ for _ in ()).throw(AssertionError("segments not contiguous/ordered")))
 
-test("sane segment count (2..=12 for this structured signal)",
-     lambda: None if 2 <= len(segs) <= 12
-     else (_ for _ in ()).throw(AssertionError(f"segment count={len(segs)}")))
-
 # ---- Known structure recovered ----
 print("\n--- Known structure recovered ---")
 
-interior = [s["start_sec"] for s in segs[1:]]
+test("the sections carry their names",
+     lambda: None if [s["name"] for s in segs] == NAMES
+     else (_ for _ in ()).throw(AssertionError(f"{segs}")))
 
-test("boundary near 30s",
-     lambda: None if any(abs(b - 30.0) < 8.0 for b in interior)
-     else (_ for _ in ()).throw(AssertionError(f"no boundary near 30s: {interior}")))
+truth = np.cumsum([bars for bars, _ in FORM])[:-1] * 4 * BEAT
 
-test("boundary near 90s",
-     lambda: None if any(abs(b - 90.0) < 8.0 for b in interior)
-     else (_ for _ in ()).throw(AssertionError(f"no boundary near 90s: {interior}")))
+test("the edges lie on the bar lines",
+     lambda: None if np.allclose([s["end_sec"] for s in segs[:-1]], truth, rtol=0, atol=0.1)
+     else (_ for _ in ()).throw(AssertionError(f"{[s['end_sec'] for s in segs]} vs {truth}")))
 
-test("intro_end in the first (quiet) region",
-     lambda: None if r["intro_end_sec"] < 45.0
-     else (_ for _ in ()).throw(AssertionError(f"intro_end={r['intro_end_sec']}")))
+test("intro_end is the end of the intro, outro_start the start of the outro",
+     lambda: None if r["intro_end_sec"] == segs[0]["end_sec"]
+     and r["outro_start_sec"] == segs[-1]["start_sec"]
+     else (_ for _ in ()).throw(AssertionError(f"{r['intro_end_sec']}, {r['outro_start_sec']}")))
 
-test("outro_start in the last (quiet) region",
-     lambda: None if r["outro_start_sec"] > 80.0
-     else (_ for _ in ()).throw(AssertionError(f"outro_start={r['outro_start_sec']}")))
+silent = sonara.analyze_signal(np.zeros(40 * sr, dtype=np.float32), sr=sr, features=["structure"])
+
+test("silence is one segment without a name",
+     lambda: None if [s["name"] for s in silent["segments"]] == [None]
+     and silent["intro_end_sec"] == 0.0 and silent["outro_start_sec"] == silent["duration_sec"]
+     else (_ for _ in ()).throw(AssertionError(f"{silent['segments']}")))
 
 test(".print() runs without error",
      lambda: r.print())

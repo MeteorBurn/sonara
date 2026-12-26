@@ -56,8 +56,8 @@ use crate::types::Float;
 /// `chord_change_rate` and `predominant_chord` differ, and with the change
 /// rate dimension 42 of `embedding`. `downbeats` use a 3-beat bar where the
 /// meter reads "3/4", requested or not, and a 4-beat bar otherwise. `segments`
-/// are cut on those bars, and `intro_end_sec` / `outro_start_sec` are the strong
-/// ones among them where the main part enters and ends. `loudness_lufs` no longer reads long signals as
+/// are cut on those bars, and `intro_end_sec` / `outro_start_sec` are edges of
+/// segments. `loudness_lufs` no longer reads long signals as
 /// quieter (the mean square is summed in f64): stored values are low by a few
 /// hundredths of a dB on a track and by about a dB on an hour-long mix, and
 /// `replaygain_db` and dimension 39 of `embedding` follow. `spectral_flatness_*`
@@ -541,12 +541,13 @@ pub struct TrackAnalysis {
     /// when nothing could be measured.
     pub rhythm_level_confidence: Option<Float>,
     // --- structure ---
-    /// Contiguous structural sections covering the track. See [`SegmentEvent`].
+    /// The large sections of a club track, in order and without gaps, from 0 to the
+    /// duration; two neighbours never share a name. One section without a name when the
+    /// track is silent, constant or shorter than 16 bars. See [`SegmentEvent`].
     pub segments: Option<Vec<SegmentEvent>>,
-    /// Where the main part enters, kick and bass in full, in seconds from the start
-    /// of the file; 0 without an intro.
+    /// The end of the `intro` segment in seconds from the start of the file; 0 without one.
     pub intro_end_sec: Option<Float>,
-    /// Where the main part ends for good, in seconds; the duration without an outro.
+    /// The start of the `outro` segment in seconds; the duration without one.
     pub outro_start_sec: Option<Float>,
 
     // --- bar levels ---

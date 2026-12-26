@@ -323,16 +323,20 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #   grid_stability:  float        — 0..1, how rigidly beats fit a constant grid
 
 # --- structure ---
-# Opt-in structural segmentation. Requested via
+# Opt-in: the large sections of a club track. Requested via
 # `features=["structure"]` or computed by full mode; absent from compact and
 # playlist. When present, the result dict additionally contains:
-#   segments:             List[Dict[str, Optional[float]]]
-#                                      # {"start_sec", "end_sec"}, contiguous, covering
-#                                      # the track; cut on bar starts (with
-#                                      # fewer than 16 bars, on timbre changes);
-#                                      # "strength": change at its start, 0-1 or None
-#   intro_end_sec:        float        # main part enters (kick and bass); 0 without an intro
-#   outro_start_sec:      float        # main part ends; the duration without an outro
+#   segments:             List[Dict[str, Union[float, str, None]]]
+#                                      # {"start_sec", "end_sec", "name"}, contiguous,
+#                                      # covering the track, cut on bar starts; "name":
+#                                      # "intro", "drop" (low end and percussive sound in
+#                                      # full force), "breakdown" (both clearly fallen),
+#                                      # "outro", or None = undecided. One segment with
+#                                      # None on silence and with fewer than 16 bars
+#   intro_end_sec:        float        # end of the "intro" segment; 0 without one
+#   outro_start_sec:      float        # start of the "outro" segment; the duration without one
+# A stored record whose segments carry no "name" keeps them as they are
+# in `augment_analysis`, unless "structure" is among the features.
 
 # --- bar levels --- features=["bar_levels"] (opt-in: full mode or an explicit request)
 # How loud every bar is, on the mono mix at the analysis rate. Each list has one

@@ -122,16 +122,32 @@ The short, sharp part of the sound, whatever instrument makes it.
 _Avoid_: drums, kick
 
 **Segment**:
-A stretch of a track between two changes in its sound: Sonara's estimate of a section of the music, with no label such as verse or drop.
+One large section of a club track, with a start, an end and a name: intro, drop, breakdown or outro. A segment without a name is undecided.
 _Avoid_: part (on its own), phrase
 
+**Intro**:
+The start of a track, until the full beat or all instruments enter or the first breakdown begins.
+_Avoid_: opening, lead-in
+
+**Drop**:
+A section with the low end and the percussive sound both in full force, whether or not a breakdown comes before it.
+_Avoid_: main part, chorus
+
+**Breakdown**:
+A section in which the low end and the percussive sound have both clearly fallen.
+_Avoid_: break, bridge
+
+**Outro**:
+The end of a track, after the last full beat or from where only the bare beat is left.
+_Avoid_: ending, tail
+
 **Strength**:
-How large the change of sound at the start of a segment is, relative to the largest change in the same track.
+How large one change of sound in a track is, relative to the largest change in the same track.
 _Avoid_: confidence, novelty
 
 **Main part**:
-The stretch of a track between its intro and its outro, with kick and bass in full.
-_Avoid_: body, drop
+The stretch of a track between its intro and its outro, with every drop and breakdown in it.
+_Avoid_: body, drop (one section of it)
 
 ### Comparing tracks
 

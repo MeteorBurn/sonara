@@ -309,14 +309,15 @@ test("stereo_field is opt-in (full or on request), exact on synthetic stereo", _
 
 
 def _roundtrip_optin():
-    # 70 s: four_bar_starts needs 8 bars and a segment strength 16.
+    # 70 s: four_bar_starts needs 8 bars.
     rec = sonara.analyze_signal(
         np.tile(_y, 14), sr=SR,
         features=["bpm", "beats", "chroma", "structure", "beatgrid", "bar_levels",
                   "silence", "key_candidates", "chords", "fingerprint", "embedding"],
     )
     assert rec["four_bar_starts"], "the signal must yield 4-bar blocks"
-    assert any(s["strength"] is not None for s in rec["segments"]), rec["segments"]
+    assert rec["segments"], "the signal must yield segments"
+    assert all(set(s) == {"start_sec", "end_sec", "name"} for s in rec["segments"]), rec["segments"]
     for key in ("bar_low_db", "bar_mid_db", "bar_high_db", "bar_percussive_db"):
         assert rec[key], key
     aug = sonara.augment_analysis(rec, [])
@@ -324,6 +325,47 @@ def _roundtrip_optin():
 
 
 test("empty augment round-trips opt-in fields exactly", _roundtrip_optin)
+
+
+def _with_segments(segments):
+    record = copy.deepcopy(dict(REC_PLAYLIST))
+    record["segments"] = segments
+    return record
+
+
+def _segment_names_roundtrip():
+    names = ["intro", "drop", None, "breakdown", "outro"]
+    record = _with_segments([
+        {"start_sec": float(i), "end_sec": float(i + 1), "name": name} for i, name in enumerate(names)
+    ])
+    assert sonara.augment_analysis(record, []) == record
+    record["segments"][0]["name"] = "chorus"
+    try:
+        sonara.augment_analysis(record, [])
+    except ValueError as e:
+        assert "segments" in str(e), e
+    else:
+        raise AssertionError("an unknown section name must be rejected")
+
+
+test("segment names survive the round trip, an unknown one is an error", _segment_names_roundtrip)
+
+
+def _old_segments_untouched():
+    # A record from before the names: a strength and no name, or neither.
+    for extra in ({"strength": 0.4}, {"strength": None}, {}):
+        old = [{"start_sec": 0.0, "end_sec": 2.5, **extra}, {"start_sec": 2.5, "end_sec": 5.0, **extra}]
+        record = _with_segments(copy.deepcopy(old))
+        aug = sonara.augment_analysis(record, ["key"])
+        assert aug["segments"] == old, aug["segments"]
+        assert "key" in aug
+        aug.print()
+        # The copy is the caller's own.
+        aug["segments"][0]["start_sec"] = 1.0
+        assert record["segments"] == old
+
+
+test("segments of an old record come back unchanged, without a name", _old_segments_untouched)
 
 
 # ------------------------------------------------------------
@@ -537,6 +579,12 @@ def _audio_fallback():
     assert aug["chroma_mean"] == direct["chroma_mean"]
     # Untouched compact fields keep their record values.
     assert aug["bpm"] == rec["bpm"]
+    # Segments from before the names are replaced when `structure` is asked for.
+    rec["segments"] = [{"start_sec": 0.0, "end_sec": DUR, "strength": None}]
+    aug = sonara.augment_analysis(rec, ["structure"], audio_path=wav_path)
+    direct = sonara.analyze_file(wav_path, sr=SR, features=["structure"])
+    assert aug["segments"] == direct["segments"], aug["segments"]
+    assert all("name" in s and "strength" not in s for s in aug["segments"]), aug["segments"]
 
 
 test("audio fallback recomputes a frame-curves feature from the file", _audio_fallback)

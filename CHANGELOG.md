@@ -38,8 +38,8 @@ All notable changes to sonara are documented in this file.
   42, and the free places 37, 46 and 47; `beats`, `bpm`, `bpm_raw` and the
   fields measured on the beats;
   `downbeats`, chosen where the sections change and on a 3-beat bar
-  where the meter reads `"3/4"` and a 4-beat bar otherwise; `segments`, cut on
-  bar starts, with `intro_end_sec` and `outro_start_sec`; `time_signature`, which
+  where the meter reads `"3/4"` and a 4-beat bar otherwise; `segments`, now
+  named sections, with `intro_end_sec` and `outro_start_sec`; `time_signature`, which
   answers only `"4/4"`, `"3/4"` or `"N/A"`, with `time_signature_confidence`;
   `tempo_curve`, `tempo_variability` and `grid_stability`, measured between
   sub-frame beat positions; the scores in `bpm_candidates` and
@@ -82,20 +82,22 @@ All notable changes to sonara are documented in this file.
   beats otherwise.
   `beatgrid` now needs the extended pass (for the chroma), so
   `features=["beatgrid"]` alone runs it.
-- **`segments` are cut on bars.** The boundaries are bar starts of the beat
-  grid, chosen by the CBM segmentation (Marmoret, Cohen & Bimbot, TISMIR 2023)
-  with the authors' constants, on the log mel spectrum of every bar. The
-  sections are phrase-sized and their number is not capped. Tracks with fewer
-  than 16 bars keep the Foote novelty boundaries. `features=["structure"]` now
-  computes the beat grid and the meter internally and does not return them. In
-  Rust, `structure::analyze_structure` takes the `ln(1 + P)` mel power and the
-  downbeat frames as two more arguments.
-- **`intro_end_sec` and `outro_start_sec` follow the main part.** They are the
-  section boundaries with a strength of 0.3 or more where the power below 150 Hz
-  rises above the track's mean for the first time and falls for the last, `0` and
-  the duration when there is none. They were the points where the energy curve
-  crossed the middle of its range. In Rust, `structure::analyze_structure` takes
-  the number of mel bands below 150 Hz as one more argument.
+- **Breaking: `segments` are the named sections of a club track.** Each entry is
+  `{start_sec, end_sec, name}`, where `name` is `"intro"`, `"drop"` (low end and
+  percussive sound both in full force), `"breakdown"` (both clearly fallen),
+  `"outro"` or `None` for an undecided section. The list is short, has no gaps
+  and never repeats a name in two neighbours. The edges are bar starts, chosen
+  by the CBM segmentation (Marmoret, Cohen & Bimbot, TISMIR 2023) on the log mel
+  spectrum of every bar. A track that is silent, constant or shorter than 16
+  bars is one segment without a name; the novelty boundaries are gone.
+  `intro_end_sec` is the end of the `intro` and `outro_start_sec` the start of
+  the `outro`, `0` and the duration without one. `features=["structure"]` now
+  also computes the beat grid, the meter, the band powers and the percussive
+  separation, and returns none of them. `augment_analysis` hands segments stored
+  without a `name` back unchanged unless `structure` is requested. In Rust,
+  `SegmentEvent` has `name: Option<SectionName>`, with the new enum
+  `SectionName`, and `structure::analyze_structure` takes the `ln(1 + P)` mel
+  power, the bar starts and the powers per frame.
 - **`full` mode computes every registered feature**, the opt-in ones included;
   `compact` and `playlist` leave the opt-in ones out. `rhythm_levels` is part
   of `playlist` and `full`. A `features=[...]` list still replaces the mode.
@@ -137,9 +139,6 @@ All notable changes to sonara are documented in this file.
   so builds of the library may not be used commercially (`THIRD-PARTY.md`).
 - `beat_times_sec` in `beatgrid`: the time of every beat in seconds, not
   rounded to frames.
-- `strength` in every entry of `segments`: how much the music changes at the
-  section's start, from 0 to 1 at the track's largest change, or `None` where it
-  cannot be measured. No boundary moves. Weak on pop songs so far.
 - `four_bar_starts` in `beatgrid`: the downbeats that start a 4-bar block, from
   the vote that places the bars; `None` with fewer than 8 bars of beats. For
   electronic music with a steady beat; weak on pop songs so far. In Rust,

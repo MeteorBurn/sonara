@@ -47,10 +47,11 @@ struct FrameResult {
     texture_norm: Option<Vec<Float>>,
     /// Tuning vote `[re, im, wsum]`; zeros when unwanted.
     tuning: [f64; 3],
-    /// `(|X|, its median over frequency)` for `hpss` and `bar_levels`; `None` when
-    /// unwanted.
+    /// `(|X|, its median over frequency)` for `hpss`, `bar_levels` and `structure`; `None`
+    /// when unwanted.
     hpss: Option<(Vec<Float>, Vec<Float>)>,
-    /// Σ|X|² of the low, mid and high band for `bar_levels`; zeros when unwanted.
+    /// Σ|X|² of the low, mid and high band for `bar_levels` and `structure`; zeros when
+    /// unwanted.
     band_power: [f64; 3],
 }
 
@@ -79,9 +80,9 @@ pub(crate) struct FramePass {
     pub(crate) tuning_frames: usize,
     pub(crate) dissonance_acc: Float,
     pub(crate) hpss_percussive_ratio: Option<Float>,
-    /// Per frame, Σ|X|² of the low, mid and high band; empty without `bar_levels`.
+    /// Per frame, Σ|X|² of the low, mid and high band; empty without `bar_levels` and `structure`.
     pub(crate) band_power: Vec<[f64; 3]>,
-    /// Per frame, Σp² of the percussive part; empty without `bar_levels`.
+    /// Per frame, Σp² of the percussive part; empty without `bar_levels` and `structure`.
     pub(crate) percussive_power: Vec<f64>,
 }
 
@@ -165,9 +166,9 @@ pub(crate) fn frame_pass(
     let mut tuning_frames = 0_usize;
 
     // Opt-in and not gated on `extended`: it reads the magnitude column.
-    // `bar_levels` reads the percussive energy per frame of the same separation.
-    let wants_bar_levels = config.wants("bar_levels");
-    let wants_hpss = config.wants("hpss") || wants_bar_levels;
+    // `bar_levels` and `structure` read the percussive energy per frame of the same separation.
+    let wants_bar_power = config.wants("bar_levels") || config.wants("structure");
+    let wants_hpss = config.wants("hpss") || wants_bar_power;
     let (hpss_frames, hpss_bins) = hpss_kernel(sr, n_fft, hop_length);
     let mut hpss_stream = wants_hpss.then(|| HpssStream::new(n_bins, n_frames, hpss_frames));
 
@@ -234,7 +235,7 @@ pub(crate) fn frame_pass(
             [0.0; 3]
         };
 
-        let band_power = if wants_bar_levels {
+        let band_power = if wants_bar_power {
             frame_band_power(&power_col, &bands)
         } else {
             [0.0; 3]
@@ -369,7 +370,7 @@ pub(crate) fn frame_pass(
             for (sum, v) in tuning_sum.iter_mut().zip(fr.tuning) {
                 *sum += v;
             }
-            if wants_bar_levels {
+            if wants_bar_power {
                 band_power.push(fr.band_power);
             }
             for (m, val) in fr.mel_col.into_iter().enumerate() {
@@ -397,7 +398,7 @@ pub(crate) fn frame_pass(
         if let Some(stream) = hpss_stream.as_mut() {
             let columns = frame_results.iter_mut().filter_map(|f| f.hpss.take());
             let sums = stream.push(columns, n_frames >= PARALLEL_THRESHOLD);
-            if wants_bar_levels {
+            if wants_bar_power {
                 percussive_power.extend(sums.into_iter().map(|(_, p)| p));
             }
         }

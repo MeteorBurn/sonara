@@ -31,7 +31,7 @@ pub(crate) fn onset_envelope_pad_frames(lag: usize, n_fft: usize, hop_length: us
 /// Number of mel bins whose filter centre lies below `max_hz`, for a slaney
 /// mel filterbank spanning `0..sr / 2`. Centres ascend, so these are the
 /// leading bins; the count ends at the first centre at or above `max_hz`.
-pub(crate) fn mel_bins_below(sr: u32, n_mels: usize, max_hz: Float) -> usize {
+fn mel_bins_below(sr: u32, n_mels: usize, max_hz: Float) -> usize {
     let nyquist = sr as Float / 2.0;
     let mel_points = crate::core::convert::mel_frequencies(n_mels + 2, 0.0, nyquist, false);
     mel_points

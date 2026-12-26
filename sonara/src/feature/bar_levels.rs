@@ -14,10 +14,10 @@ const LOW_MID_HZ: Float = 180.0;
 /// Hz, mid from high: the same sources.
 const MID_HIGH_HZ: Float = 3000.0;
 /// Σ|X|² of a one-sided spectrum to mean square: Parseval, with Σw² = 3N/8 of the Hann window.
-const POWER_SCALE: f64 = 16.0 / (3.0 * (N_FFT * N_FFT) as f64);
+pub(crate) const POWER_SCALE: f64 = 16.0 / (3.0 * (N_FFT * N_FFT) as f64);
 /// Mean square of the -100 dB floor: a project choice, no source sets one for a band level.
 /// The same number guards the logarithm in librosa (`amin`) and Essentia (silence cutoff).
-const POWER_FLOOR: f64 = 1e-10;
+pub(crate) const POWER_FLOOR: f64 = 1e-10;
 
 /// The bins of the low, mid and high band by centre frequency; the high band runs to the
 /// last bin.
@@ -33,18 +33,14 @@ pub(crate) fn frame_band_power(power: &[Float], bins: &[Range<usize>; 3]) -> [f6
         .map(|band| power[band].iter().map(|&p| f64::from(p)).sum())
 }
 
-/// Low, mid, high and percussive level in dB of the bars that start at `downbeats`, from the
-/// Σ|X|² of every frame. Power is averaged before the one logarithm: ITU-R BS.1770-4,
-/// Annex 1; Elowsson & Friberg 2017, 2.2. The last bar has the median length of the others,
-/// a project choice, or `single_bar_frames` when it is the only one. `None` without a
-/// downbeat.
-pub(crate) fn bar_levels(
-    band_power: &[[f64; 3]],
-    percussive_power: &[f64],
+/// The frames of the bars that start at `downbeats`, cut at the end of the track. The last bar
+/// has the median length of the others, a project choice, or `single_bar_frames` when it is the
+/// only one.
+pub(crate) fn bar_frames(
     downbeats: &[usize],
+    n_frames: usize,
     single_bar_frames: f64,
-) -> Option<[Vec<Float>; 4]> {
-    let &last = downbeats.last()?;
+) -> Vec<Range<usize>> {
     let lengths: Vec<Float> = downbeats
         .windows(2)
         .map(|bar| (bar[1] - bar[0]) as Float)
@@ -54,14 +50,32 @@ pub(crate) fn bar_levels(
     } else {
         f64::from(median(&lengths))
     };
-    let end = last.saturating_add(usual.round() as usize);
+    downbeats
+        .iter()
+        .enumerate()
+        .map(|(i, &start)| {
+            let end = start.saturating_add(usual.round() as usize);
+            let next = downbeats.get(i + 1).copied().unwrap_or(end);
+            // A downbeat can lie past the last frame.
+            start.min(n_frames)..next.min(n_frames)
+        })
+        .collect()
+}
 
-    let n_frames = band_power.len();
+/// Low, mid, high and percussive level in dB of the bars of [`bar_frames`], from the
+/// Σ|X|² of every frame. Power is averaged before the one logarithm: ITU-R BS.1770-4,
+/// Annex 1; Elowsson & Friberg 2017, 2.2. `None` without a downbeat.
+pub(crate) fn bar_levels(
+    band_power: &[[f64; 3]],
+    percussive_power: &[f64],
+    downbeats: &[usize],
+    single_bar_frames: f64,
+) -> Option<[Vec<Float>; 4]> {
+    if downbeats.is_empty() {
+        return None;
+    }
     let mut levels: [Vec<Float>; 4] = Default::default();
-    for (i, &start) in downbeats.iter().enumerate() {
-        let next = downbeats.get(i + 1).copied().unwrap_or(end);
-        // A downbeat can lie past the last frame.
-        let bar = start.min(n_frames)..next.min(n_frames);
+    for bar in bar_frames(downbeats, band_power.len(), single_bar_frames) {
         let mut sums = [0.0_f64; 4];
         for (&[low, mid, high], &percussive) in
             band_power[bar.clone()].iter().zip(&percussive_power[bar.clone()])

@@ -159,7 +159,14 @@ class TrackAnalysis(dict):
         # --- structure ---
         structure: list[tuple[str, str]] = []
         if "segments" in self:
-            structure.append(("Segments", str(len(self["segments"]))))
+            segments = self["segments"]
+            if all("name" in s for s in segments):
+                structure += [
+                    (s["name"] or "(no name)", f"{_fmt_duration(s['start_sec'])} - {_fmt_duration(s['end_sec'])}")
+                    for s in segments
+                ]
+            else:  # a stored record from before the names
+                structure.append(("Segments", str(len(segments))))
         if "intro_end_sec" in self:
             structure.append(("Intro end", _fmt_duration(self["intro_end_sec"])))
         if "outro_start_sec" in self:

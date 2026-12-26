@@ -287,7 +287,8 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
             let sd = PyDict::new(py);
             sd.set_item("start_sec", s.start_sec)?;
             sd.set_item("end_sec", s.end_sec)?;
-            sd.set_item("strength", s.strength)?;
+            // None: undecided.
+            sd.set_item("name", s.name.map(rs::SectionName::as_str))?;
             list.append(sd)?;
         }
         d.set_item("segments", list)?;
@@ -429,6 +430,15 @@ fn key_candidate(v: &Bound<'_, PyAny>) -> Option<(String, String, f32)> {
     ))
 }
 
+/// The section a stored name stands for.
+fn section_name(name: &str) -> PyResult<rs::SectionName> {
+    use rs::SectionName::{Breakdown, Drop, Intro, Outro};
+    [Intro, Drop, Breakdown, Outro]
+        .into_iter()
+        .find(|section| section.as_str() == name)
+        .ok_or_else(|| bad_field("segments", "'intro', 'drop', 'breakdown', 'outro' or None as a name"))
+}
+
 /// Rebuild a [`rs::TrackAnalysis`] from the dict produced by
 /// [`result_to_dict`] — the exact inverse, accepting the omissions
 /// `result_to_dict` makes (absent optional fields → `None`).
@@ -438,7 +448,8 @@ fn key_candidate(v: &Bound<'_, PyAny>) -> Option<(String, String, f32)> {
 /// the schema version). Other always-emitted core fields default to zero /
 /// empty when absent; every *present* field that fails to extract is a hard
 /// `ValueError` naming the field. Unknown keys are ignored. Tuples serialized
-/// through JSON as lists are accepted. A `fingerprint` in a different
+/// through JSON as lists are accepted. `segments` with a `strength` or without a `name`
+/// are left out: the struct cannot hold them. A `fingerprint` in a different
 /// `fingerprint_version` than this build's is rejected (re-emission would
 /// silently restamp the current version onto foreign bytes).
 pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::TrackAnalysis> {
@@ -518,32 +529,39 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         None => None,
         Some(v) if v.is_none() => None,
         Some(v) => {
-            let expected = "a list of {start_sec, end_sec, strength} dicts";
+            let expected = "a list of {start_sec, end_sec, name} dicts";
             let items = v
                 .extract::<Vec<Bound<'_, PyAny>>>()
                 .map_err(|_| bad_field("segments", expected))?;
             let mut segs = Vec::with_capacity(items.len());
+            let mut before_names = false;
             for item in &items {
                 let start = item
                     .get_item("start_sec")
                     .ok()
                     .and_then(|x| x.extract().ok());
                 let end = item.get_item("end_sec").ok().and_then(|x| x.extract().ok());
-                // Absent in records older than the field.
-                let strength = match item.get_item("strength") {
+                let name: Option<String> = match item.get_item("name") {
                     Ok(x) => x.extract().map_err(|_| bad_field("segments", expected))?,
-                    Err(_) => None,
+                    Err(_) => {
+                        before_names = true;
+                        None
+                    }
                 };
+                before_names |= item.get_item("strength").is_ok();
+                let name = name.map(|name| section_name(&name)).transpose()?;
                 match (start, end) {
                     (Some(start_sec), Some(end_sec)) => segs.push(rs::SegmentEvent {
                         start_sec,
                         end_sec,
-                        strength,
+                        name,
                     }),
                     _ => return Err(bad_field("segments", expected)),
                 }
             }
-            Some(segs)
+            // A list from before the names: the caller hands it back as it is, because a
+            // missing name is not an undecided one.
+            (!before_names).then_some(segs)
         }
     };
     let tags = match cached.get_item("tags")? {

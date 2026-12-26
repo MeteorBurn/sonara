@@ -59,7 +59,7 @@ pub(crate) mod test_support;
 pub(crate) mod track_analysis;
 
 pub use crate::core::audio::TrackTags;
-pub use crate::structure::SegmentEvent;
+pub use crate::structure::{SectionName, SegmentEvent};
 pub use crate::tonal::ChordEvent;
 
 pub use self::augment::{augment_analysis, augment_blocker, can_augment, AugmentBlocker};
