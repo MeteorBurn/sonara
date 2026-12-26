@@ -1,8 +1,7 @@
-//! External labeled-dataset accuracy evaluator (Layer 2).
+//! External labeled-dataset accuracy evaluator.
 //!
 //! Reads a CSV of ground-truth labels, analyzes each audio file (in parallel),
-//! and reports the same accuracy metrics as the synthetic Layer 1 suite
-//! (`tests/bpm_accuracy.rs`) plus a worst-offenders table — so you can validate
+//! and reports accuracy metrics plus a worst-offenders table — so you can validate
 //! the detector against a real labeled corpus (e.g. tracks tagged with Mixed In
 //! Key ground truth).
 //!

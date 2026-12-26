@@ -3,7 +3,8 @@
     .\\.venv\\Scripts\\python.exe scripts/run_gate.py
 
 Runs, from the repo root and with the interpreter that launched it: clippy,
-the core tests, the bindings build and the Python suites. Prints one
+the core tests, the bindings build, the Python suites and, where it exists,
+the local check of real tracks, whose report it prints. Prints one
 line per step and a verdict; on the first failure it prints the tail of that
 step's output and exits 1.
 """
@@ -14,7 +15,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCRIPTS = Path(sys.executable).parent
+# Not in git: it needs the owner's music
+TRACKS = ROOT / "scripts" / "check_tracks.py"
 
 
 def steps():
@@ -22,8 +24,9 @@ def steps():
     return [
         ("clippy", [python, "scripts/check_clippy.py"]),
         ("core tests", ["cargo", "test", "-p", "sonara"]),
-        ("bindings build", [str(SCRIPTS / "maturin"), "develop", "--release", "--locked"]),
+        ("bindings build", [python, "scripts/build_bindings.py"]),
         ("python suites", [python, "scripts/run_python_tests.py"]),
+        *([("real tracks", [python, str(TRACKS)])] if TRACKS.exists() else []),
     ]
 
 
@@ -37,9 +40,8 @@ def main():
             print("\n".join((run.stdout + run.stderr).splitlines()[-40:]))
             print(f"GATE FAILED at: {name}")
             return 1
-        if name == "bindings build":
-            # maturin leaves the debug symbols beside the module; they are not part of the package
-            (ROOT / "python" / "sonara" / "sonara.pdb").unlink(missing_ok=True)
+        if name == "real tracks":
+            print(run.stdout, end="")
     print(f"GATE PASSED  ({time.monotonic() - started:.0f} s)")
     return 0
 

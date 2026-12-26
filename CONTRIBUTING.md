@@ -63,7 +63,8 @@ repository, so run the checks yourself and give their result in the pull request
 |---|---|
 | While editing Rust | `cargo check -p sonara` |
 | A piece of logic is complete | `cargo test -p sonara --lib <filter>` |
-| Edits touched code that runs in `sonara/` | `cargo test -p sonara --test same_values` |
+| Edits touched code that computes values | compare real tracks before and after: [Values on real music](#values-on-real-music) |
+| Edits touched tempo, beats or the grid | `cargo test -p sonara --test bpm_accuracy -- --ignored` |
 | Fields, functions or signatures changed | the three commands below |
 | The Python API or the bindings changed | build the bindings, then `python tests/python/test_<name>.py` |
 | The change is ready | `python scripts/run_gate.py` |
@@ -82,8 +83,8 @@ cargo check --manifest-path bench/bpm-grid/runner/Cargo.toml
 `scripts/run_gate.py` runs every mandatory check in this order and stops at the first failure:
 
 1. `scripts/check_clippy.py`
-2. `cargo test -p sonara`, which includes `same_values`
-3. `maturin develop --release --locked`
+2. `cargo test -p sonara`
+3. `scripts/build_bindings.py`, which runs `maturin develop --release --locked` only if the sources changed since the last build
 4. `scripts/run_python_tests.py`
 
 It prints one line per step and `GATE PASSED` or `GATE FAILED`. Run it once, after the last edit.
@@ -107,33 +108,15 @@ python tests/python/test_similarity.py
 A function named `test_...` runs only if the script calls it. Check that a new test is executed. A new
 file must also be added to `STANDARD_TESTS` in the runner, which otherwise refuses to start.
 
-### Unchanged values
+### Values on real music
 
-`same_values` analyzes one synthetic signal in all three modes and compares every field with
-`tests/reference_data/same_values.txt`. It allows for the rounding differences between processors and
-nothing more. It does not know whether a value is right, only that it changed.
+The tests use synthetic signals, except `bpm_accuracy`, which holds the onset envelopes of 13 real
+tracks. Synthetic signals show that the code works, not that a value is right, and a result on them is no
+reason to change an algorithm.
 
-The reference was written on one machine. Run the test once before you edit anything. If it fails on an
-unchanged checkout, report that with its output; do not commit a rewritten reference.
-
-A refactoring must pass without touching the reference. If you meant to change values:
-
-1. Run the test and read which fields differ. Only the intended ones may.
-2. Rewrite the reference by running the test with `SONARA_BLESS` set.
-3. Commit the reference with the change and explain it.
-
-```powershell
-$env:SONARA_BLESS = 1
-cargo test -p sonara --test same_values
-Remove-Item Env:SONARA_BLESS
-```
-
-```bash
-SONARA_BLESS=1 cargo test -p sonara --test same_values
-```
-
-Any value of the variable turns rewriting on, `0` included. Unset it afterwards: while it is set the test
-always passes. Do not use `--release`, whose last digits differ from the default test build.
+If you touch code that computes values, analyze some real tracks before and after the change, in `full`
+mode, and compare every field. A refactoring moves nothing. For an intended change, list in the pull
+request which fields moved, on how many tracks and by how much.
 
 ## Rules for changes
 
@@ -160,9 +143,10 @@ If a value cannot be determined on a track, store `None` and keep the confidence
 
 ### BPM, key and chords
 
-A change to tempo, key or chord detection needs numbers from before and after, on labeled data. Give:
+A change to tempo, key or chord detection needs numbers from before and after, on real tracks whose tempo, key or chords you
+are sure of. Synthetic signals do not count. Give:
 
-- the dataset, its size and where the labels come from;
+- the tracks, how many, and where the right values come from;
 - for tempo, the share of octave errors (double or half the true tempo) and the median error;
 - for key, the share of correct keys, and preferably the relative, parallel and fifth errors;
 - what got worse, not only what improved.

@@ -27,7 +27,8 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Exception, a derived formula:** a formula derived from a trained model is allowed when no published formula exists, it is a short readable formula with fixed constants, it was derived on varied music and not only on the owner's library, it passed a bar written down beforehand on human ratings and on tracks unseen during derivation, the model's license permits it, and the field's description names its origin. If it fails any of these, the property stays with the model, outside Sonara.
 - **Removed descriptors** are listed in `sonara/src/analyze/registry.rs` under "Removed, waiting for a verified formula". One returns only with a verified formula or the owner's own labels. Do not leave always-`None` fields for them.
 - **`None` means the measurement was undecidable** on this track. On abstention keep the confidence and store `None`.
-- **BPM, key and chords:** a change needs before/after numbers on labeled data. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
+- **Synthetic signals show only that code works.** They never show that DSP is right, and a result on them is no reason to change an algorithm. Correctness and every change of a value are judged on real tracks, toolbox functions included. Loudness against the signals its standard defines is the one exception.
+- **BPM, key and chords:** a change needs before/after numbers on real tracks (`check_tracks.py`), not on GiantSteps or RWC. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
 - **New descriptor:** follow `docs/agents/descriptor-workflow.md` *(local)*.
 
 **Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then update the feature list in `bench/native-dynamics/snapshot.py` *(local)* and record the outcome in the plan of the change. The change is complete when each row is updated or does not apply.
@@ -60,15 +61,16 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 | Docs and instructions | No build and no tests |
 | Only comments in `.rs` files | `cargo check -p sonara` |
 | Rust, while editing | `cargo check -p sonara`; when a piece of logic is complete, `cargo test -p sonara --lib <filter>` |
-| Finished edits that touch executed code in `sonara/` | Once per group: `cargo test -p sonara --test same_values` |
+| Finished edits that can change a value, in any file | Once per group: `.\.venv\Scripts\python.exe scripts/check_tracks.py` *(local)*. It builds the bindings if the code changed and compares every descriptor of 20 real tracks, the three modes and the similarity distances with `scripts/tracks.json` |
+| Finished edits that touch tempo, beats, the grid or the onset envelopes | Also, once per group: `cargo test -p sonara --test bpm_accuracy -- --ignored --nocapture`, the BPM of 13 real tracks against other programs. Neither the gate nor the commit hook runs it |
 | Fields, API or signatures changed | Also `cargo check --workspace --all-targets`, `cargo check -p sonara --all-targets --features bench-internals`, and `cargo check --manifest-path bench/bpm-grid/runner/Cargo.toml`: the gate does not compile the last two |
 | Python API or bindings, while iterating | The affected file in `tests/python/`, run as a plain script |
-| Python must run changed Rust before the gate | Build the bindings once for the finished group of edits |
-| **The whole task is ready** | **The gate, once:** `.\.venv\Scripts\python.exe scripts/run_gate.py`. It runs clippy, the core tests (`same_values` included), the bindings build and the Python suites |
+| Python must run changed Rust before the gate | `.\.venv\Scripts\python.exe scripts/build_bindings.py`, once for the finished group of edits. It does nothing while the sources are those of the last build, and the gate and `check_tracks.py` reuse that build. Do not call `maturin` directly |
+| **The whole task is ready** | **The gate, once:** `.\.venv\Scripts\python.exe scripts/run_gate.py`. It runs clippy, the core tests, the bindings build, the Python suites and `check_tracks.py` |
 | The finished task touches what real tracks pass through: decoding, the signal path, a descriptor's calculation | Once, after the gate: `.\.venv\Scripts\python.exe bench/native-dynamics/snapshot.py compare` *(local)*, 30 real files |
 
-- **One gate per task.** Run it after the last edit of a task that changes computed values, the API, bindings, dependencies or code structure, or when the owner asks for it. Between the steps of a series, check each step with its diff, `cargo check`, the targeted tests and `same_values`; a step commit does not need the gate.
-- **`same_values`** compares one synthetic signal in all three modes with `tests/reference_data/same_values.txt`. A refactor passes unchanged. For an intended change, confirm that only the intended fields moved, then rewrite the reference with `SONARA_BLESS=1`.
+- **One gate per task.** Run it after the last edit of a task that changes computed values, the API, bindings, dependencies or code structure, or when the owner asks for it. Between the steps of a series, check each step with its diff, `cargo check`, the targeted tests and `check_tracks.py`; a step commit does not need the gate.
+- **`check_tracks.py`** only reports. A refactor moves nothing. After any other edit tell the owner which fields moved, on how many tracks and by how much; `--save` makes the new values the snapshot and runs only after the owner accepts them. The script and `tracks.json` stay out of git: the snapshot names the owner's tracks.
 - **`snapshot.py compare`** exits with 1 on any difference, intended ones included: read which fields moved. After an accepted change, `accept <commit>` promotes that run to the new baseline; do not run the tracks again.
 - **Tests:** unit tests sit at the bottom of their module. Files in `tests/python/` run as plain scripts: a pytest-style function without a driver silently runs nothing. `scripts/run_python_tests.py` runs that set alone.
 - **Analysis speed:** benchmark the Rust runner on real files with `bench/refactor-tools/speed/compare.ps1` *(local)*.
@@ -80,7 +82,7 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 2. For `.rs` files run `.\.venv\Scripts\python.exe scripts/check_clippy.py`: no new warnings. A gate that has just passed covers it.
 3. Check for unexpected tracked changes.
 
-In Claude Code the hook `.claude/hooks/commit_guard.py` refuses a commit of Rust code without `rust-skills` and the review. Codex has no such hook: follow the steps yourself.
+In Claude Code the hook `.claude/hooks/commit_guard.py` refuses a commit of Rust code without `rust-skills`, the review and a run of `check_tracks.py`, the last two after the last `.rs` edit. Codex has no such hook: follow the steps yourself.
 
 In the report, give passed mandatory checks in one line; name a check only when it failed or was skipped, and say why.
 

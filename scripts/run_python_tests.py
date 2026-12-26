@@ -24,7 +24,6 @@ STANDARD_TESTS = (
     "test_native_dynamics",
     "test_misc_features",
     "test_augment",
-    "test_similarity_frozen",
 )
 CONTRACT_FILES = ("CONTRIBUTING.md",)
 RUNNER_PATH = "scripts/run_python_tests.py"
