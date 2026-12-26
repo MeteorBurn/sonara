@@ -31,7 +31,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **BPM, key and chords:** a change needs before/after numbers on real tracks (`check_tracks.py`), not on GiantSteps or RWC. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
 - **New descriptor:** follow `docs/agents/descriptor-workflow.md` *(local)*.
 
-**Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then update the feature list in `bench/native-dynamics/snapshot.py` *(local)* and record the outcome in the plan of the change. The change is complete when each row is updated or does not apply.
+**Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then run `check_tracks.py`, which must list exactly the fields you changed, and record the outcome in the plan of the change. The change is complete when each row is updated or does not apply.
 
 ## Engineering contracts
 
@@ -67,11 +67,9 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 | Python API or bindings, while iterating | The affected file in `tests/python/`, run as a plain script |
 | Python must run changed Rust before the gate | `.\.venv\Scripts\python.exe scripts/build_bindings.py`, once for the finished group of edits. It does nothing while the sources are those of the last build, and the gate and `check_tracks.py` reuse that build. Do not call `maturin` directly |
 | **The whole task is ready** | **The gate, once:** `.\.venv\Scripts\python.exe scripts/run_gate.py`. It runs clippy, the core tests, the bindings build, the Python suites and `check_tracks.py` |
-| The finished task touches what real tracks pass through: decoding, the signal path, a descriptor's calculation | Once, after the gate: `.\.venv\Scripts\python.exe bench/native-dynamics/snapshot.py compare` *(local)*, 30 real files |
 
 - **One gate per task.** Run it after the last edit of a task that changes computed values, the API, bindings, dependencies or code structure, or when the owner asks for it. Between the steps of a series, check each step with its diff, `cargo check`, the targeted tests and `check_tracks.py`; a step commit does not need the gate.
 - **`check_tracks.py`** only reports. A refactor moves nothing. After any other edit tell the owner which fields moved, on how many tracks and by how much; `--save` makes the new values the snapshot and runs only after the owner accepts them. The script and `tracks.json` stay out of git: the snapshot names the owner's tracks.
-- **`snapshot.py compare`** exits with 1 on any difference, intended ones included: read which fields moved. After an accepted change, `accept <commit>` promotes that run to the new baseline; do not run the tracks again.
 - **Tests:** unit tests sit at the bottom of their module. Files in `tests/python/` run as plain scripts: a pytest-style function without a driver silently runs nothing. `scripts/run_python_tests.py` runs that set alone.
 - **Analysis speed:** benchmark the Rust runner on real files with `bench/refactor-tools/speed/compare.ps1` *(local)*.
 - **Independent references** on the owner's machine: `audio-python` from `C:\Utils\tools\audio` (librosa, pyloudnorm), both Essentia executables, `ffmpeg` and `ffprobe` on PATH. For native dynamics run `audio-python bench/native-dynamics/verify.py ebu` with bindings built; `itu` covers BS.2217, `tracks` regenerates the 30-track report.
