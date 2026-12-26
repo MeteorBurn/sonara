@@ -107,6 +107,90 @@ fn a_grid_without_beats_is_not_replaced_by_tracked_ones() {
     assert_eq!(r.bpm, own.bpm);
 }
 
+fn bar_level_fields(r: &TrackAnalysis) -> [Option<Vec<Float>>; 4] {
+    [&r.bar_low_db, &r.bar_mid_db, &r.bar_high_db, &r.bar_percussive_db].map(Clone::clone)
+}
+
+/// Drums under a tone that goes on alone for 15 s; over enough bars the grid is steady and
+/// is carried past the drums.
+fn drums_then_tone(bars: usize) -> Array1<Float> {
+    let drums = four_on_the_floor(SR, 128.0, bars);
+    let mut y = sine(330.0, SR, drums.len() as Float / SR as Float + 15.0).mapv(|v| 0.1 * v);
+    let mut start = y.slice_mut(s![..drums.len()]);
+    start += &drums;
+    y
+}
+
+#[test]
+fn bar_levels_line_up_with_the_reported_downbeats() {
+    for &grid_mode in GridMode::ALL {
+        let own_grid = grid_mode == GridMode::Sonara;
+        let y = if own_grid { drums_then_tone(48) } else { four_on_the_floor(SR, 128.0, 8) };
+        let run = |names: &[&str]| {
+            let config = AnalysisConfig { grid_mode, ..feature_config(names) };
+            analyze_signal(y.view(), SR, &config).unwrap()
+        };
+        let with_grid = run(&["beatgrid", "bar_levels"]);
+        let bars = with_grid.downbeats.as_ref().unwrap();
+        // The bars carried past the 48 of the drums are reported, so they have levels too.
+        assert!(bars.len() >= if own_grid { 52 } else { 4 }, "{grid_mode:?}: {bars:?}");
+        let levels = bar_level_fields(&with_grid);
+        for level in &levels {
+            assert_eq!(level.as_ref().unwrap().len(), bars.len(), "{grid_mode:?}");
+        }
+        // The other modes take the path of `Normal` from here on, and a run of them is slow.
+        if !matches!(grid_mode, GridMode::Sonara | GridMode::Normal) {
+            continue;
+        }
+        let alone = run(&["bar_levels"]);
+        assert_eq!(bar_level_fields(&alone), levels, "{grid_mode:?}");
+        assert!(alone.downbeats.is_none() && alone.four_bar_starts.is_none());
+        assert!(alone.beat_times_sec.is_none() && alone.hpss_percussive_ratio.is_none());
+    }
+}
+
+#[test]
+fn bar_levels_are_opt_in_and_absent_without_downbeats() {
+    let y = four_on_the_floor(SR, 128.0, 4);
+    for config in [compact(), playlist()] {
+        let r = analyze_signal(y.view(), SR, &config).unwrap();
+        assert_eq!(bar_level_fields(&r), [None, None, None, None]);
+    }
+    let r = analyze_signal(y.view(), SR, &full()).unwrap();
+    assert!(bar_level_fields(&r).iter().all(Option::is_some));
+
+    let silence = Array1::<Float>::zeros(3 * SR as usize);
+    let config = feature_config(&["beatgrid", "bar_levels"]);
+    let r = analyze_signal(silence.view(), SR, &config).unwrap();
+    assert_eq!(r.downbeats.as_deref(), Some(&[][..]));
+    assert_eq!(bar_level_fields(&r), [None, None, None, None]);
+}
+
+#[test]
+fn bar_levels_leave_other_fields_untouched_whatever_the_chunks() {
+    let y = drums_then_tone(48);
+    let requests: [&[&str]; 3] = [&["bpm"], &["structure"], &["structure", "beatgrid", "hpss", "key"]];
+    for names in requests {
+        let without = analyze_signal(y.view(), SR, &feature_config(names)).unwrap();
+        let config = feature_config(&[names, &["bar_levels"]].concat());
+        let mut with = analyze_signal(y.view(), SR, &config).unwrap();
+        assert!(bar_level_fields(&with).iter().all(Option::is_some));
+        // Chunks longer and shorter than the look-ahead of the separation.
+        for chunk in [usize::MAX, 7] {
+            let zcr = with.zero_crossing_rate;
+            let measured = measured(&y, SR, &config);
+            let r = analyze_signal_inner(y.view(), SR, true, zcr, &config, chunk, measured).unwrap();
+            assert_eq!(r, with, "{names:?}, chunk {chunk}");
+        }
+        with.bar_low_db = None;
+        with.bar_mid_db = None;
+        with.bar_high_db = None;
+        with.bar_percussive_db = None;
+        with.provenance.requested_features = without.provenance.requested_features.clone();
+        assert_eq!(with, without, "{names:?}");
+    }
+}
+
 #[test]
 fn test_analyze_playlist() {
     let y = sine(440.0, 22050, 2.0);

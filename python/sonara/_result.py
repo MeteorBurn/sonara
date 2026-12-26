@@ -81,6 +81,8 @@ class TrackAnalysis(dict):
             beatgrid.append(("Downbeats", str(len(self["downbeats"]))))
         if "grid_stability" in self:
             beatgrid.append(("Grid stability", f"{self['grid_stability']:.3f}"))
+        if "bar_low_db" in self:
+            beatgrid.append(("Bar levels", f"{len(self['bar_low_db'])} bars"))
 
         tonal: list[tuple[str, str]] = []
         if "key" in self:

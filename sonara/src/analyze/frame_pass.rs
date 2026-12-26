@@ -9,6 +9,7 @@ use super::config::AnalysisConfig;
 use super::pipeline::{HOP_LENGTH, N_BINS, N_FFT, N_MELS, PARALLEL_THRESHOLD};
 use super::tables::AnalysisTables;
 use crate::core::fft;
+use crate::feature::bar_levels::{band_bins, frame_band_power};
 use crate::feature::chroma::frame_chroma;
 use crate::feature::contrast::{frame_contrast, N_CONTRAST_BANDS};
 use crate::feature::frame_basics::{
@@ -46,8 +47,11 @@ struct FrameResult {
     texture_norm: Option<Vec<Float>>,
     /// Tuning vote `[re, im, wsum]`; zeros when unwanted.
     tuning: [f64; 3],
-    /// `(|X|, its median over frequency)` for `hpss`; `None` when unwanted.
+    /// `(|X|, its median over frequency)` for `hpss` and `bar_levels`; `None` when
+    /// unwanted.
     hpss: Option<(Vec<Float>, Vec<Float>)>,
+    /// Σ|X|² of the low, mid and high band for `bar_levels`; zeros when unwanted.
+    band_power: [f64; 3],
 }
 
 /// What the frame pass hands to the track-level part of the analysis: the per-frame series,
@@ -75,6 +79,10 @@ pub(crate) struct FramePass {
     pub(crate) tuning_frames: usize,
     pub(crate) dissonance_acc: Float,
     pub(crate) hpss_percussive_ratio: Option<Float>,
+    /// Per frame, Σ|X|² of the low, mid and high band; empty without `bar_levels`.
+    pub(crate) band_power: Vec<[f64; 3]>,
+    /// Per frame, Σp² of the percussive part; empty without `bar_levels`.
+    pub(crate) percussive_power: Vec<f64>,
 }
 
 /// The frame pass: one FFT per frame, the per-frame values of every requested feature, and
@@ -157,11 +165,17 @@ pub(crate) fn frame_pass(
     let mut tuning_frames = 0_usize;
 
     // Opt-in and not gated on `extended`: it reads the magnitude column.
-    let wants_hpss = config.wants("hpss");
+    // `bar_levels` reads the percussive energy per frame of the same separation.
+    let wants_bar_levels = config.wants("bar_levels");
+    let wants_hpss = config.wants("hpss") || wants_bar_levels;
     let (hpss_frames, hpss_bins) = hpss_kernel(sr, n_fft, hop_length);
     let mut hpss_stream = wants_hpss.then(|| HpssStream::new(n_bins, n_frames, hpss_frames));
 
     let freqs_raw = tables.freqs.as_slice().unwrap();
+
+    let bands = band_bins(freqs_raw);
+    let mut band_power = Vec::new();
+    let mut percussive_power = Vec::new();
 
     let compute_frame = |t: usize| -> FrameResult {
         let start = t * hop_length;
@@ -216,6 +230,12 @@ pub(crate) fn frame_pass(
 
         let tuning = if wants_tuning {
             tuning_frame(&mag_col, sr, n_fft)
+        } else {
+            [0.0; 3]
+        };
+
+        let band_power = if wants_bar_levels {
+            frame_band_power(&power_col, &bands)
         } else {
             [0.0; 3]
         };
@@ -295,6 +315,7 @@ pub(crate) fn frame_pass(
                 let percussive = hpss_median(&mag_col, hpss_bins);
                 (mag_col, percussive)
             }),
+            band_power,
         }
     };
 
@@ -348,6 +369,9 @@ pub(crate) fn frame_pass(
             for (sum, v) in tuning_sum.iter_mut().zip(fr.tuning) {
                 *sum += v;
             }
+            if wants_bar_levels {
+                band_power.push(fr.band_power);
+            }
             for (m, val) in fr.mel_col.into_iter().enumerate() {
                 mel_spec[(m, t)] = val;
             }
@@ -372,7 +396,10 @@ pub(crate) fn frame_pass(
         // until its window is complete, across chunks and at the track's end.
         if let Some(stream) = hpss_stream.as_mut() {
             let columns = frame_results.iter_mut().filter_map(|f| f.hpss.take());
-            stream.push(columns, n_frames >= PARALLEL_THRESHOLD);
+            let sums = stream.push(columns, n_frames >= PARALLEL_THRESHOLD);
+            if wants_bar_levels {
+                percussive_power.extend(sums.into_iter().map(|(_, p)| p));
+            }
         }
         // Flux pairs each frame with its predecessor (the previous chunk's last
         // frame for the first one); computed in parallel, summed in frame order.
@@ -403,7 +430,9 @@ pub(crate) fn frame_pass(
         scatter_results(base, frame_results, fluxes);
         base = end;
     }
-    let hpss_percussive_ratio = hpss_stream.map(|stream| stream.ratio());
+    let hpss_percussive_ratio = hpss_stream
+        .filter(|_| config.wants("hpss"))
+        .map(|stream| stream.ratio());
 
     FramePass {
         n_frames,
@@ -428,5 +457,7 @@ pub(crate) fn frame_pass(
         tuning_frames,
         dissonance_acc,
         hpss_percussive_ratio,
+        band_power,
+        percussive_power,
     }
 }

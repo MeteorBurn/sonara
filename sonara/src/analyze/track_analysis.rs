@@ -548,6 +548,26 @@ pub struct TrackAnalysis {
     pub intro_end_sec: Option<Float>,
     /// Where the main part ends for good, in seconds; the duration without an outro.
     pub outro_start_sec: Option<Float>,
+
+    // --- bar levels ---
+    // Opt-in (Full mode or features=["bar_levels"]); all four `None` otherwise and on a
+    // track without downbeats. One value per entry of the `downbeats` that `beatgrid`
+    // reports for the same audio and settings, in the same order: the mean power of the
+    // mono mix from that downbeat to the next, in dB relative to a mean square of 1 (a
+    // full-scale sine reads -3.01), without normalisation to the track. The last bar has
+    // the usual bar length or ends with the audio. The floor is -100 dB; a silent bar
+    // beside a loud one can read above it, because frames reach over the bar line.
+    /// dB, one value per downbeat: the level from 20 Hz to 180 Hz.
+    pub bar_low_db: Option<Vec<Float>>,
+    /// dB, one value per downbeat: the level from 180 Hz to 3000 Hz.
+    pub bar_mid_db: Option<Vec<Float>>,
+    /// dB, one value per downbeat: the level from 3000 Hz to half the analysis rate.
+    pub bar_high_db: Option<Vec<Float>>,
+    /// dB, one value per downbeat: the level over all frequencies of the percussive part
+    /// that `hpss` separates. A level, not a share, and not a drum or kick level: part of
+    /// a kick's low end counts as harmonic, and other short sounds count as percussive.
+    pub bar_percussive_db: Option<Vec<Float>>,
+
     // --- silence ---
     /// Leading silence duration in seconds — audio below the silence threshold
     /// (-60 dBFS relative to full scale) at the very start. Opt-in via

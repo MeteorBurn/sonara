@@ -1,4 +1,5 @@
 pub(crate) mod aggression;
+pub(crate) mod bar_levels;
 pub(crate) mod chroma;
 pub(crate) mod contrast;
 pub(crate) mod frame_basics;

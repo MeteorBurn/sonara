@@ -17,6 +17,7 @@ STANDARD_TESTS = (
     "test_camelot",
     "test_beatgrid",
     "test_structure",
+    "test_bar_levels",
     "test_similarity",
     "test_aggression",
     "test_fingerprint",

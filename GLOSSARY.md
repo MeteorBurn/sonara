@@ -113,6 +113,14 @@ _Avoid_: grid preset
 Four bars that belong together in the music, starting on a downbeat.
 _Avoid_: phrase
 
+**Bar level**:
+The average level of one part of the sound, such as the low band, over one bar.
+_Avoid_: bar energy
+
+**Percussive sound**:
+The short, sharp part of the sound, whatever instrument makes it.
+_Avoid_: drums, kick
+
 **Segment**:
 A stretch of a track between two changes in its sound: Sonara's estimate of a section of the music, with no label such as verse or drop.
 _Avoid_: part (on its own), phrase

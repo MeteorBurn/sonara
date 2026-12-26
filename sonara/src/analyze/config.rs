@@ -108,6 +108,7 @@ pub struct AnalysisConfig {
     /// `beatgrid` (exact beat times, grid offset, downbeats, grid stability),
     /// `hpss` (percussive share of the energy),
     /// `structure` (segments, intro/outro),
+    /// `bar_levels` (level of three bands and of the percussive sound in every bar),
     /// `embedding` (similarity vector; auto-pulls the features it is built from),
     /// `aggression` (harshness and tension components),
     /// `fingerprint` (duplicate-detection fingerprint),

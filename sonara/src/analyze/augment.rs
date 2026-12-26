@@ -349,6 +349,12 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
             out.intro_end_sec = fresh.intro_end_sec;
             out.outro_start_sec = fresh.outro_start_sec;
         }
+        "bar_levels" => {
+            out.bar_low_db = fresh.bar_low_db.clone();
+            out.bar_mid_db = fresh.bar_mid_db.clone();
+            out.bar_high_db = fresh.bar_high_db.clone();
+            out.bar_percussive_db = fresh.bar_percussive_db.clone();
+        }
         "embedding" => {
             out.embedding = fresh.embedding.clone();
             out.embedding_version = fresh.embedding_version;
@@ -918,6 +924,39 @@ mod tests {
         let direct = analyze_file(&path, 22050, &with_grid).unwrap();
         assert_eq!(aug.unwrap().beat_times_sec, direct.beat_times_sec);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn test_augment_adds_bar_levels_from_the_audio_only() {
+        let path = std::env::temp_dir().join(format!(
+            "sonara-augment-bar-levels-{}.wav",
+            std::process::id()
+        ));
+        write_augment_wav(&path);
+        let ranged = AnalysisConfig {
+            bpm_min: Some(70.0),
+            bpm_max: Some(180.0),
+            ..Default::default()
+        };
+        let record = analyze_file(&path, 22050, &ranged).unwrap();
+        let augment = |audio| {
+            augment_analysis(&record, &["bar_levels"], audio, &AnalysisConfig::default())
+        };
+        let error = augment(None).unwrap_err().to_string();
+        assert!(error.contains("pass the audio path"), "{error}");
+
+        let aug = augment(Some(path.as_path())).unwrap();
+        let with_levels = AnalysisConfig {
+            features: Some(HashSet::from(["bar_levels".to_string()])),
+            ..ranged
+        };
+        let direct = analyze_file(&path, 22050, &with_levels).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(direct.bar_low_db.as_ref().is_some_and(|bars| !bars.is_empty()));
+        assert_eq!(aug.bar_low_db, direct.bar_low_db);
+        assert_eq!(aug.bar_mid_db, direct.bar_mid_db);
+        assert_eq!(aug.bar_high_db, direct.bar_high_db);
+        assert_eq!(aug.bar_percussive_db, direct.bar_percussive_db);
     }
 
     #[test]

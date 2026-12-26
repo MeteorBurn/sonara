@@ -334,6 +334,21 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #   intro_end_sec:        float        # main part enters (kick and bass); 0 without an intro
 #   outro_start_sec:      float        # main part ends; the duration without an outro
 
+# --- bar levels --- features=["bar_levels"] (opt-in: full mode or an explicit request)
+# How loud every bar is, on the mono mix at the analysis rate. Each list has one
+# value per entry of the "downbeats" that "beatgrid" reports for the same audio
+# and settings; request "beatgrid" too to get them. A value is the mean power
+# from its downbeat to the next, in dB relative to a mean square of 1 (a
+# full-scale sine reads -3.01), not normalised to the track, never below -100.
+# The last bar has the usual bar length or ends with the audio. All four keys
+# are absent on a track without downbeats.
+#   bar_low_db:        List[float]  — 20 Hz to 180 Hz
+#   bar_mid_db:        List[float]  — 180 Hz to 3000 Hz
+#   bar_high_db:       List[float]  — 3000 Hz to half the analysis rate
+#   bar_percussive_db: List[float]  — the percussive part that "hpss" separates, all
+#                                     frequencies; a level, not a share, and not a
+#                                     drum or kick level
+
 # --- measured on the channels: loudness / native_dynamics / amplitude_envelope ---
 # Loudness, dynamics and the stereo field are measured on the input's own
 # channels at its own sample rate (the file's, or `sr` of analyze_signal), not

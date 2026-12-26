@@ -174,6 +174,8 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     // Reads the onset envelope and the tempo every pass computes.
     feature("rhythm_levels", false, false, false, C, &[]),
     feature("structure", true, true, false, C, &[]),
+    // One value per downbeat, and the downbeats read the chroma of the extended pass.
+    feature("bar_levels", true, true, false, C, &[]),
     feature("embedding", true, true, false, E, EMBEDDING_EVIDENCE),
     // Measured on the input's own channels, like `loudness`.
     feature("aggression", false, true, false, A, &[]),
@@ -357,6 +359,7 @@ mod tests {
             "hpss",
             "rhythm_levels",
             "structure",
+            "bar_levels",
             "embedding",
             "aggression",
             "fingerprint",

@@ -167,6 +167,11 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         ("chroma_delta_mean", &r.chroma_delta_mean),
         ("mel_bands_mean", &r.mel_bands_mean),
         ("mel_bands_std", &r.mel_bands_std),
+        // Bar levels: opt-in, travel with `bar_levels`; absent without downbeats.
+        ("bar_low_db", &r.bar_low_db),
+        ("bar_mid_db", &r.bar_mid_db),
+        ("bar_high_db", &r.bar_high_db),
+        ("bar_percussive_db", &r.bar_percussive_db),
     ] {
         if let Some(v) = value {
             d.set_item(key, v.clone())?;
@@ -795,6 +800,10 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         segments,
         intro_end_sec: opt_field!(cached, "intro_end_sec", f32, "a float"),
         outro_start_sec: opt_field!(cached, "outro_start_sec", f32, "a float"),
+        bar_low_db: opt_field!(cached, "bar_low_db", Vec<f32>, "a list of floats"),
+        bar_mid_db: opt_field!(cached, "bar_mid_db", Vec<f32>, "a list of floats"),
+        bar_high_db: opt_field!(cached, "bar_high_db", Vec<f32>, "a list of floats"),
+        bar_percussive_db: opt_field!(cached, "bar_percussive_db", Vec<f32>, "a list of floats"),
         leading_silence_sec: opt_field!(cached, "leading_silence_sec", f32, "a float"),
         trailing_silence_sec: opt_field!(cached, "trailing_silence_sec", f32, "a float"),
         key_candidates,

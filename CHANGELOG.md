@@ -178,6 +178,9 @@ All notable changes to sonara are documented in this file.
 - `rhythm_levels` (`playlist` and `full`): `rhythm_level_double_ratio`,
   `rhythm_level_one_and_half_ratio`, `rhythm_level_confidence`.
 - `hpss` (`full` mode or by name): `hpss_percussive_ratio`.
+- `bar_levels` (`full` mode or by name): `bar_low_db`, `bar_mid_db`,
+  `bar_high_db`, `bar_percussive_db`, the level of three bands and of the
+  percussive sound in every bar, one value per entry of `downbeats`.
 
 ### Removed
 

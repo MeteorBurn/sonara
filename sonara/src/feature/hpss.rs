@@ -1,4 +1,4 @@
-//! Percussive share of the spectrum by streaming median-filter separation (the `hpss` feature).
+//! Streaming median-filter separation: the percussive share (`hpss`) and energy per frame (`bar_levels`).
 
 use std::collections::VecDeque;
 
@@ -146,9 +146,9 @@ pub(crate) fn hpss_median(x: &[Float], k: usize) -> Vec<Float> {
         .collect()
 }
 
-/// Streaming state of `hpss_percussive_ratio`. The harmonic estimate of a
-/// frame is a median over `kernel` frames centred on it, so a
-/// frame waits here until its look-ahead has arrived or the track has ended;
+/// Streaming state of the separation. The harmonic estimate of a frame is
+/// a median over `kernel` frames centred on it, so a frame
+/// waits here until its look-ahead has arrived or the track has ended;
 /// memory stays at the chunk plus one kernel of columns.
 pub(crate) struct HpssStream {
     /// Frames in the harmonic (time) window, odd.
@@ -186,8 +186,13 @@ impl HpssStream {
     /// Takes the next frames' columns, in frame order, and adds every frame
     /// whose window is complete to the sums. Medians are exact and each
     /// frame's sums are added in frame order, so neither the chunking nor
-    /// `parallel` changes a bit of the result.
-    pub(crate) fn push(&mut self, chunk: impl Iterator<Item = (Vec<Float>, Vec<Float>)>, parallel: bool) {
+    /// `parallel` changes a bit of the result. Returns Σh², Σp² of each frame
+    /// added.
+    pub(crate) fn push(
+        &mut self,
+        chunk: impl Iterator<Item = (Vec<Float>, Vec<Float>)>,
+        parallel: bool,
+    ) -> Vec<(f64, f64)> {
         self.cols.extend(chunk);
         let (k, half) = (self.kernel, self.kernel / 2);
         let reach = half as isize;
@@ -200,7 +205,7 @@ impl HpssStream {
         };
         let (next, count) = (self.next, ready.saturating_sub(self.next));
         if count == 0 {
-            return;
+            return Vec::new();
         }
         let (cols, first, n_frames) = (&self.cols, self.first, self.n_frames);
         // |X| of bin `b` in the frame that time position `i` mirrors to.
@@ -260,7 +265,7 @@ impl HpssStream {
         } else {
             (0..count).map(frame_sums).collect()
         };
-        for (h, p) in sums {
+        for &(h, p) in &sums {
             self.sum_h += h;
             self.sum_p += p;
         }
@@ -272,6 +277,7 @@ impl HpssStream {
             self.cols.pop_front();
             self.first += 1;
         }
+        sums
     }
 
     /// Σp² / (Σh² + Σp²); 0 when the track holds no energy.

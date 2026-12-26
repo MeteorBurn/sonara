@@ -312,11 +312,13 @@ def _roundtrip_optin():
     # 70 s: four_bar_starts needs 8 bars and a segment strength 16.
     rec = sonara.analyze_signal(
         np.tile(_y, 14), sr=SR,
-        features=["bpm", "beats", "chroma", "structure", "beatgrid", "silence",
-                  "key_candidates", "chords", "fingerprint", "embedding"],
+        features=["bpm", "beats", "chroma", "structure", "beatgrid", "bar_levels",
+                  "silence", "key_candidates", "chords", "fingerprint", "embedding"],
     )
     assert rec["four_bar_starts"], "the signal must yield 4-bar blocks"
     assert any(s["strength"] is not None for s in rec["segments"]), rec["segments"]
+    for key in ("bar_low_db", "bar_mid_db", "bar_high_db", "bar_percussive_db"):
+        assert rec[key], key
     aug = sonara.augment_analysis(rec, [])
     assert aug == rec, "opt-in fields (events, fingerprint, embedding) must survive"
 

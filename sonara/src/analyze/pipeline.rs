@@ -16,6 +16,7 @@ use super::tables::analysis_tables;
 use super::track_analysis::{AnalysisProvenance, TrackAnalysis, ANALYSIS_SCHEMA_VERSION};
 use crate::core::spectrum;
 use crate::error::{Result, SonaraError};
+use crate::feature::bar_levels::bar_levels;
 use crate::feature::chroma::chroma_series_mean;
 use crate::feature::contrast::{contrast_mean, contrast_std};
 use crate::feature::frame_stats::{
@@ -142,6 +143,8 @@ pub(crate) fn analyze_signal_inner(
         tuning_frames,
         dissonance_acc,
         hpss_percussive_ratio,
+        band_power,
+        percussive_power,
     } = frame_pass(y_raw, sr, &tables, config, extended, frame_chunk);
 
     // ================================================================
@@ -170,9 +173,11 @@ pub(crate) fn analyze_signal_inner(
         n_fft,
         hop_length,
     );
-    // `structure` cuts on the bars of the grid, so it needs them too.
+    // `structure` cuts on the bars of the grid and `bar_levels` measures them, so both
+    // need them too.
     let wants_grid = config.wants("beatgrid");
-    let wants_bars = wants_grid || config.wants("structure");
+    let wants_bar_levels = config.wants("bar_levels");
+    let wants_bars = wants_grid || wants_bar_levels || config.wants("structure");
     let phrase_mel = wants_bars.then_some(log1p_mel);
     #[cfg(feature = "bench-internals")]
     capture_rhythm_envelopes(&rhythm);
@@ -488,7 +493,7 @@ pub(crate) fn analyze_signal_inner(
     // BEAT GRID: offset, downbeats, stability (opt-in via features)
     // Reuses the beats, the log1p mel power and the chroma of the pass.
     // Runs in Full mode or when requested via features=["beatgrid"]; the bar
-    // starts are also found for `structure`, without entering the result.
+    // starts are also found for `structure` and `bar_levels`, without entering the result.
     // ================================================================
 
     // Three beats a bar where the meter is found to be triple, else four.
@@ -500,12 +505,12 @@ pub(crate) fn analyze_signal_inner(
     // A grid with its own count of four keeps it, unless the meter is triple.
     let bar_numbers = bar_numbers.filter(|_| beats_per_bar == crate::beatgrid::DEFAULT_BEATS_PER_BAR);
 
+    let frames_per_beat = 60.0 * sr as f64 / hop_length as f64 / bpm as f64;
     let bar_starts = phrase_mel.as_ref().map(|log_mel| {
         let chroma = Array2::from_shape_fn((chroma_frames.len(), n_frames), |(r, c)| {
             chroma_frames[r][c]
         });
         // Too few beats for a phrase period: the kick decides.
-        let frames_per_beat = 60.0 * sr as f64 / hop_length as f64 / bpm as f64;
         let tracked = &beats[..n_tracked];
         if let Some(numbers) = &bar_numbers {
             return crate::beatgrid::four_bar_blocks(
@@ -662,7 +667,7 @@ pub(crate) fn analyze_signal_inner(
         _ => None,
     };
     let (downbeats, four_bar_starts) = match bar_starts {
-        Some(mut starts) if wants_grid => {
+        Some(mut starts) if wants_grid || wants_bar_levels => {
             if beats.len() > n_tracked {
                 starts.carry_over(&beats, beats_per_bar);
             }
@@ -673,6 +678,17 @@ pub(crate) fn analyze_signal_inner(
         }
         _ => (None, None),
     };
+
+    // --- bar levels ---
+    // One value per reported downbeat, which itself is returned for `beatgrid` only.
+    let single_bar_frames = beats_per_bar as f64 * frames_per_beat;
+    let [bar_low_db, bar_mid_db, bar_high_db, bar_percussive_db] = downbeats
+        .as_ref()
+        .filter(|_| wants_bar_levels)
+        .and_then(|bars| bar_levels(&band_power, &percussive_power, bars, single_bar_frames))
+        .map_or([None, None, None, None], |levels| levels.map(Some));
+    let downbeats = downbeats.filter(|_| wants_grid);
+    let four_bar_starts = four_bar_starts.filter(|_| wants_grid);
 
     // ================================================================
     // OPT-IN FEATURES (computed by Full mode or an explicit `features=[...]`
@@ -820,6 +836,11 @@ pub(crate) fn analyze_signal_inner(
         segments: structure.as_ref().map(|s| s.segments.clone()),
         intro_end_sec: structure.as_ref().map(|s| s.intro_end_sec),
         outro_start_sec: structure.as_ref().map(|s| s.outro_start_sec),
+        // --- bar levels ---
+        bar_low_db,
+        bar_mid_db,
+        bar_high_db,
+        bar_percussive_db,
         // --- silence ---
         leading_silence_sec,
         trailing_silence_sec,
