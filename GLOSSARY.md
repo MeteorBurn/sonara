@@ -25,6 +25,10 @@ _Avoid_: descriptor (for the name in a request), field
 A feature measured in every track analysis, whatever was requested.
 _Avoid_: required feature, default feature
 
+**Opt-in feature**:
+A feature left out of the compact and playlist modes; only the full mode or an explicit request brings it.
+_Avoid_: full-only feature, extended feature
+
 **Mode**:
 A ready-made choice of features. An explicit list of features replaces it.
 _Avoid_: preset, level
@@ -55,8 +59,16 @@ _Avoid_: metadata, tags
 To add missing features to a stored record without repeating the whole analysis.
 _Avoid_: update, migrate
 
+**Confidence**:
+How far a measured value can be trusted. It is not the probability that the value is right.
+_Avoid_: probability, accuracy
+
+**Absent value**:
+A field with no value because its feature was not requested or the property is undefined on the track.
+_Avoid_: abstention, undecidable value
+
 **Abstention**:
-A measurement that ran but could not decide: the value is empty and its confidence is kept.
+A measurement that ran but could not decide: the record says so instead of giving a value, and the confidence is kept.
 _Avoid_: failure, error
 
 **Stand-in value**:
@@ -73,13 +85,25 @@ _Avoid_: metrical level, octave
 The limits into which the reported tempo is doubled or halved after it is measured.
 _Avoid_: fold range, BPM range
 
+**Beat grid**:
+The positions of a track's beats and of the bars they form.
+_Avoid_: beat map
+
 **Grid mode**:
 The choice of the algorithm that places the beats and gives the tempo.
 _Avoid_: grid preset
 
+**Four-bar block**:
+Four bars that belong together in the music, starting on a downbeat.
+_Avoid_: phrase
+
 **Segment**:
 A stretch of a track between two changes in its sound: Sonara's estimate of a section of the music, with no label such as verse or drop.
-_Avoid_: part, phrase
+_Avoid_: part (on its own), phrase
+
+**Main part**:
+The stretch of a track between its intro and its outro, with kick and bass in full.
+_Avoid_: body, drop
 
 ### Comparing tracks
 

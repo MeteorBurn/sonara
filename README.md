@@ -50,8 +50,8 @@ Or name exactly what you need:
 
 ```python
 track = sonara.analyze_file("track.wav", features=["key", "beatgrid", "structure"])
-for section in track["segments"]:
-    print(section["start_sec"], section["end_sec"])
+for segment in track["segments"]:
+    print(segment["start_sec"], segment["end_sec"])
 ```
 
 Analyze many files in parallel. A damaged file becomes a failed entry and does not stop the rest:
@@ -77,8 +77,8 @@ print(sonara.fingerprint_match(a, b))  # near 1 for copies of one recording
 
 - **Tempo** can be read at half or double speed. If you know the octave you want, pass `bpm_min` and
   `bpm_max`.
-- **An undecidable value** is either `None` or a documented stand-in value. A silent track, for example, reads
-  120 BPM.
+- **A value that is undecidable or undefined** is either missing, `None` or a documented stand-in value. A
+  silent track, for example, reads 120 BPM.
 - **Stored records** carry the version of the analysis that made them. Compare it before you mix old and
   new results.
 - **Descriptors measure sound, not opinion.** There is no genre, mood or danceability.

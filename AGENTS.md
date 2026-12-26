@@ -26,7 +26,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Every formula and parameter needs a source:** a standard, the method's literature or an established implementation. Never fit a method, constant or code path to the owner's tracks or to a verification dataset. Data may confirm a choice, never produce it. For each parameter report its source, the data that picked it and the data that only confirmed it. Report a shortfall; never tune it away.
 - **Exception, a derived formula:** a formula derived from a trained model is allowed when no published formula exists, it is a short readable formula with fixed constants, it was derived on varied music and not only on the owner's library, it passed a bar written down beforehand on human ratings and on tracks unseen during derivation, the model's license permits it, and the field's description names its origin. If it fails any of these, the property stays with the model, outside Sonara.
 - **Removed descriptors** are listed in `sonara/src/analyze/registry.rs` under "Removed, waiting for a verified formula". One returns only with a verified formula or the owner's own labels. Do not leave always-`None` fields for them.
-- **`None` means the measurement was undecidable** on this track. On abstention keep the confidence and store `None`.
+- **`None` next to a confidence means the measurement was undecidable** on this track: on abstention keep the confidence and store `None`. `None` without a confidence means the feature was not requested or the property is undefined on the track.
 - **Synthetic signals show only that code works.** They never show that DSP is right, and a result on them is no reason to change an algorithm. Correctness and every change of a value are judged on real tracks, toolbox functions included. Loudness against the signals its standard defines is the one exception.
 - **BPM, key and chords:** a change needs before/after numbers on real tracks (`check_tracks.py`), not on GiantSteps or RWC. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
 - **New descriptor:** follow `docs/agents/descriptor-workflow.md` *(local)*.
@@ -48,7 +48,7 @@ There is no user documentation yet: it is being rewritten from scratch. Create p
 
 English only. It describes the library as it is now, without history or plans, and changes together with the behavior it describes. Each kind of fact has one main page; the others link to it.
 
-Take every statement from the code and run the Python examples you change. Headings are link targets: search for links before renaming one. No speed or accuracy figures without a source in git, no local paths, no names of projects that use Sonara, no advice on which grid preset suits which music.
+Take every statement from the code and run the Python examples you change. Headings are link targets: search for links before renaming one. No speed or accuracy figures without a source in git, no local paths, no names of projects that use Sonara, no advice on which grid mode suits which music.
 
 For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 
