@@ -44,7 +44,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 
 ### User documentation
 
-There is no user documentation yet: it is being rewritten from scratch. Create pages only when the owner asks for them.
+The user documentation is in `docs/agents/user/` *(local)*, entry point `README.md`. It covers the Python package. Add pages only when the owner asks for them.
 
 English only. It describes the library as it is now, without history or plans, and changes together with the behavior it describes. Each kind of fact has one main page; the others link to it.
 

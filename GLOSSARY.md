@@ -37,6 +37,18 @@ _Avoid_: preset, level
 The sample rate at which the mono mix of a track is analyzed; it can differ from the file's own rate.
 _Avoid_: sample rate (without saying which)
 
+**Mono mix**:
+The average of all channels of a track, on which most of track analysis runs.
+_Avoid_: mono signal, downmix
+
+**Original channels**:
+The channels of the input at its own sample rate, before the mono mix; loudness, dynamics and stereo width are measured on them.
+_Avoid_: native signal, raw audio
+
+**Frame**:
+One step of track analysis in time; beats and onsets are given as frame numbers.
+_Avoid_: window, block
+
 ### What analysis gives
 
 **Record**:
@@ -81,6 +93,10 @@ _Avoid_: fallback (for a value), placeholder, default
 Which of the pulses in the music is counted as the beat, as with 87 or 174 BPM for the same track.
 _Avoid_: metrical level, octave
 
+**Tempo candidate**:
+One of the strongest tempos found in a track before one is chosen.
+_Avoid_: alternative BPM
+
 **Tempo range**:
 The limits into which the reported tempo is doubled or halved after it is measured.
 _Avoid_: fold range, BPM range
@@ -100,6 +116,10 @@ _Avoid_: phrase
 **Segment**:
 A stretch of a track between two changes in its sound: Sonara's estimate of a section of the music, with no label such as verse or drop.
 _Avoid_: part (on its own), phrase
+
+**Strength**:
+How large the change of sound at the start of a segment is, relative to the largest change in the same track.
+_Avoid_: confidence, novelty
 
 **Main part**:
 The stretch of a track between its intro and its outro, with kick and bass in full.
