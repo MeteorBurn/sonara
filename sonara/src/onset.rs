@@ -43,6 +43,11 @@ fn mel_bins_below(sr: u32, n_mels: usize, max_hz: Float) -> usize {
         .unwrap_or(n_mels)
 }
 
+/// Number of leading mel bins read by the beat envelope (below [`BEAT_ENVELOPE_MAX_HZ`]).
+pub(crate) fn beat_envelope_mel_bins(sr: u32, n_mels: usize) -> usize {
+    mel_bins_below(sr, n_mels, BEAT_ENVELOPE_MAX_HZ).max(1)
+}
+
 /// Upper frequency of the low (kick) rhythm envelope.
 const LOW_ENVELOPE_MAX_HZ: Float = 200.0;
 
@@ -80,7 +85,7 @@ impl RhythmEnvelopes {
 /// positive lag-1 difference of every mel bin, averaged over the bins of each
 /// role and left-padded with [`onset_envelope_pad_frames`] zeros. The onset,
 /// low and mid envelopes read the dB copy `s_db`; the beat envelope reads
-/// `s_log1p`, `ln(1 + P)` of the same mel power. One loop feeds all four.
+/// `s_log1p`, `ln(1 + P)` of the leading `>= n_beat_mels` mel bins.
 pub(crate) fn rhythm_envelopes_from_log_mel(
     s_db: ArrayView2<Float>,
     s_log1p: ArrayView2<Float>,
@@ -90,10 +95,13 @@ pub(crate) fn rhythm_envelopes_from_log_mel(
 ) -> RhythmEnvelopes {
     let lag = 1usize;
     let (n_mels, n_frames) = s_db.dim();
-    assert_eq!(s_log1p.dim(), s_db.dim(), "log1p and dB mel shapes differ");
-    let n_beat_mels = mel_bins_below(sr, n_mels, BEAT_ENVELOPE_MAX_HZ).max(1);
+    let n_beat_mels = beat_envelope_mel_bins(sr, n_mels);
     let n_low_mels = mel_bins_below(sr, n_mels, LOW_ENVELOPE_MAX_HZ).max(1);
     let n_mid_end = mel_bins_below(sr, n_mels, MID_ENVELOPE_MAX_HZ).max(n_low_mels + 1);
+    assert!(
+        s_log1p.nrows() >= n_beat_mels && s_log1p.ncols() == n_frames,
+        "log1p mel shape incompatible with dB mel"
+    );
 
     let out_frames = n_frames.saturating_sub(lag);
     let pad_left = onset_envelope_pad_frames(lag, n_fft, hop_length);
@@ -103,25 +111,107 @@ pub(crate) fn rhythm_envelopes_from_log_mel(
         low: Array1::zeros(out_frames + pad_left),
         mid: Array1::zeros(out_frames + pad_left),
     };
-    for t in 0..out_frames {
-        let (mut sum, mut beat_sum, mut low_sum, mut mid_sum) = (0.0, 0.0, 0.0, 0.0);
+    if out_frames == 0 {
+        return envelopes;
+    }
+
+    // Iterate mel bins in the outer loop (row-major sequential reads) and tile
+    // frames in chunks of 256 so each frame still accumulates bins in exact
+    // `m = 0..n_mels` order while keeping the accumulator rows in L1 cache.
+    const FRAME_TILE: usize = 256;
+    let onset_out = &mut envelopes.onset.as_slice_mut().unwrap()[pad_left..];
+    let beat_out = &mut envelopes.beat.as_slice_mut().unwrap()[pad_left..];
+    let low_out = &mut envelopes.low.as_slice_mut().unwrap()[pad_left..];
+    let mid_out = &mut envelopes.mid.as_slice_mut().unwrap()[pad_left..];
+
+    let inv_mels = n_mels as Float;
+    let inv_beat = n_beat_mels as Float;
+    let inv_low = n_low_mels as Float;
+    let inv_mid = (n_mid_end - n_low_mels) as Float;
+
+    let mut t0 = 0;
+    while t0 < out_frames {
+        let len = (out_frames - t0).min(FRAME_TILE);
+        let t1 = t0 + len;
+        let onset_tile = &mut onset_out[t0..t1];
+        let beat_tile = &mut beat_out[t0..t1];
+        let low_tile = &mut low_out[t0..t1];
+        let mid_tile = &mut mid_out[t0..t1];
+
         for m in 0..n_mels {
-            let flux = (s_db[(m, t + lag)] - s_db[(m, t)]).max(0.0);
-            sum += flux;
+            let db_row = s_db.row(m);
+            if let Some(row) = db_row.as_slice() {
+                let cur = &row[t0..t1];
+                let nxt = &row[t0 + lag..t1 + lag];
+                if m < n_low_mels {
+                    for (((o, l), &a), &b) in onset_tile
+                        .iter_mut()
+                        .zip(low_tile.iter_mut())
+                        .zip(cur)
+                        .zip(nxt)
+                    {
+                        let flux = (b - a).max(0.0);
+                        *o += flux;
+                        *l += flux;
+                    }
+                } else if m < n_mid_end {
+                    for (((o, md), &a), &b) in onset_tile
+                        .iter_mut()
+                        .zip(mid_tile.iter_mut())
+                        .zip(cur)
+                        .zip(nxt)
+                    {
+                        let flux = (b - a).max(0.0);
+                        *o += flux;
+                        *md += flux;
+                    }
+                } else {
+                    for ((o, &a), &b) in onset_tile.iter_mut().zip(cur).zip(nxt) {
+                        *o += (b - a).max(0.0);
+                    }
+                }
+            } else {
+                for dt in 0..len {
+                    let flux = (db_row[t0 + dt + lag] - db_row[t0 + dt]).max(0.0);
+                    onset_tile[dt] += flux;
+                    if m < n_low_mels {
+                        low_tile[dt] += flux;
+                    } else if m < n_mid_end {
+                        mid_tile[dt] += flux;
+                    }
+                }
+            }
+
             if m < n_beat_mels {
                 // ln(1 + P) flux as madmom's LogarithmicSpectrogram (Böck et al. 2012, 4.1).
-                beat_sum += (s_log1p[(m, t + lag)] - s_log1p[(m, t)]).max(0.0);
-            }
-            if m < n_low_mels {
-                low_sum += flux;
-            } else if m < n_mid_end {
-                mid_sum += flux;
+                let log_row = s_log1p.row(m);
+                if let Some(row) = log_row.as_slice() {
+                    let cur = &row[t0..t1];
+                    let nxt = &row[t0 + lag..t1 + lag];
+                    for ((bt, &a), &b) in beat_tile.iter_mut().zip(cur).zip(nxt) {
+                        *bt += (b - a).max(0.0);
+                    }
+                } else {
+                    for dt in 0..len {
+                        beat_tile[dt] += (log_row[t0 + dt + lag] - log_row[t0 + dt]).max(0.0);
+                    }
+                }
             }
         }
-        envelopes.onset[pad_left + t] = sum / n_mels as Float;
-        envelopes.beat[pad_left + t] = beat_sum / n_beat_mels as Float;
-        envelopes.low[pad_left + t] = low_sum / n_low_mels as Float;
-        envelopes.mid[pad_left + t] = mid_sum / (n_mid_end - n_low_mels) as Float;
+
+        for v in onset_tile.iter_mut() {
+            *v /= inv_mels;
+        }
+        for v in beat_tile.iter_mut() {
+            *v /= inv_beat;
+        }
+        for v in low_tile.iter_mut() {
+            *v /= inv_low;
+        }
+        for v in mid_tile.iter_mut() {
+            *v /= inv_mid;
+        }
+        t0 = t1;
     }
     envelopes
 }

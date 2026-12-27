@@ -14,8 +14,45 @@ pub(crate) fn frame_zero_crossing_rates(
     hop_length: usize,
     n_frames: usize,
 ) -> Vec<Float> {
-    // Counted per frame (each sample read frame_length / hop_length times):
-    // no signal-length buffer next to the already padded signal.
+    if n_frames == 0 {
+        return Vec::new();
+    }
+    // Common case (e.g. frame_length = 2048, hop_length = 512 -> 4 blocks/frame):
+    // count intra-block and boundary crossings in a single linear pass over `padded`
+    // (4x fewer memory reads, exact integer arithmetic).
+    if hop_length > 0 && frame_length > 0 && frame_length.is_multiple_of(hop_length) {
+        let blocks_per_frame = frame_length / hop_length;
+        let n_blocks = n_frames + blocks_per_frame - 1;
+        let mut block_zc = Vec::with_capacity(n_blocks);
+        let mut boundary_zc = Vec::with_capacity(n_blocks.saturating_sub(1));
+        for b in 0..n_blocks {
+            let start = b * hop_length;
+            let slice = &padded[start..start + hop_length];
+            let mut count = 0_usize;
+            for pair in slice.windows(2) {
+                count += usize::from((pair[0] > 0.0) != (pair[1] > 0.0));
+            }
+            block_zc.push(count);
+            if b + 1 < n_blocks {
+                let a = slice[hop_length - 1];
+                let c = padded[start + hop_length];
+                boundary_zc.push(usize::from((a > 0.0) != (c > 0.0)));
+            }
+        }
+        let inv_frame = frame_length as Float;
+        return (0..n_frames)
+            .map(|t| {
+                let mut crossings = 0_usize;
+                for k in 0..blocks_per_frame {
+                    crossings += block_zc[t + k];
+                }
+                for k in 0..blocks_per_frame - 1 {
+                    crossings += boundary_zc[t + k];
+                }
+                crossings as Float / inv_frame
+            })
+            .collect();
+    }
     (0..n_frames)
         .map(|t| {
             let start = t * hop_length;

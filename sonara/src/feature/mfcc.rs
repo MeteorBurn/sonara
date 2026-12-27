@@ -30,23 +30,49 @@ pub(crate) fn mfcc_series_mean(
     dct_matrix: &Array2<Float>,
     s_db: &Array2<Float>,
 ) -> (Vec<Vec<Float>>, Vec<Float>) {
-    // dct_matrix is (N_MFCC, n_mels), s_db is (n_mels, n_frames)
-    // Compute MFCC mean = mean over frames of (dct_matrix @ s_db[:, t])
+    // dct_matrix is (N_MFCC, n_mels), s_db is (n_mels, n_frames).
+    // Tile 64 frames at a time into a small column-major L1 buffer so each
+    // DCT dot product reads contiguous mel columns in exact `m = 0..n_mels` order
+    // and accumulates `mfcc_avg` in exact `t = 0..n_frames` order.
+    const FRAME_TILE: usize = 64;
     let mut mfcc_avg = vec![0.0_f32; N_MFCC];
     let mut mfcc_frames: Vec<Vec<Float>> = (0..N_MFCC)
         .map(|_| Vec::with_capacity(n_frames))
         .collect();
-    let dct_raw = dct_matrix.as_slice().unwrap();
-    for t in 0..n_frames {
-        for k in 0..N_MFCC {
-            let mut sum = 0.0_f32;
-            let row_start = k * n_mels;
+    let dct_raw = dct_matrix.as_slice().expect("dct_matrix is contiguous");
+    let s_db_raw = s_db.as_slice();
+    let mut col_buf = vec![0.0_f32; FRAME_TILE * n_mels];
+
+    let mut t0 = 0;
+    while t0 < n_frames {
+        let tile_len = (n_frames - t0).min(FRAME_TILE);
+        if let Some(raw) = s_db_raw {
             for m in 0..n_mels {
-                sum += dct_raw[row_start + m] * s_db[(m, t)];
+                let row = &raw[m * n_frames + t0..m * n_frames + t0 + tile_len];
+                for (dt, &v) in row.iter().enumerate() {
+                    col_buf[dt * n_mels + m] = v;
+                }
             }
-            mfcc_avg[k] += sum;
-            mfcc_frames[k].push(sum);
+        } else {
+            for m in 0..n_mels {
+                for dt in 0..tile_len {
+                    col_buf[dt * n_mels + m] = s_db[(m, t0 + dt)];
+                }
+            }
         }
+        for dt in 0..tile_len {
+            let col = &col_buf[dt * n_mels..(dt + 1) * n_mels];
+            for k in 0..N_MFCC {
+                let dct_row = &dct_raw[k * n_mels..(k + 1) * n_mels];
+                let mut sum = 0.0_f32;
+                for (&w, &v) in dct_row.iter().zip(col) {
+                    sum += w * v;
+                }
+                mfcc_avg[k] += sum;
+                mfcc_frames[k].push(sum);
+            }
+        }
+        t0 += tile_len;
     }
     for v in mfcc_avg.iter_mut() {
         *v /= n_frames.max(1) as Float;

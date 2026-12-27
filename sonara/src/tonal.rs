@@ -479,6 +479,16 @@ pub fn chord_descriptors(chords: &[String], duration_sec: Float) -> ChordDescrip
 /// Two equal tones reach 0.5 at most; dense clusters and noise exceed 1. 0 for fewer than
 /// two peaks. The two lists must have the same length.
 pub fn dissonance_from_peaks(peaks_freq: &[Float], peaks_mag: &[Float]) -> Float {
+    let mut reach = Vec::with_capacity(peaks_freq.len());
+    dissonance_from_peaks_with_scratch(peaks_freq, peaks_mag, &mut reach)
+}
+
+/// [`dissonance_from_peaks`] reusing `reach` as scratch across frames.
+pub(crate) fn dissonance_from_peaks_with_scratch(
+    peaks_freq: &[Float],
+    peaks_mag: &[Float],
+    reach: &mut Vec<Float>,
+) -> Float {
     let n = peaks_freq.len();
     let energy: Float = peaks_mag.iter().map(|m| m * m).sum();
     if energy <= 0.0 {
@@ -486,10 +496,12 @@ pub fn dissonance_from_peaks(peaks_freq: &[Float], peaks_mag: &[Float]) -> Float
     }
 
     // The mean frequency of a pair is at most its higher one, so its reach is too.
-    let reach: Vec<Float> = peaks_freq
-        .iter()
-        .map(|&f| CBW_CUTOFF * critical_bandwidth(f))
-        .collect();
+    reach.clear();
+    reach.extend(
+        peaks_freq
+            .iter()
+            .map(|&f| CBW_CUTOFF * critical_bandwidth(f)),
+    );
     let mut pair_sum = 0.0_f32;
     for i in 0..n {
         for j in (i + 1)..n {
@@ -752,15 +764,27 @@ pub(crate) fn chords_from_fused_hpcp(
 }
 
 /// Spectral peak detection with parabolic interpolation, as the frame pass runs it.
+/// Scratch buffers reused across frames by [`fused_spectral_peaks_into`].
+#[derive(Default)]
+pub(crate) struct FusedPeakScratch {
+    pub(crate) all_freq: Vec<Float>,
+    pub(crate) all_mag: Vec<Float>,
+    pub(crate) indices: Vec<usize>,
+    pub(crate) peaks_freq: Vec<Float>,
+    pub(crate) peaks_mag: Vec<Float>,
+}
+
 /// Collect ALL peaks, then keep top MAX_PEAKS by magnitude
-/// (matches standalone tonal::detect_spectral_peaks behavior).
-pub(crate) fn fused_spectral_peaks(
+/// (matches standalone tonal::detect_spectral_peaks behavior), writing into
+/// `scratch.peaks_freq` and `scratch.peaks_mag`.
+pub(crate) fn fused_spectral_peaks_into(
     mag_col: &[Float],
     freqs_raw: &[Float],
     n_bins: usize,
-) -> (Vec<Float>, Vec<Float>, usize) {
-    let mut all_peaks_freq = Vec::new();
-    let mut all_peaks_mag = Vec::new();
+    scratch: &mut FusedPeakScratch,
+) -> usize {
+    scratch.all_freq.clear();
+    scratch.all_mag.clear();
 
     for i in 1..n_bins - 1 {
         if mag_col[i] <= mag_col[i - 1] || mag_col[i] <= mag_col[i + 1] {
@@ -790,19 +814,27 @@ pub(crate) fn fused_spectral_peaks(
             (freqs_raw[i], beta)
         };
 
-        all_peaks_freq.push(freq);
-        all_peaks_mag.push(mag);
+        scratch.all_freq.push(freq);
+        scratch.all_mag.push(mag);
     }
 
     // Sort by magnitude descending, keep top MAX_PEAKS
-    let mut indices: Vec<usize> = (0..all_peaks_freq.len()).collect();
-    indices.sort_unstable_by(|&a, &b| all_peaks_mag[b].total_cmp(&all_peaks_mag[a]));
-    indices.truncate(MAX_PEAKS);
-    let n_peaks = indices.len();
+    scratch.indices.clear();
+    scratch.indices.extend(0..scratch.all_freq.len());
+    let all_mag = &scratch.all_mag;
+    scratch
+        .indices
+        .sort_unstable_by(|&a, &b| all_mag[b].total_cmp(&all_mag[a]));
+    scratch.indices.truncate(MAX_PEAKS);
+    let n_peaks = scratch.indices.len();
 
-    let peaks_freq: Vec<Float> = indices.iter().map(|&i| all_peaks_freq[i]).collect();
-    let peaks_mag: Vec<Float> = indices.iter().map(|&i| all_peaks_mag[i]).collect();
-    (peaks_freq, peaks_mag, n_peaks)
+    scratch.peaks_freq.clear();
+    scratch.peaks_mag.clear();
+    for &i in &scratch.indices {
+        scratch.peaks_freq.push(scratch.all_freq[i]);
+        scratch.peaks_mag.push(scratch.all_mag[i]);
+    }
+    n_peaks
 }
 
 /// HPCP of one frame from its peaks, added to `hpcp_col`.

@@ -7,6 +7,8 @@
 //! `detect_time_signature` is a different, metrogram-based method that the analysis does not
 //! call.
 
+use std::sync::{Arc, RwLock};
+
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use num_complex::Complex;
 use rayon::prelude::*;
@@ -464,6 +466,30 @@ const METER_SIGNIFICANCE_Z: f64 = 1.96;
 /// beat never do, and a beat is skipped when its segment is silent, holds
 /// fewer than two frames or has no frame within 60 ms), or when `M` is not
 /// finite.
+type MeterFftPlan = Arc<dyn realfft::RealToComplex<f64>>;
+
+fn meter_fft_plan(frame: usize) -> MeterFftPlan {
+    static CACHE: RwLock<Vec<(usize, MeterFftPlan)>> = RwLock::new(Vec::new());
+    if let Some(plan) = CACHE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(n, _)| *n == frame)
+        .map(|(_, p)| Arc::clone(p))
+    {
+        return plan;
+    }
+    let plan = realfft::RealFftPlanner::<f64>::new().plan_fft_forward(frame);
+    let mut guard = CACHE.write().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, existing)) = guard.iter().find(|(n, _)| *n == frame) {
+        return Arc::clone(existing);
+    }
+    if guard.len() < 16 {
+        guard.push((frame, Arc::clone(&plan)));
+    }
+    plan
+}
+
 pub fn meter_from_beats(
     y: ArrayView1<Float>,
     sr: u32,
@@ -488,7 +514,7 @@ pub fn meter_from_beats(
         .filter(|&bin| METER_LOW_BAND_HZ.contains(&(bin as f64 * sr / frame as f64)))
         .collect();
     // f64 like the reference; `core::fft` is single precision.
-    let fft = realfft::RealFftPlanner::<f64>::new().plan_fft_forward(frame);
+    let fft = meter_fft_plan(frame);
     let centres: Vec<f64> = (0..n_frames)
         .map(|k| ((k * hop) as f64 + frame as f64 / 2.0) / sr)
         .collect();
@@ -503,6 +529,7 @@ pub fn meter_from_beats(
         needs_spectrum[onset_frames(w[1])].fill(true);
     }
 
+    let y_slice = y.as_slice();
     // Per frame: energy, spectral flatness, low-band energy. Every sum lies
     // inside one frame and the frames keep their order, so the values do not
     // depend on the threads.
@@ -515,13 +542,36 @@ pub fn meter_from_beats(
             |(windowed, spectrum, scratch), (k, &needs_spectrum)| {
                 let start = k * hop;
                 let mut sum_sq = 0.0;
-                for (i, slot) in windowed.iter_mut().enumerate() {
-                    let x = y[start + i] as f64;
-                    sum_sq += x * x;
-                    *slot = x * window[i];
-                }
                 if !needs_spectrum {
+                    if let Some(ys) = y_slice {
+                        for &v in &ys[start..start + frame] {
+                            let x = v as f64;
+                            sum_sq += x * x;
+                        }
+                    } else {
+                        for i in 0..frame {
+                            let x = y[start + i] as f64;
+                            sum_sq += x * x;
+                        }
+                    }
                     return Some((sum_sq, 0.0, 0.0));
+                }
+                if let Some(ys) = y_slice {
+                    for ((slot, &v), &w) in windowed
+                        .iter_mut()
+                        .zip(&ys[start..start + frame])
+                        .zip(&window)
+                    {
+                        let x = v as f64;
+                        sum_sq += x * x;
+                        *slot = x * w;
+                    }
+                } else {
+                    for (i, slot) in windowed.iter_mut().enumerate() {
+                        let x = y[start + i] as f64;
+                        sum_sq += x * x;
+                        *slot = x * window[i];
+                    }
                 }
                 // Fails only on a wrong buffer length, and the plan made these buffers.
                 fft.process_with_scratch(windowed, spectrum, scratch).ok()?;

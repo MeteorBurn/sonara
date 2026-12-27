@@ -87,7 +87,10 @@
 //! bytes in a standard base64 string (hand-rolled, no dependencies) for the
 //! Python `fingerprint` dict field. [`FINGERPRINT_VERSION`] tags the format.
 
+use std::sync::{Arc, OnceLock};
+
 use ndarray::ArrayView1;
+use realfft::RealToComplex;
 
 use crate::core::{audio, fft};
 use crate::types::Float;
@@ -129,6 +132,30 @@ const MAX_OFFSET_FRAMES: isize = 24;
 // Fingerprint computation
 // ============================================================
 
+struct FingerprintTables {
+    window: [Float; N_FFT],
+    bands: [(usize, usize); N_BANDS],
+    fft_plan: Arc<dyn RealToComplex<Float>>,
+}
+
+fn fingerprint_tables() -> &'static FingerprintTables {
+    static TABLES: OnceLock<FingerprintTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let window: [Float; N_FFT] = std::array::from_fn(|i| {
+            0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as Float / (N_FFT as Float - 1.0)).cos()
+        });
+        let bands_vec = band_bin_ranges();
+        let bands: [(usize, usize); N_BANDS] =
+            bands_vec.try_into().expect("band_bin_ranges has N_BANDS entries");
+        let fft_plan = fft::plan_forward(N_FFT);
+        FingerprintTables {
+            window,
+            bands,
+            fft_plan,
+        }
+    })
+}
+
 /// Compute the raw sub-fingerprint sequence for a mono signal.
 ///
 /// `y` is a mono time series at sample rate `sr`; it is resampled internally to
@@ -154,21 +181,26 @@ pub fn compute(y: ArrayView1<Float>, sr: u32) -> Vec<u32> {
         return Vec::new();
     }
     let samples = ys.as_slice().expect("contiguous");
+    let tables = fingerprint_tables();
 
-    // --- Precompute Hann window and band bin ranges ---
-    let window: Vec<Float> = (0..N_FFT)
-        .map(|i| {
-            0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as Float / (N_FFT as Float - 1.0)).cos()
-        })
-        .collect();
-    let bands = band_bin_ranges();
-
-    // --- Per-frame log band energies (parallel over frames) ---
+    // --- Per-frame log band energies (parallel over frames, per-worker scratch) ---
     let log_bands: Vec<[Float; N_BANDS]> = {
         use rayon::prelude::*;
+        let n_bins = N_FFT / 2 + 1;
         (0..n_frames)
             .into_par_iter()
-            .map(|t| frame_log_bands(samples, t * HOP, &window, &bands))
+            .map_init(
+                || {
+                    (
+                        vec![0.0_f32; N_FFT],
+                        vec![num_complex::Complex::new(0.0, 0.0); n_bins],
+                        tables.fft_plan.make_scratch_vec(),
+                    )
+                },
+                |(buf, spec, scratch), t| {
+                    frame_log_bands(samples, t * HOP, tables, buf, spec, scratch)
+                },
+            )
             .collect()
     };
 
@@ -193,22 +225,27 @@ pub fn compute(y: ArrayView1<Float>, sr: u32) -> Vec<u32> {
 fn frame_log_bands(
     samples: &[Float],
     start: usize,
-    window: &[Float],
-    bands: &[(usize, usize)],
+    tables: &FingerprintTables,
+    buf: &mut [Float],
+    spec: &mut [num_complex::Complex<Float>],
+    scratch: &mut [num_complex::Complex<Float>],
 ) -> [Float; N_BANDS] {
-    let n_bins = N_FFT / 2 + 1;
-    let mut buf = vec![0.0_f32; N_FFT];
-    for i in 0..N_FFT {
-        buf[i] = samples[start + i] * window[i];
+    for (dst, (&s, &w)) in buf
+        .iter_mut()
+        .zip(samples[start..start + N_FFT].iter().zip(&tables.window))
+    {
+        *dst = s * w;
     }
-    let mut spec = vec![num_complex::Complex::new(0.0, 0.0); n_bins];
-    fft::rfft(&mut buf, &mut spec).expect("rfft");
+    tables
+        .fft_plan
+        .process_with_scratch(buf, spec, scratch)
+        .expect("rfft");
 
     let mut out = [0.0_f32; N_BANDS];
-    for (m, &(lo, hi)) in bands.iter().enumerate() {
+    for (m, &(lo, hi)) in tables.bands.iter().enumerate() {
         let mut e = 0.0_f32;
-        for k in lo..hi {
-            e += spec[k].norm_sqr();
+        for c in &spec[lo..hi] {
+            e += c.norm_sqr();
         }
         out[m] = (e + ENERGY_EPS).ln();
     }

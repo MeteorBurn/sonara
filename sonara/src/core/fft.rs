@@ -39,14 +39,51 @@ impl FftCache {
         }
     }
 
-    fn get_forward(&mut self, n: usize) -> Arc<dyn RealToComplex<Float>> {
+    fn rfft_cached(
+        &mut self,
+        input: &mut [Float],
+        output: &mut [Complex<Float>],
+    ) -> Result<()> {
+        let n = input.len();
+        if !matches!(self.last_fwd, Some((cached_n, _)) if cached_n == n) {
+            let plan = self.planner.plan_fft_forward(n);
+            let scratch_len = plan.get_scratch_len();
+            if self.scratch.len() < scratch_len {
+                self.scratch.resize(scratch_len, Complex::new(0.0, 0.0));
+            }
+            self.last_fwd = Some((n, plan));
+        }
+        let (_, ref plan) = *self.last_fwd.as_ref().expect("forward plan cached");
+        plan.process_with_scratch(input, output, &mut self.scratch)
+            .map_err(|e| SonaraError::Fft(e.to_string()))
+    }
+
+    fn irfft_cached(
+        &mut self,
+        input: &mut [Complex<Float>],
+        output: &mut [Float],
+    ) -> Result<()> {
+        let n = output.len();
+        if !matches!(self.last_inv, Some((cached_n, _)) if cached_n == n) {
+            let plan = self.planner.plan_fft_inverse(n);
+            let scratch_len = plan.get_scratch_len();
+            if self.scratch.len() < scratch_len {
+                self.scratch.resize(scratch_len, Complex::new(0.0, 0.0));
+            }
+            self.last_inv = Some((n, plan));
+        }
+        let (_, ref plan) = *self.last_inv.as_ref().expect("inverse plan cached");
+        plan.process_with_scratch(input, output, &mut self.scratch)
+            .map_err(|e| SonaraError::Fft(e.to_string()))
+    }
+
+    fn plan_forward(&mut self, n: usize) -> Arc<dyn RealToComplex<Float>> {
         if let Some((cached_n, ref plan)) = self.last_fwd {
             if cached_n == n {
                 return Arc::clone(plan);
             }
         }
         let plan = self.planner.plan_fft_forward(n);
-        // Ensure scratch is large enough
         let scratch_len = plan.get_scratch_len();
         if self.scratch.len() < scratch_len {
             self.scratch.resize(scratch_len, Complex::new(0.0, 0.0));
@@ -54,26 +91,18 @@ impl FftCache {
         self.last_fwd = Some((n, Arc::clone(&plan)));
         plan
     }
-
-    fn get_inverse(&mut self, n: usize) -> Arc<dyn ComplexToReal<Float>> {
-        if let Some((cached_n, ref plan)) = self.last_inv {
-            if cached_n == n {
-                return Arc::clone(plan);
-            }
-        }
-        let plan = self.planner.plan_fft_inverse(n);
-        let scratch_len = plan.get_scratch_len();
-        if self.scratch.len() < scratch_len {
-            self.scratch.resize(scratch_len, Complex::new(0.0, 0.0));
-        }
-        self.last_inv = Some((n, Arc::clone(&plan)));
-        plan
-    }
 }
 
 // Thread-local FFT cache: RefCell instead of Mutex (no lock needed for thread_local).
 thread_local! {
     static FFT_CACHE: RefCell<FftCache> = RefCell::new(FftCache::new());
+}
+
+/// Obtain a reusable forward real-to-complex FFT plan of length `n` from the
+/// thread-local planner cache. Hot parallel loops fetch the plan once and pair
+/// it with per-worker scratch vectors via `rayon::map_init`.
+pub(crate) fn plan_forward(n: usize) -> Arc<dyn RealToComplex<Float>> {
+    FFT_CACHE.with(|cache| cache.borrow_mut().plan_forward(n))
 }
 
 /// Perform a real-to-complex FFT in-place with scratch buffer reuse.
@@ -85,12 +114,7 @@ pub fn rfft(input: &mut [Float], output: &mut [Complex<Float>]) -> Result<()> {
             got: format!("{}", output.len()),
         });
     }
-    FFT_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let plan = cache.get_forward(n);
-        plan.process_with_scratch(input, output, &mut cache.scratch)
-            .map_err(|e| SonaraError::Fft(e.to_string()))
-    })
+    FFT_CACHE.with(|cache| cache.borrow_mut().rfft_cached(input, output))
 }
 
 /// Perform a complex-to-real inverse FFT with scratch buffer reuse.
@@ -104,12 +128,7 @@ pub fn irfft(input: &mut [Complex<Float>], output: &mut [Float]) -> Result<()> {
             got: format!("{}", input.len()),
         });
     }
-    FFT_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let plan = cache.get_inverse(n);
-        plan.process_with_scratch(input, output, &mut cache.scratch)
-            .map_err(|e| SonaraError::Fft(e.to_string()))
-    })
+    FFT_CACHE.with(|cache| cache.borrow_mut().irfft_cached(input, output))
 }
 
 /// Compute real-to-complex FFT, allocating the output vector.

@@ -88,22 +88,31 @@ const HPSS_MIDDLE: [(usize, usize); 148] = {
     net
 };
 
-/// `hpss_median` for `k` = 31, 64 cells at a time without a branch on the
-/// data. The windows of cells `j` and `j + 1` share 30 values; with `lo <= hi`
-/// the middle two of those, the median is the window's own value held to
-/// `lo..=hi`.
-fn hpss_median_31(x: &[Float]) -> Vec<Float> {
+/// `hpss_median_31` over an already-padded slice of length `count + 30`, writing
+/// `count` medians into `out`. `split0` and `split1` are caller-provided scratch
+/// buffers reused across bins.
+fn hpss_median_31_padded(
+    padded: &[Float],
+    out: &mut [Float],
+    split0: &mut Vec<Float>,
+    split1: &mut Vec<Float>,
+) {
     const PAIRS: usize = 32;
-    let half = x.len().div_ceil(2 * PAIRS) * PAIRS;
-    // Value `2 * i + s` of the mirrored column, which starts 15 cells early.
-    let split: [Vec<Float>; 2] = std::array::from_fn(|s| {
-        (0..half + 15)
-            .map(|i| x[hpss_reflect((2 * i + s) as isize - 15, x.len())])
-            .collect()
-    });
-    let mut out = Vec::with_capacity(2 * half);
+    let count = out.len();
+    let half = count.div_ceil(2 * PAIRS) * PAIRS;
+    let split_len = half + 15;
+    split0.clear();
+    split1.clear();
+    split0.reserve(split_len);
+    split1.reserve(split_len);
+    for i in 0..split_len {
+        let i0 = 2 * i;
+        let i1 = i0 + 1;
+        split0.push(if i0 < padded.len() { padded[i0] } else { 0.0 });
+        split1.push(if i1 < padded.len() { padded[i1] } else { 0.0 });
+    }
+    let split = [split0.as_slice(), split1.as_slice()];
     for start in (0..half).step_by(PAIRS) {
-        // Value `r` of the 32 that each pair of windows covers.
         let row = |r: usize| -> [Float; PAIRS] {
             let from = &split[r % 2][start + r / 2..][..PAIRS];
             std::array::from_fn(|i| from[i])
@@ -116,12 +125,32 @@ fn hpss_median_31(x: &[Float]) -> Vec<Float> {
             }
         }
         let (first, last) = (row(0), row(31));
-        for (i, (a, b)) in first.iter().zip(&last).enumerate() {
+        let base_j = 2 * start;
+        for (i, (&a, &b)) in first.iter().zip(&last).enumerate() {
             let (lo, hi) = (shared[14][i], shared[15][i]);
-            out.extend([a.clamp(lo, hi), b.clamp(lo, hi)]);
+            let j0 = base_j + 2 * i;
+            if j0 < count {
+                out[j0] = a.clamp(lo, hi);
+            }
+            if j0 + 1 < count {
+                out[j0 + 1] = b.clamp(lo, hi);
+            }
         }
     }
-    out.truncate(x.len());
+}
+
+/// `hpss_median` for `k` = 31, 64 cells at a time without a branch on the
+/// data. The windows of cells `j` and `j + 1` share 30 values; with `lo <= hi`
+/// the middle two of those, the median is the window's own value held to
+/// `lo..=hi`.
+fn hpss_median_31(x: &[Float]) -> Vec<Float> {
+    let mut padded = Vec::with_capacity(x.len() + 30);
+    for i in -15..(x.len() as isize + 15) {
+        padded.push(x[hpss_reflect(i, x.len())]);
+    }
+    let mut out = vec![0.0; x.len()];
+    let (mut split0, mut split1) = (Vec::new(), Vec::new());
+    hpss_median_31_padded(&padded, &mut out, &mut split0, &mut split1);
     out
 }
 
@@ -209,66 +238,172 @@ impl HpssStream {
             return Vec::new();
         }
         let (cols, first, n_frames) = (&self.cols, self.first, self.n_frames);
+        let n_bins = self.windows.len() / k;
         // |X| of bin `b` in the frame that time position `i` mirrors to.
         let at = |i: isize, b: usize| cols[hpss_reflect(i, n_frames) - first].0[b];
 
-        // Harmonic estimate: per bin, slide the sorted window over the frames.
-        self.harmonic.resize(self.windows.len() / k * count, 0.0);
-        let slide = |(b, (win, out)): (usize, (&mut [Float], &mut [Float]))| {
-            for (j, median) in out.iter_mut().enumerate() {
-                let t = (next + j) as isize;
-                if t == 0 {
-                    for (i, w) in win.iter_mut().enumerate() {
-                        *w = at(i as isize - reach, b);
-                    }
-                    win.sort_unstable_by(Float::total_cmp);
-                } else {
-                    hpss_window_replace(win, at(t - 1 - reach, b), at(t + reach, b));
-                }
-                *median = win[half];
+        // Harmonic estimate: per bin, compute time medians for frames `next..next+count`.
+        self.harmonic.resize(n_bins * count, 0.0);
+        if k == 31 {
+            // Fast path for k == 31: gather 16 adjacent bins (one 64-byte cache line
+            // per frame) into an L1-resident tile and apply the branch-free `HPSS_MIDDLE`
+            // sorting network along time. Falls back to `hpss_window_replace` on any
+            // bin holding negative or NaN values.
+            const BIN_TILE: usize = 16;
+            let n_src = count + 30;
+            let col_indices: Vec<usize> = (0..n_src)
+                .map(|u| hpss_reflect(next as isize - 15 + u as isize, n_frames) - first)
+                .collect();
+
+            struct TimeTileScratch {
+                tile: Vec<[Float; BIN_TILE]>,
+                padded: Vec<Float>,
+                split0: Vec<Float>,
+                split1: Vec<Float>,
+                win: [Float; 31],
             }
-        };
-        if parallel {
-            self.windows
-                .par_chunks_mut(k)
-                .zip(self.harmonic.par_chunks_mut(count))
-                .enumerate()
-                .for_each(slide);
+            let make_scratch = || TimeTileScratch {
+                tile: vec![[0.0; BIN_TILE]; n_src],
+                padded: vec![0.0; n_src],
+                split0: Vec::new(),
+                split1: Vec::new(),
+                win: [0.0; 31],
+            };
+            let process_bin_tile = |scratch: &mut TimeTileScratch,
+                                    (tile_idx, out_group): (usize, &mut [Float])| {
+                let b0 = tile_idx * BIN_TILE;
+                let nb = (n_bins - b0).min(BIN_TILE);
+                for (u, &ci) in col_indices.iter().enumerate() {
+                    let src = &cols[ci].0[b0..b0 + nb];
+                    scratch.tile[u][..nb].copy_from_slice(src);
+                }
+                for bi in 0..nb {
+                    let mut ordered = true;
+                    for u in 0..n_src {
+                        let v = scratch.tile[u][bi];
+                        ordered &= v.to_bits() <= Float::INFINITY.to_bits();
+                        scratch.padded[u] = v;
+                    }
+                    let out = &mut out_group[bi * count..(bi + 1) * count];
+                    if ordered {
+                        hpss_median_31_padded(
+                            &scratch.padded,
+                            out,
+                            &mut scratch.split0,
+                            &mut scratch.split1,
+                        );
+                    } else {
+                        scratch.win.copy_from_slice(&scratch.padded[..31]);
+                        scratch.win.sort_unstable_by(Float::total_cmp);
+                        for (j, median) in out.iter_mut().enumerate() {
+                            if j > 0 {
+                                hpss_window_replace(
+                                    &mut scratch.win,
+                                    scratch.padded[j - 1],
+                                    scratch.padded[j + 30],
+                                );
+                            }
+                            *median = scratch.win[15];
+                        }
+                    }
+                }
+            };
+            let group_stride = BIN_TILE * count;
+            if parallel {
+                self.harmonic
+                    .par_chunks_mut(group_stride)
+                    .enumerate()
+                    .for_each_init(make_scratch, process_bin_tile);
+            } else {
+                let mut scratch = make_scratch();
+                for (tile_idx, out_group) in self.harmonic.chunks_mut(group_stride).enumerate() {
+                    process_bin_tile(&mut scratch, (tile_idx, out_group));
+                }
+            }
         } else {
-            self.windows
-                .chunks_mut(k)
-                .zip(self.harmonic.chunks_mut(count))
-                .enumerate()
-                .for_each(slide);
+            let slide = |(b, (win, out)): (usize, (&mut [Float], &mut [Float]))| {
+                for (j, median) in out.iter_mut().enumerate() {
+                    let t = (next + j) as isize;
+                    if t == 0 {
+                        for (i, w) in win.iter_mut().enumerate() {
+                            *w = at(i as isize - reach, b);
+                        }
+                        win.sort_unstable_by(Float::total_cmp);
+                    } else {
+                        hpss_window_replace(win, at(t - 1 - reach, b), at(t + reach, b));
+                    }
+                    *median = win[half];
+                }
+            };
+            if parallel {
+                self.windows
+                    .par_chunks_mut(k)
+                    .zip(self.harmonic.par_chunks_mut(count))
+                    .enumerate()
+                    .for_each(slide);
+            } else {
+                self.windows
+                    .chunks_mut(k)
+                    .zip(self.harmonic.chunks_mut(count))
+                    .enumerate()
+                    .for_each(slide);
+            }
         }
 
         // Soft mask (power 2, margin 1) and one frame's Σh², Σp² over its bins.
+        // Tiled by 16 frames so inner reads of `harmonic[b * count + j0..j1]`
+        // are contiguous cache lines while each frame sums bins in exact `0..n_bins` order.
+        const FRAME_TILE: usize = 16;
         let harmonic = &self.harmonic;
-        let frame_sums = |j: usize| {
-            let (mag, percussive) = &cols[next + j - first];
-            let (mut sum_h, mut sum_p) = (0.0_f64, 0.0_f64);
-            for (b, (&s, &pm)) in mag.iter().zip(percussive).enumerate() {
-                let hm = harmonic[b * count + j];
-                let (wh, wp) = (hm * hm, pm * pm);
-                let tot = wh + wp;
-                let (h, p) = if tot > 0.0 {
-                    (s * wh / tot, s * wp / tot)
+        let tile_sums = |j0: usize| -> ([f64; FRAME_TILE], [f64; FRAME_TILE], usize) {
+            let len = (count - j0).min(FRAME_TILE);
+            let mut sum_h = [0.0_f64; FRAME_TILE];
+            let mut sum_p = [0.0_f64; FRAME_TILE];
+            let frame_cols: [&(Vec<Float>, Vec<Float>); FRAME_TILE] = std::array::from_fn(|dj| {
+                let idx = if dj < len {
+                    next + j0 + dj - first
                 } else {
-                    (0.5 * s, 0.5 * s)
+                    next + j0 - first
                 };
-                sum_h += h as f64 * h as f64;
-                sum_p += p as f64 * p as f64;
+                &cols[idx]
+            });
+            for b in 0..n_bins {
+                let h_row = &harmonic[b * count + j0..b * count + j0 + len];
+                for dj in 0..len {
+                    let (mag, percussive) = frame_cols[dj];
+                    let s = mag[b];
+                    let pm = percussive[b];
+                    let hm = h_row[dj];
+                    let (wh, wp) = (hm * hm, pm * pm);
+                    let tot = wh + wp;
+                    let (h, p) = if tot > 0.0 {
+                        (s * wh / tot, s * wp / tot)
+                    } else {
+                        (0.5 * s, 0.5 * s)
+                    };
+                    sum_h[dj] += h as f64 * h as f64;
+                    sum_p[dj] += p as f64 * p as f64;
+                }
             }
-            (sum_h, sum_p)
+            (sum_h, sum_p, len)
         };
-        let sums: Vec<(f64, f64)> = if parallel {
-            (0..count).into_par_iter().map(frame_sums).collect()
+        let n_tiles = count.div_ceil(FRAME_TILE);
+        let tile_results: Vec<([f64; FRAME_TILE], [f64; FRAME_TILE], usize)> = if parallel {
+            (0..n_tiles)
+                .into_par_iter()
+                .map(|ti| tile_sums(ti * FRAME_TILE))
+                .collect()
         } else {
-            (0..count).map(frame_sums).collect()
+            (0..n_tiles).map(|ti| tile_sums(ti * FRAME_TILE)).collect()
         };
-        for &(h, p) in &sums {
-            self.sum_h += h;
-            self.sum_p += p;
+        let mut sums = Vec::with_capacity(count);
+        for (sh, sp, len) in tile_results {
+            for dj in 0..len {
+                let pair = (sh[dj], sp[dj]);
+                self.sum_h += pair.0;
+                self.sum_p += pair.1;
+                sums.push(pair);
+            }
         }
 
         self.next = ready;
@@ -566,6 +701,88 @@ mod tests {
                     (got - want).abs() < 1e-6,
                     "{frames} frames, chunk {chunk}: {got} vs {want}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn test_hpss_stream_k31_matches_generic_across_chunks() {
+        // Explicit bit-identity check between the k == 31 sorting-network time path
+        // (and tiled frame_sums) and a direct window-replace reference across chunk sizes.
+        let n_bins = 67;
+        let n_frames = 143;
+        let cols: Vec<(Vec<Float>, Vec<Float>)> = (0..n_frames)
+            .map(|t| {
+                let mag: Vec<Float> = (0..n_bins)
+                    .map(|b| {
+                        let v = ((t * 17 + b * 31) % 97) as Float * 0.013
+                            + if t % 11 == 0 { 0.8 } else { 0.0 };
+                        v.max(0.0)
+                    })
+                    .collect();
+                let perc = hpss_median(&mag, 31);
+                (mag, perc)
+            })
+            .collect();
+
+        // Generic hpss_window_replace reference over all frames.
+        let mut ref_harm = vec![0.0 as Float; n_bins * n_frames];
+        for b in 0..n_bins {
+            let mut win: Vec<Float> = (-15isize..=15)
+                .map(|i| cols[hpss_reflect(i, n_frames)].0[b])
+                .collect();
+            win.sort_unstable_by(Float::total_cmp);
+            for t in 0..n_frames {
+                if t > 0 {
+                    hpss_window_replace(
+                        &mut win,
+                        cols[hpss_reflect(t as isize - 16, n_frames)].0[b],
+                        cols[hpss_reflect(t as isize + 15, n_frames)].0[b],
+                    );
+                }
+                ref_harm[b * n_frames + t] = win[15];
+            }
+        }
+        let ref_sums: Vec<(f64, f64)> = (0..n_frames)
+            .map(|t| {
+                let (mag, perc) = &cols[t];
+                let (mut sh, mut sp) = (0.0_f64, 0.0_f64);
+                for b in 0..n_bins {
+                    let (s, pm, hm) = (mag[b], perc[b], ref_harm[b * n_frames + t]);
+                    let (wh, wp) = (hm * hm, pm * pm);
+                    let tot = wh + wp;
+                    let (h, p) = if tot > 0.0 {
+                        (s * wh / tot, s * wp / tot)
+                    } else {
+                        (0.5 * s, 0.5 * s)
+                    };
+                    sh += h as f64 * h as f64;
+                    sp += p as f64 * p as f64;
+                }
+                (sh, sp)
+            })
+            .collect();
+
+        for chunk_size in [1usize, 7, 31, 64, 512] {
+            for parallel in [false, true] {
+                let mut stream = HpssStream::new(n_bins, n_frames, 31);
+                let mut got = Vec::with_capacity(n_frames);
+                for chunk in cols.chunks(chunk_size) {
+                    got.extend(stream.push(chunk.iter().cloned(), parallel));
+                }
+                assert_eq!(got.len(), ref_sums.len());
+                for (t, (&(gh, gp), &(rh, rp))) in got.iter().zip(&ref_sums).enumerate() {
+                    assert_eq!(
+                        gh.to_bits(),
+                        rh.to_bits(),
+                        "h mismatch chunk={chunk_size} par={parallel} t={t}"
+                    );
+                    assert_eq!(
+                        gp.to_bits(),
+                        rp.to_bits(),
+                        "p mismatch chunk={chunk_size} par={parallel} t={t}"
+                    );
+                }
             }
         }
     }

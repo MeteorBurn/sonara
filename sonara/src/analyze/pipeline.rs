@@ -151,10 +151,21 @@ pub(crate) fn analyze_signal_inner(
     // ONSET STRENGTH from mel spectrogram (no additional FFT)
     // ================================================================
 
+    // `structure` cuts on the bars of the grid and measures them, as `bar_levels` does, so
+    // both need them too.
+    let wants_grid = config.wants("beatgrid");
+    let wants_bar_levels = config.wants("bar_levels");
+    let wants_bars = wants_grid || wants_bar_levels || config.wants("structure");
+
     let s_db = spectrum::power_to_db(mel_spec.view(), 1.0, 1e-10, Some(MEL_TOP_DB));
-    // The beat envelope and the bar phase (`detect_downbeats_phrase`) read log1p
-    // of the mel power; everything else below reads the dB copy.
-    let log1p_mel = mel_spec.mapv(Float::ln_1p);
+    // The beat envelope reads only `0..n_beat_mels`; only bar-phase / structure
+    // (`wants_bars`) reads all `n_mels` bins of `log1p_mel`.
+    let log1p_mel = if wants_bars {
+        mel_spec.mapv(Float::ln_1p)
+    } else {
+        let n_beat_mels = crate::onset::beat_envelope_mel_bins(sr, n_mels);
+        mel_spec.slice(s![..n_beat_mels, ..]).mapv(Float::ln_1p)
+    };
     drop(mel_spec);
 
     let (mel_bands_mean, mel_bands_std, mel_bands_floor_db) = if config.wants("mel_bands") {
@@ -173,11 +184,6 @@ pub(crate) fn analyze_signal_inner(
         n_fft,
         hop_length,
     );
-    // `structure` cuts on the bars of the grid and measures them, as `bar_levels` does, so
-    // both need them too.
-    let wants_grid = config.wants("beatgrid");
-    let wants_bar_levels = config.wants("bar_levels");
-    let wants_bars = wants_grid || wants_bar_levels || config.wants("structure");
     let phrase_mel = wants_bars.then_some(log1p_mel);
     #[cfg(feature = "bench-internals")]
     capture_rhythm_envelopes(&rhythm);

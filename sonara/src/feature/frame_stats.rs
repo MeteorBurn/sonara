@@ -42,7 +42,7 @@ pub(crate) fn series_delta_mean(x: &[Float]) -> Float {
 /// Ascending copy for [`sorted_quantile`].
 pub(crate) fn sorted_series(x: &[Float]) -> Vec<Float> {
     let mut v = x.to_vec();
-    v.sort_by(Float::total_cmp);
+    v.sort_unstable_by(Float::total_cmp);
     v
 }
 
@@ -79,12 +79,15 @@ pub(crate) fn sounding_frames(rms_frames: &Array1<Float>, n_frames: usize) -> Ve
 /// Dynamic range in dB: 20·log10 of the 95th over the 5th percentile of the frame RMS values
 /// above 1e-10; 0 with ten such frames or fewer.
 pub(crate) fn dynamic_range_db(rms_frames: &Array1<Float>) -> Float {
-    let rms_nonzero: Vec<Float> = rms_frames.iter().copied().filter(|&v| v > 1e-10).collect();
-    if rms_nonzero.len() > 10 {
-        let mut sorted = rms_nonzero.clone();
-        sorted.sort_by(Float::total_cmp);
-        let p5 = sorted[sorted.len() * 5 / 100];
-        let p95 = sorted[sorted.len() * 95 / 100];
+    let mut rms_nonzero: Vec<Float> = rms_frames.iter().copied().filter(|&v| v > 1e-10).collect();
+    let n = rms_nonzero.len();
+    if n > 10 {
+        let i95 = n * 95 / 100;
+        let i5 = n * 5 / 100;
+        let (left, p95_ref, _) = rms_nonzero.select_nth_unstable_by(i95, Float::total_cmp);
+        let p95 = *p95_ref;
+        let (_, p5_ref, _) = left.select_nth_unstable_by(i5, Float::total_cmp);
+        let p5 = *p5_ref;
         if p5 > 0.0 {
             20.0 * (p95 / p5).log10()
         } else {

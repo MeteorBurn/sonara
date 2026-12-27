@@ -52,12 +52,20 @@ pub(crate) fn spectral_texture_flux(prev: &[Float], cur: &[Float]) -> f64 {
 
 /// Jensen irregularity Σ(a_{i+1} − a_i)² / Σa_i² over peaks sorted by
 /// frequency. `None` with fewer than 2 peaks or zero energy.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn spectral_texture_irregularity(freqs: &[Float], mags: &[Float]) -> Option<f64> {
-    let mut peaks: Vec<(Float, f64)> = freqs
-        .iter()
-        .zip(mags)
-        .map(|(&f, &a)| (f, a as f64))
-        .collect();
+    let mut peaks = Vec::with_capacity(freqs.len());
+    spectral_texture_irregularity_with_scratch(freqs, mags, &mut peaks)
+}
+
+/// [`spectral_texture_irregularity`] reusing `peaks` as scratch across frames.
+pub(crate) fn spectral_texture_irregularity_with_scratch(
+    freqs: &[Float],
+    mags: &[Float],
+    peaks: &mut Vec<(Float, f64)>,
+) -> Option<f64> {
+    peaks.clear();
+    peaks.extend(freqs.iter().zip(mags).map(|(&f, &a)| (f, a as f64)));
     peaks.sort_by(|a, b| a.0.total_cmp(&b.0));
     let energy: f64 = peaks.iter().map(|p| p.1 * p.1).sum();
     if peaks.len() < 2 || !(energy > 0.0) {

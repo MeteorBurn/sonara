@@ -23,6 +23,28 @@ const TUNING_PEAKS: usize = 10;
 /// FFT round-off, not partials: a signal with nothing in the band must abstain.
 const TUNING_REL_FLOOR: Float = 1e-4;
 
+/// Precomputed bin range `[lo_bin, hi_bin)` within `1..n_bins-1` whose bin
+/// centre `i * sr / n_fft` falls in `150.0..=5000.0` Hz.
+pub(crate) fn tuning_bin_range(sr: u32, n_fft: usize, n_bins: usize) -> (usize, usize) {
+    let bin_hz = sr as f64 / n_fft as f64;
+    let limit = n_bins.saturating_sub(1);
+    let mut lo = limit;
+    let mut hi = 1;
+    for i in 1..limit {
+        if (150.0..=5000.0).contains(&(i as f64 * bin_hz)) {
+            if lo == limit {
+                lo = i;
+            }
+            hi = i + 1;
+        }
+    }
+    if lo < hi {
+        (lo, hi)
+    } else {
+        (1, 1)
+    }
+}
+
 /// One frame's tuning vote `[re, im, wsum]` (Dressler & Streich, ISMIR 2007):
 /// the 10 strongest strict local maxima of `mag` with bin centre in
 /// 150–5000 Hz (on a tie the lower bin; peaks at or below −80 dB of the
@@ -30,18 +52,24 @@ const TUNING_REL_FLOOR: Float = 1e-4;
 /// and added as the unit vector at angle 2π·frac(12·log2(f/440)) with weight
 /// sqrt|X_i|. Deliberately separate from the linear-magnitude peak
 /// interpolation HPCP, dissonance and irregularity share.
-pub(crate) fn tuning_frame(mag: &[Float], sr: u32, n_fft: usize) -> [f64; 3] {
+pub(crate) fn tuning_frame(
+    mag: &[Float],
+    sr: u32,
+    n_fft: usize,
+    bin_range: (usize, usize),
+    peaks: &mut Vec<usize>,
+) -> [f64; 3] {
     const TINY: f64 = 1e-30;
     let bin_hz = sr as f64 / n_fft as f64;
     let floor = mag.iter().copied().fold(0.0, Float::max) * TUNING_REL_FLOOR;
-    let mut peaks: Vec<usize> = (1..mag.len().saturating_sub(1))
-        .filter(|&i| {
-            (150.0..=5000.0).contains(&(i as f64 * bin_hz))
-                && mag[i] > floor
-                && mag[i] > mag[i - 1]
-                && mag[i] > mag[i + 1]
-        })
-        .collect();
+    let (lo_bin, hi_bin) = bin_range;
+    peaks.clear();
+    for i in lo_bin..hi_bin {
+        let m = mag[i];
+        if m > floor && m > mag[i - 1] && m > mag[i + 1] {
+            peaks.push(i);
+        }
+    }
     // Strongest first, the lower bin on a tie: a total order, so selecting the
     // top 10 before sorting them gives the same peaks in the same order.
     let strongest = |a: &usize, b: &usize| mag[*b].total_cmp(&mag[*a]).then(a.cmp(b));
@@ -51,7 +79,7 @@ pub(crate) fn tuning_frame(mag: &[Float], sr: u32, n_fft: usize) -> [f64; 3] {
     }
     peaks.sort_unstable_by(strongest);
     let mut sums = [0.0_f64; 3];
-    for i in peaks {
+    for &i in peaks.iter() {
         let la = (mag[i - 1] as f64).max(TINY).ln();
         let lb = (mag[i] as f64).ln();
         let lg = (mag[i + 1] as f64).max(TINY).ln();

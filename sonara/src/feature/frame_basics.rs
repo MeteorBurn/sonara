@@ -5,24 +5,28 @@
 
 use crate::types::Float;
 
-/// Power and magnitude of every bin, computed once per frame, with the sum of the magnitudes
-/// and the spectral centroid.
+/// Power and magnitude of every bin, written into caller-provided scratch
+/// buffers (`power_col`, `mag_col` of length `n_bins`), returning `(cent_den, centroid)`.
 pub(crate) fn frame_power_mag_centroid(
     fft_out: &[num_complex::Complex<Float>],
     freqs_raw: &[Float],
-    n_bins: usize,
-) -> (Vec<Float>, Vec<Float>, Float, Float) {
-    let mut power_col = vec![0.0_f32; n_bins];
-    let mut mag_col = vec![0.0_f32; n_bins];
+    power_col: &mut [Float],
+    mag_col: &mut [Float],
+) -> (Float, Float) {
     let mut cent_num = 0.0_f32;
     let mut cent_den = 0.0_f32;
 
-    for i in 0..n_bins {
-        let pwr = fft_out[i].norm_sqr();
+    for (((c, &freq), pwr_slot), mag_slot) in fft_out
+        .iter()
+        .zip(freqs_raw)
+        .zip(power_col.iter_mut())
+        .zip(mag_col.iter_mut())
+    {
+        let pwr = c.norm_sqr();
         let mag = pwr.sqrt();
-        power_col[i] = pwr;
-        mag_col[i] = mag;
-        cent_num += freqs_raw[i] * mag;
+        *pwr_slot = pwr;
+        *mag_slot = mag;
+        cent_num += freq * mag;
         cent_den += mag;
     }
 
@@ -31,7 +35,7 @@ pub(crate) fn frame_power_mag_centroid(
     } else {
         0.0
     };
-    (power_col, mag_col, cent_den, centroid)
+    (cent_den, centroid)
 }
 
 /// RMS of the frame's samples, from the time domain.

@@ -52,23 +52,32 @@ pub(crate) fn spectral_shape_moments(
 /// Least-squares slope (dB per octave) of the octave-band power levels
 /// against log2 of the band centres. `None` for a silent frame or fewer
 /// than two bands.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn spectral_shape_slope(power: &[Float], bands: &[(f64, usize, usize)]) -> Option<f64> {
+    let mut points = Vec::with_capacity(bands.len());
+    spectral_shape_slope_with_scratch(power, bands, &mut points)
+}
+
+/// [`spectral_shape_slope`] reusing `points` as scratch across frames.
+pub(crate) fn spectral_shape_slope_with_scratch(
+    power: &[Float],
+    bands: &[(f64, usize, usize)],
+    points: &mut Vec<(f64, f64)>,
+) -> Option<f64> {
     let total: f64 = power.iter().map(|&p| p as f64).sum();
     if !(total > 0.0) || bands.len() < 2 {
         return None;
     }
-    let points: Vec<(f64, f64)> = bands
-        .iter()
-        .map(|&(x, first, end)| {
-            let sum: f64 = power[first..end].iter().map(|&p| p as f64).sum();
-            (x, 10.0 * (sum / (end - first) as f64).max(1e-10).log10())
-        })
-        .collect();
+    points.clear();
+    for &(x, first, end) in bands {
+        let sum: f64 = power[first..end].iter().map(|&p| p as f64).sum();
+        points.push((x, 10.0 * (sum / (end - first) as f64).max(1e-10).log10()));
+    }
     let n = points.len() as f64;
     let x_mean = points.iter().map(|p| p.0).sum::<f64>() / n;
     let y_mean = points.iter().map(|p| p.1).sum::<f64>() / n;
     let (mut sxy, mut sxx) = (0.0, 0.0);
-    for &(x, y) in &points {
+    for &(x, y) in points.iter() {
         sxy += (x - x_mean) * (y - y_mean);
         sxx += (x - x_mean) * (x - x_mean);
     }

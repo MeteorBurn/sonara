@@ -44,6 +44,7 @@ pub(crate) fn frame_contrast(
     mag_col: &[Float],
     cent_den: Float,
     n_bins: usize,
+    band_vals: &mut Vec<Float>,
 ) -> [Float; N_CONTRAST_BANDS + 1] {
     let contrast_quantile: Float = 0.02;
     let mut contrast_bands_out = [0.0_f32; N_CONTRAST_BANDS + 1];
@@ -52,8 +53,9 @@ pub(crate) fn frame_contrast(
             continue;
         }
         let bn = eb - sb;
-        // Collect magnitudes for this band into a small buffer
-        let mut band_vals: Vec<Float> = (sb..eb).map(|f| mag_col[f].max(1e-10)).collect();
+        // Reuse scratch buffer for this band's magnitudes.
+        band_vals.clear();
+        band_vals.extend(mag_col[sb..eb].iter().map(|&m| m.max(1e-10)));
         // Partial sort: O(n) instead of O(n log n)
         let q_idx = ((bn as Float * contrast_quantile) as usize).min(bn - 1);
         band_vals.select_nth_unstable_by(q_idx, Float::total_cmp);
