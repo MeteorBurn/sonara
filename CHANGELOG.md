@@ -34,9 +34,10 @@ All notable changes to sonara are documented in this file.
   fresh run: the chord fields (`chord_sequence`, `chord_events`,
   `chord_change_rate`, `predominant_chord`); `loudness_lufs` and
   `replaygain_db`; `spectral_flatness_*` and `spectral_contrast_*`, which cover
-  the sounding frames only; `dissonance`; `embedding` dimensions 25-30, 34, 39, 41 and
-  42, and the free places 37, 46 and 47; `beats`, `bpm`, `bpm_raw` and the
-  fields measured on the beats;
+  the sounding frames only; `dissonance`; `key`, `key_confidence`, `key_camelot`
+  and `key_candidates`; `embedding` dimensions 25-30, 34, 39 and 41-45, and the
+  free places 37, 46 and 47; `beats`, `bpm`, `bpm_raw` and the fields measured
+  on the beats;
   `downbeats`, chosen where the sections change and on a 3-beat bar
   where the meter reads `"3/4"` and a 4-beat bar otherwise; `segments`, now
   named sections, with `intro_end_sec` and `outro_start_sec`; `time_signature`, which
@@ -131,6 +132,12 @@ All notable changes to sonara are documented in this file.
   distances to stored vectors shift. The functions `dissonance` and `dissonance_from_peaks`
   use the same formula; the second has no upper limit and raises `ValueError` for lists of
   different lengths.
+- **Key profiles for electronic music.** The key is found with the profiles `bgate` of
+  Faraldo, Jordà and Herrera (2017), the default of Essentia's `Key`, instead of
+  `temperley2005`. `key`, `key_confidence`, `key_camelot` and `key_candidates` of many
+  tracks change, major keys become rarer, and places 43 to 45 of `embedding` follow the key,
+  so distances to stored vectors shift. The profiles come from electronic dance music and
+  may suit other music less.
 - **Three free places in `embedding`.** The vector keeps its 48 places and their
   order, but places 37, 46 and 47 (counted from 0), which held danceability, energy
   and valence, are 0.5 for every track and weigh 0 in both similarity profiles, so

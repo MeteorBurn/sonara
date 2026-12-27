@@ -78,7 +78,10 @@ use crate::types::Float;
 /// lies at 90-95 BPM with a score near 4.0 can get another tempo and other
 /// beats. `dissonance` follows the formula of Hutchinson and Knopoff over the
 /// sounding frames, so every stored value differs, and with it dimension 41 of
-/// `embedding`. The other fields keep their meaning and units.
+/// `embedding`. The key is found with profiles for electronic music, so
+/// `key`, `key_confidence`, `key_camelot`, `key_candidates` and dimensions
+/// 43-45 of `embedding` can differ. The other fields keep their meaning and
+/// units.
 pub const ANALYSIS_SCHEMA_VERSION: u32 = 8;
 
 /// Provenance metadata: how an analysis result was produced.

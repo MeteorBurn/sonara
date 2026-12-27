@@ -523,7 +523,7 @@ fn accuracy_perceptual_key_a440_extended() {
     let r = sonara::analyze::analyze_signal(y.view(), 22050, &sonara::analyze::playlist()).unwrap();
 
     let key = r.key.unwrap();
-    // Pure sine = single chroma bin; Temperley profiles may detect as
+    // Pure sine = single chroma bin; a key profile may also detect
     // the key where A is the 5th (D). Both are valid for a single-note signal.
     assert!(
         key.starts_with("A") || key.starts_with("D"),

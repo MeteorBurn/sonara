@@ -23,15 +23,15 @@ const NOTE_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 
-// Temperley MIREX 2005 key profiles — corpus-derived, better for popular music
-// than the original Krumhansl profiles. Corpus-derived profiles are generally
-// recommended over Krumhansl for non-classical music.
-// Source: D. Temperley "What's Key for Key?" (1999/2005)
+// Key profiles "bgate": medians over electronic dance music with the four least
+// relevant degrees set to 0. Á. Faraldo, S. Jordà, P. Herrera, "A Multi-Profile
+// Method for Key Estimation in EDM", AES 2017; the weights are those of Essentia,
+// whose `Key` uses them by default.
 const KEY_PROFILE_MAJOR: [Float; 12] = [
-    0.748, 0.060, 0.488, 0.082, 0.670, 0.460, 0.096, 0.715, 0.104, 0.366, 0.057, 0.400,
+    1.00, 0.00, 0.42, 0.00, 0.53, 0.37, 0.00, 0.77, 0.00, 0.38, 0.21, 0.30,
 ];
 const KEY_PROFILE_MINOR: [Float; 12] = [
-    0.712, 0.084, 0.474, 0.618, 0.049, 0.460, 0.105, 0.747, 0.404, 0.067, 0.133, 0.330,
+    1.00, 0.00, 0.36, 0.39, 0.00, 0.38, 0.00, 0.74, 0.27, 0.00, 0.42, 0.23,
 ];
 
 // ============================================================
@@ -185,7 +185,7 @@ pub fn key_camelot(key: &str, mode: &str) -> &'static str {
 
 /// Detect the top-3 candidate keys from a 12-bin chroma vector.
 ///
-/// Correlates the chroma against all 24 major/minor Temperley profiles (the same
+/// Correlates the chroma against all 24 major/minor key profiles (the same
 /// correlation used by [`detect_key`]), ranks them, and returns the best three as
 /// `(key string, Camelot code, score)`. `score` is the Pearson correlation
 /// clamped to `[0, 1]`; scores are in descending order. The first entry matches
