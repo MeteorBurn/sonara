@@ -87,6 +87,7 @@ In the report, give passed mandatory checks in one line; name a check only when 
 ## Lead and sub-agents
 
 - The main session is the lead, an orchestrator: it plans, hands the work to sub-agents with the context and the skills they need, verifies the result and answers for it. A sub-agent carries out its own brief and never delegates further.
+- The lead makes a small clear edit itself; it hands over work that spans several files or needs its own reading.
 - Delegate research, implementation, tests and measurements. Parallel agents work within one task on files that do not overlap; steps that share files run one after another.
 - Order: research, the lead's check of the report against its sources, written definition and acceptance rules, implementation. Implementation never starts while its research is running.
 - A brief states the goal, context, files it owns and must not touch, the rules from this file that apply, the skills to load (for code edits `andrej-karpathy-skills:karpathy-guidelines`, for `.rs` files also `rust-skills`), the done criterion and a time limit. It forbids commits, background jobs and the gate. While the lead rebuilds the bindings, no sub-agent builds or imports `sonara`.
@@ -107,7 +108,7 @@ The last section, `## graphify`, is graphify's own text. Keep it verbatim and al
 
 - **Before changing code:** read `INDEX.md`, take the route of the task, then follow `CHANGE_SAFETY.md`. Look up code that seems wrong, redundant or unusual in `decisions/`, `invariants/` and `OPEN_QUESTIONS.md` first: it stays as it is until its behavior, its reason and everything that depends on it are established.
 - **The source decides.** The documents were written without running anything, and the code may have changed since their revision: `INDEX.md` gives the command that shows what changed in a file. Confirm a predicted test outcome by running the test.
-- **A change updates its documents in the same task:** the module document, the descriptor document, and the decision, invariant and impact entries that name the changed lines; then the checks listed in `COVERAGE.md`. Record a suspected defect that you leave alone in `OPEN_QUESTIONS.md`.
+- **A change updates the meaning of its documents in the same task:** the module document, the descriptor document, and the decision, invariant and impact entries whose statement is no longer true; then the link, table and id checks listed in `COVERAGE.md`. Name functions, and leave existing line numbers as they are until this documentation is rewritten: find a cited place by its function. Record a suspected defect that you leave alone in `OPEN_QUESTIONS.md`.
 
 ## Research
 
