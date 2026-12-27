@@ -51,8 +51,6 @@ pub enum PadMode {
     Constant,
     Edge,
     Reflect,
-    Symmetric,
-    LinearRamp,
 }
 
 
@@ -63,11 +61,9 @@ impl PadMode {
             "constant" | "zero" => Ok(PadMode::Constant),
             "edge" => Ok(PadMode::Edge),
             "reflect" => Ok(PadMode::Reflect),
-            "symmetric" => Ok(PadMode::Symmetric),
-            "linear_ramp" => Ok(PadMode::LinearRamp),
             _ => Err(crate::SonaraError::InvalidParameter {
                 param: "pad_mode",
-                reason: format!("unsupported pad mode: '{s}'"),
+                reason: format!("unsupported pad mode: '{s}', expected constant, reflect or edge"),
             }),
         }
     }

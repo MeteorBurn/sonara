@@ -60,6 +60,19 @@ test("istft roundtrip length", lambda: (
     np.testing.assert_equal(len(sonara.istft(D, length=len(y_1s))), len(y_1s))
 ))
 
+def _check_pad_modes():
+    for mode in ("constant", "reflect", "edge"):
+        sonara.stft(y_1s, pad_mode=mode)
+    for mode in ("symmetric", "linear_ramp"):  # they used to pad with zeros
+        try:
+            sonara.stft(y_1s, pad_mode=mode)
+        except ValueError:
+            continue
+        raise AssertionError(f"pad_mode={mode!r} must raise ValueError")
+
+
+test("stft refuses a pad mode it does not have", _check_pad_modes)
+
 # ============================================================
 # Pattern 2: Mel spectrogram workflow (from plot_display.py)
 # ============================================================

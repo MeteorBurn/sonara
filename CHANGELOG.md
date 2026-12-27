@@ -264,6 +264,7 @@ All notable changes to sonara are documented in this file.
   `dtype_c2r`; `core::convert::hz_to_mel_array` and `mel_to_hz_array`;
   `core::spectrum::power_to_db_1d`; `filters::wavelet_lengths` and
   `filters::mr_frequencies`. No output changes.
+- Rust `PadMode::Symmetric` and `PadMode::LinearRamp`, which never padded.
 
 ### Fixed
 
@@ -333,6 +334,12 @@ All notable changes to sonara are documented in this file.
   first use.
 - Memory: loading no longer keeps spare copies of the audio. The peak working
   set on a 30-minute stereo 44.1 kHz file is 633 MB, down from 1541 MB.
+- `istft` takes a spectrum with imaginary parts in its first or last row, such as
+  the result of `phase_vocoder`, and returns exactly `length` samples. Past the
+  end of the signal they are zeros.
+- Rust `effects::time_stretch` no longer ends in a loud burst at low rates.
+- `stft` raises `ValueError` for the pad modes `symmetric` and `linear_ramp`. It
+  padded with zeros instead.
 
 ## [0.3.7-bpm-precision-20261005] - 2026-10-05
 

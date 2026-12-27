@@ -13,6 +13,7 @@ use crate::dsp::iir;
 use crate::error::Result;
 use crate::feature::spectral;
 use crate::types::*;
+use crate::util::utils;
 
 /// Harmonic-Percussive Source Separation (audio domain).
 ///
@@ -68,16 +69,11 @@ pub fn percussive(y: ArrayView1<Float>, kernel_size: usize, margin: Float) -> Re
 /// Time-stretch an audio signal without changing pitch.
 pub fn time_stretch(y: ArrayView1<Float>, rate: Float) -> Result<AudioBuffer> {
     let window = WindowSpec::Named("hann".into());
-    let stft = spectrum::stft(y, 2048, None, None, &window, true, PadMode::Constant)?;
-    let mut stretched = spectrum::phase_vocoder(stft.view(), rate, None)?;
-
-    // Enforce real DC/Nyquist for irfft compatibility
-    let n_bins = stretched.nrows();
-    for t in 0..stretched.ncols() {
-        stretched[(0, t)] = num_complex::Complex::new(stretched[(0, t)].re, 0.0);
-        stretched[(n_bins - 1, t)] = num_complex::Complex::new(stretched[(n_bins - 1, t)].re, 0.0);
-    }
-
+    utils::valid_audio(y)?;
+    // One hop of silence more, so that the frames reach the end of the stretched signal
+    let padded = utils::fix_length(y, y.len() + 512);
+    let stft = spectrum::stft(padded.view(), 2048, None, None, &window, true, PadMode::Constant)?;
+    let stretched = spectrum::phase_vocoder(stft.view(), rate, None)?;
     let length = (y.len() as Float / rate).round() as usize;
     spectrum::istft(stretched.view(), None, None, &window, true, Some(length))
 }

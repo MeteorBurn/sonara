@@ -75,12 +75,6 @@ pub fn stft(
             }
             PadMode::Reflect => pad_reflect(y, n_fft / 2),
             PadMode::Edge => pad_edge(y, n_fft / 2),
-            _ => {
-                let pad = n_fft / 2;
-                let mut padded = Array1::<Float>::zeros(y.len() + 2 * pad);
-                padded.slice_mut(s![pad..pad + y.len()]).assign(&y);
-                padded
-            }
         }
     } else {
         y.to_owned()
@@ -255,12 +249,13 @@ pub fn stft_power(
 ///
 /// Reconstructs a time-domain signal from an STFT matrix.
 ///
-/// - `stft_matrix`: Complex STFT matrix of shape `(1 + n_fft/2, n_frames)`
+/// - `stft_matrix`: Complex STFT matrix of shape `(1 + n_fft/2, n_frames)`. The first and
+///   last rows are real for a real signal: their imaginary parts are ignored.
 /// - `hop_length`: Hop length (default `n_fft / 4` where n_fft is inferred)
 /// - `win_length`: Window length (default `n_fft`)
 /// - `window`: Window specification
 /// - `center`: If true, remove padding
-/// - `length`: If set, trim/pad output to exactly this length
+/// - `length`: If set, the output has exactly this length, with zeros after the signal
 pub fn istft(
     stft_matrix: ArrayView2<ComplexFloat>,
     hop_length: Option<usize>,
@@ -292,6 +287,8 @@ pub fn istft(
             .map(|col| {
                 let mut spectrum: Vec<Complex<Float>> =
                     (0..n_bins).map(|i| stft_matrix[(i, col)]).collect();
+                spectrum[0].im = 0.0;
+                spectrum[n_bins - 1].im = 0.0;
                 let mut output = vec![0.0_f32; n_fft];
                 fft::irfft(&mut spectrum, &mut output).expect("IFFT failed");
                 // Apply scale and window in one pass
@@ -309,6 +306,8 @@ pub fn istft(
             for i in 0..n_bins {
                 spectrum[i] = stft_matrix[(i, col)];
             }
+            spectrum[0].im = 0.0;
+            spectrum[n_bins - 1].im = 0.0;
             fft::irfft(&mut spectrum, &mut output)?;
             let mut frame = vec![0.0_f32; n_fft];
             for i in 0..n_fft {
@@ -342,21 +341,12 @@ pub fn istft(
     }
 
     // Remove center padding
-    let y = if center {
-        let pad = n_fft / 2;
-        let end = if let Some(len) = length {
-            (pad + len).min(expected_len)
-        } else {
-            expected_len - pad
-        };
-        y.slice(s![pad..end]).to_owned()
-    } else if let Some(len) = length {
-        y.slice(s![..len.min(expected_len)]).to_owned()
-    } else {
-        y
-    };
-
-    Ok(y)
+    let pad = if center { n_fft / 2 } else { 0 };
+    let length = length.unwrap_or(expected_len - 2 * pad);
+    // A centred signal with this many frames ends before `hop_length * n_frames`. Past that the
+    // window sum runs to zero, and a changed spectrum divided by it blows up.
+    let end = if center { expected_len.min(pad + hop_length * n_frames) } else { expected_len };
+    Ok(utils::fix_length(y.slice(s![pad..end]), length))
 }
 
 // ============================================================
@@ -1053,6 +1043,57 @@ mod tests {
 
         for i in 50..7950 {
             assert_abs_diff_eq!(y[i], y_rec[i], epsilon = 1e-5);
+        }
+    }
+
+    #[test]
+    fn istft_takes_a_stretched_spectrum() {
+        // 16 frames run in sequence, 87 in parallel
+        for n in [8000, 44100] {
+            let y = test_signal(n, 440.0, 22050.0);
+            let d = stft(
+                y.view(),
+                2048,
+                None,
+                None,
+                &default_window(),
+                true,
+                PadMode::Constant,
+            )
+            .unwrap();
+            for rate in [0.7, 1.0, 1.3] {
+                let stretched = phase_vocoder(d.view(), rate, None).unwrap();
+                let out = istft(stretched.view(), None, None, &default_window(), true, None);
+                assert!(out.unwrap().iter().all(|v| v.is_finite()), "{n}, {rate}");
+                // nothing but zeros past the last frame, and no burst before it
+                let length = (n as Float / rate) as usize + 5000;
+                let long = istft(stretched.view(), None, None, &default_window(), true, Some(length)).unwrap();
+                assert!(long.iter().all(|v| v.abs() < 2.0), "{n}, {rate}");
+                assert!(long.slice(s![length - 2000..]).iter().all(|&v| v == 0.0), "{n}, {rate}");
+            }
+        }
+    }
+
+    #[test]
+    fn istft_returns_the_asked_length() {
+        let y = test_signal(8000, 440.0, 22050.0);
+        for center in [true, false] {
+            let d = stft(
+                y.view(),
+                2048,
+                None,
+                None,
+                &default_window(),
+                center,
+                PadMode::Constant,
+            )
+            .unwrap();
+            for length in [1000, 8000, 13000] {
+                let out = istft(d.view(), None, None, &default_window(), center, Some(length));
+                let out = out.unwrap();
+                assert_eq!(out.len(), length, "center {center}");
+                assert!(out.iter().skip(10_000).all(|&v| v == 0.0));
+            }
         }
     }
 
