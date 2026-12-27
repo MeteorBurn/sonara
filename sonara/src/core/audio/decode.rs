@@ -497,33 +497,28 @@ fn load_symphonia(
     Ok((samples, sr, n_channels, tags))
 }
 
-/// Get the duration of an audio file in seconds.
-pub fn get_duration(path: &Path) -> Result<Float> {
+/// Frames per channel and native sample rate: from the header of a WAV file that Hound
+/// can open, by decoding any other file.
+fn frames_and_rate(path: &Path) -> Result<(usize, u32)> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("wav") {
-        let reader = hound::WavReader::open(path)
-            .map_err(|e| SonaraError::AudioFile(format!("{}: {}", path.display(), e)))?;
-        let spec = reader.spec();
-        let n_samples = reader.len() as Float / spec.channels as Float;
-        Ok(n_samples / spec.sample_rate as Float)
-    } else {
-        // Fallback: load and measure (not ideal for large files)
-        let (samples, sr, n_channels, _) = load_symphonia(path, false)?;
-        Ok((samples.len() / n_channels) as Float / sr as Float)
+        if let Ok(reader) = hound::WavReader::open(path) {
+            return Ok((reader.duration() as usize, reader.spec().sample_rate));
+        }
     }
+    let (samples, sr, n_channels, _) = decode_interleaved(path, false)?;
+    Ok((samples.len() / n_channels, sr))
+}
+
+/// Get the duration of an audio file in seconds.
+pub fn get_duration(path: &Path) -> Result<Float> {
+    let (n_frames, sr) = frames_and_rate(path)?;
+    Ok(n_frames as Float / sr as Float)
 }
 
 /// Get the native sample rate of an audio file.
 pub fn get_samplerate(path: &Path) -> Result<u32> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if ext.eq_ignore_ascii_case("wav") {
-        let reader = hound::WavReader::open(path)
-            .map_err(|e| SonaraError::AudioFile(format!("{}: {}", path.display(), e)))?;
-        Ok(reader.spec().sample_rate)
-    } else {
-        let (_, sr, _, _) = load_symphonia(path, false)?;
-        Ok(sr)
-    }
+    Ok(frames_and_rate(path)?.1)
 }
 
 #[cfg(test)]
@@ -560,6 +555,17 @@ data\x02\x00\x00\x00\x34\x12"[..];
         let duration = get_duration(&path);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(duration.unwrap(), 0.5);
+    }
+
+    #[test]
+    fn length_and_rate_of_a_compressed_wav_agree_with_load() {
+        let path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/fallback-adpcm-ima.wav"
+        ));
+        let (y, sr) = load(path, 0, true, 0.0, 0.0).unwrap();
+        assert_eq!(get_duration(path).unwrap(), y.len() as Float / sr as Float);
+        assert_eq!(get_samplerate(path).unwrap(), sr);
     }
 
     #[test]

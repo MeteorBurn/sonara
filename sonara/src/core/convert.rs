@@ -212,25 +212,13 @@ pub fn note_to_midi(note: &str) -> crate::Result<Float> {
                 reason: format!("invalid note name: '{note}'"),
             })?;
 
-    // Parse accidentals and octave
-    let mut offset = 0i32;
-    let mut idx = 1;
-    while idx < bytes.len() {
-        match bytes[idx] as char {
-            '#' | '♯' => {
-                offset += 1;
-                idx += 1;
-            }
-            'b' | '♭' => {
-                offset -= 1;
-                idx += 1;
-            }
-            _ => break,
-        }
-    }
+    // Accidentals, then the octave number; the base note is one ASCII letter
+    let octave_str = note[1..].trim_start_matches(['#', '♯', 'b', '♭']);
+    let offset: i32 = note[1..note.len() - octave_str.len()]
+        .chars()
+        .map(|c| if matches!(c, '#' | '♯') { 1 } else { -1 })
+        .sum();
 
-    // Remaining should be the octave number
-    let octave_str = &note[idx..];
     let octave: i32 = octave_str
         .parse()
         .map_err(|_| crate::SonaraError::InvalidParameter {
@@ -625,6 +613,16 @@ mod tests {
         let hz = note_to_hz("C#4", None).unwrap();
         let expected = 440.0 * 2.0_f32.powf(-8.0 / 12.0); // C#4 = MIDI 61
         assert_abs_diff_eq!(hz, expected, epsilon = 0.01);
+    }
+
+    #[test]
+    fn note_names_take_both_kinds_of_accidentals() {
+        for (ascii, sign, midi) in [("C#4", "C♯4", 61.0), ("Bb2", "B♭2", 46.0), ("A##3", "A♯♯3", 59.0)] {
+            assert_eq!(note_to_midi(ascii).unwrap(), midi);
+            assert_eq!(note_to_midi(sign).unwrap(), midi);
+        }
+        assert!(note_to_midi("é4").is_err());
+        assert!(note_to_midi("C♯").is_err());
     }
 
     #[test]

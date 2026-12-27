@@ -349,6 +349,8 @@ All notable changes to sonara are documented in this file.
 - Rust `effects::time_stretch` no longer ends in a loud burst at low rates.
 - `stft` raises `ValueError` for the pad modes `symmetric` and `linear_ramp`. It
   padded with zeros instead.
+- `get_duration` and `get_samplerate` read every WAV file that `load` reads.
+- `note_to_midi` reads `♯` and `♭`.
 
 ## [0.3.7-bpm-precision-20261005] - 2026-10-05
 
