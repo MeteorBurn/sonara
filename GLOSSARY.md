@@ -105,6 +105,10 @@ _Avoid_: fallback (for a value), placeholder, default
 
 ### Rhythm and form
 
+**Pulse**:
+A regular repetition in the music, at whatever level it is strongest: the beat, half of it or a multiple.
+_Avoid_: beat (when the level is not chosen), tempo
+
 **Tempo level**:
 Which of the pulses in the music is counted as the beat, as with 87 or 174 BPM for the same track.
 _Avoid_: metrical level, octave
