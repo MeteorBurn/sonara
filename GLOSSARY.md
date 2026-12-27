@@ -49,6 +49,10 @@ _Avoid_: native signal, raw audio
 One step of track analysis in time; beats and onsets are given as frame numbers.
 _Avoid_: window, block
 
+**Sounding frame**:
+A frame loud enough, next to the loudest frame of the same track, to count when a descriptor is averaged over the track.
+_Avoid_: active frame, voiced frame, non-silent frame
+
 ### What analysis gives
 
 **Record**:

@@ -27,7 +27,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Exception, a derived formula:** a formula derived from a trained model is allowed when no published formula exists, it is a short readable formula with fixed constants, it was derived on varied music and not only on the owner's library, it passed a bar written down beforehand on human ratings and on tracks unseen during derivation, the model's license permits it, and the field's description names its origin. If it fails any of these, the property stays with the model, outside Sonara.
 - **Removed descriptors** are listed in `sonara/src/analyze/registry.rs` under "Removed, waiting for a verified formula". One returns only with a verified formula or the owner's own labels. Do not leave always-`None` fields for them.
 - **`None` next to a confidence means the measurement was undecidable** on this track: on abstention keep the confidence and store `None`. `None` without a confidence means the feature was not requested or the property is undefined on the track.
-- **Synthetic signals show only that code works.** They never show that DSP is right, and a result on them is no reason to change an algorithm. Correctness and every change of a value are judged on real tracks, toolbox functions included. Loudness against the signals its standard defines is the one exception.
+- **Synthetic signals show only that code works.** They never show that DSP is right, and a result on them is no reason to change an algorithm. Correctness and every change of a value are judged on real tracks, toolbox functions included. The one exception is a signal that a standard itself defines as its reference: loudness against the test signals of its standard, sharpness and roughness against the sounds that define 1 acum and 1 asper.
 - **BPM, key and chords:** a change needs before/after numbers on real tracks (`check_tracks.py`), not on GiantSteps or RWC. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
 - **New descriptor:** follow `docs/agents/descriptor-workflow.md` *(local)*.
 
@@ -40,7 +40,7 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 - **Modes:** opt-in families such as `beatgrid` and `hpss` run in `full` mode or through `features=[...]`. `compact` and `playlist` never enable them. A result holds what was requested, without leaked dependencies.
 - **Stored results:** additive fields use per-feature freshness: `feature_dependencies()` says what a missing feature needs, and `augment_analysis` adds it to a stored record but refuses a record from another schema version.
 - **Packaging:** wheels target abi3 `cp310`; repo tooling needs Python ≥ 3.11. Symphonia is pinned to `=0.6.1`, Hound is a patched vendored copy. Update `BUILD-METADATA.md` only for a published fork release.
-- **Where files go:** the library description in `README.md`, shipped changes in `CHANGELOG.md`. Plans and decisions go where [Agent skills](#agent-skills) says, research to `docs/research/`. `docs/` and `openspec/` are not in git and are never committed: a normal search skips them, use `rg --no-ignore`. Measurement scripts go to `bench/<topic>/`. Never create `locals/`.
+- **Where files go:** the library description in `README.md`, shipped changes in `CHANGELOG.md`. Unsettled ideas and backlog go to `docs/IDEAS.md`, plans and decisions where [Agent skills](#agent-skills) says, research to `docs/research/`. `docs/` and `openspec/` are not in git and are never committed: a normal search skips them, use `rg --no-ignore`. Measurement scripts go to `bench/<topic>/`. Never create `locals/`.
 
 ### User documentation
 
@@ -69,7 +69,7 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 | **The whole task is ready** | **The gate, once:** `.\.venv\Scripts\python.exe scripts/run_gate.py`. It runs clippy, the core tests, the bindings build, the Python suites and `check_tracks.py` |
 
 - **One gate per task.** Run it after the last edit of a task that changes computed values, the API, bindings, dependencies or code structure, or when the owner asks for it. Between the steps of a series, check each step with its diff, `cargo check`, the targeted tests and `check_tracks.py`; a step commit does not need the gate.
-- **`check_tracks.py`** only reports. A refactor moves nothing. After any other edit tell the owner which fields moved, on how many tracks and by how much; `--save` makes the new values the snapshot and runs only after the owner accepts them. The script and `tracks.json` stay out of git: the snapshot names the owner's tracks.
+- **`check_tracks.py`** only reports a moved value. It fails, and the gate with it, when the bindings do not build, the snapshot is missing or a track cannot be analyzed. A refactor moves nothing. After any other edit tell the owner which fields moved, on how many tracks and by how much; `--save` makes the new values the snapshot and runs only after the owner accepts them. The script and `tracks.json` stay out of git: the snapshot names the owner's tracks.
 - **Tests:** unit tests sit at the bottom of their module. Files in `tests/python/` run as plain scripts: a pytest-style function without a driver silently runs nothing. `scripts/run_python_tests.py` runs that set alone.
 - **Analysis speed:** benchmark the Rust runner on real files with `bench/refactor-tools/speed/compare.ps1` *(local)*.
 - **Independent references** on the owner's machine: `audio-python` from `C:\Utils\tools\audio` (librosa, pyloudnorm), the Essentia executables (mainly `essentia_streaming_extractor_music`), `ffmpeg` and `ffprobe` on PATH. For native dynamics run `audio-python bench/native-dynamics/verify.py ebu` with bindings built; `itu` covers BS.2217, `tracks` regenerates the 30-track report.
@@ -80,7 +80,7 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 2. For `.rs` files run `.\.venv\Scripts\python.exe scripts/check_clippy.py`: no new warnings. A gate that has just passed covers it.
 3. Check for unexpected tracked changes.
 
-In Claude Code the hook `.claude/hooks/commit_guard.py` refuses a commit of Rust code without `rust-skills`, the review and a run of `check_tracks.py`, the last two after the last `.rs` edit. Codex has no such hook: follow the steps yourself.
+In Claude Code the hook `.claude/hooks/commit_guard.py` refuses a commit of Rust code without `rust-skills`, the review and a run of `check_tracks.py`, the last two after the last `.rs` edit. It reads the working tree, not the commit: any changed or new `.rs` file outside the untracked `bench/` scripts asks for all three, a comment-only edit included, and it sees that the review and the check ran, not what they found. Codex has no such hook: follow the steps yourself.
 
 In the report, give passed mandatory checks in one line; name a check only when it failed or was skipped, and say why.
 
@@ -104,11 +104,11 @@ The last section, `## graphify`, is graphify's own text. Keep it verbatim and al
 
 ## Technical documentation
 
-`docs/agents/technical/` *(local)* describes the code at one revision, named in its entry point `INDEX.md`: every function, every descriptor with its mathematics, the recorded reason for each construct that looks wrong, the invariants, and what moves when a component changes.
+`docs/agents/technical/` *(local)* holds what the code does not show: the meaning, formula and sources of every descriptor, the recorded reason for each construct that looks wrong, the invariants, the open questions, and what must change together with no call between the places. What a function does and who calls it comes from the source and from graphify. Entry point: `INDEX.md`.
 
-- **Before changing code:** read `INDEX.md`, take the route of the task, then follow `CHANGE_SAFETY.md`. Look up code that seems wrong, redundant or unusual in `decisions/`, `invariants/` and `OPEN_QUESTIONS.md` first: it stays as it is until its behavior, its reason and everything that depends on it are established.
-- **The source decides.** The documents were written without running anything, and the code may have changed since their revision: `INDEX.md` gives the command that shows what changed in a file. Confirm a predicted test outcome by running the test.
-- **A change updates the meaning of its documents in the same task:** the module document, the descriptor document, and the decision, invariant and impact entries whose statement is no longer true; then the link, table and id checks listed in `COVERAGE.md`. Name functions, and leave existing line numbers as they are until this documentation is rewritten: find a cited place by its function. Record a suspected defect that you leave alone in `OPEN_QUESTIONS.md`.
+- **Before changing code:** read `INDEX.md`, take the route of the task, then follow `CHANGE_SAFETY.md`. Search `decisions/`, `invariants/` and `questions/` for the name of code that seems wrong, redundant or unusual first: it stays as it is until its behavior, its reason and everything that depends on it are established.
+- **The source decides.** Each document names the commit it was checked at, and `tools/check_anchors.py` lists the documents whose source files changed since. The documents were written without running anything: confirm a predicted test outcome by running the test.
+- **A change updates the meaning of its documents in the same task:** the descriptor document, the component note, and the decision, invariant and question entries whose statement is no longer true, each with its `Checked:` line; then the four checks of `CONVENTIONS.md`, "Checks". Cite code as `` `path::symbol` ``, by the name of the function. Record a suspected defect that you leave alone as an entry in `questions/`.
 
 ## Research
 

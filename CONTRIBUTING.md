@@ -85,6 +85,7 @@ cargo check --manifest-path bench/bpm-grid/runner/Cargo.toml
 2. `cargo test -p sonara`
 3. `scripts/build_bindings.py`, which runs `maturin develop --release --locked` only if the sources changed since the last build
 4. `scripts/run_python_tests.py`
+5. `scripts/check_tracks.py`, where this local script exists: it compares real tracks with a stored snapshot
 
 It prints one line per step and `GATE PASSED` or `GATE FAILED`. Run it once, after the last edit.
 
