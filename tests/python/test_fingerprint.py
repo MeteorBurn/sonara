@@ -151,6 +151,24 @@ def _accepts_dicts_and_strings():
 
 test("fingerprint_match accepts dicts and strings", _accepts_dicts_and_strings)
 
+
+def _foreign_version_raises():
+    r = analyze_fp(_base)
+    for version in (999, "999", -1, 999.0):
+        foreign = {**r, "fingerprint_version": version}
+        for pair in ((foreign, r), (r, foreign)):
+            try:
+                sonara.fingerprint_match(*pair)
+            except ValueError:
+                continue
+            raise AssertionError(f"fingerprint_version {version!r} was compared")
+    unnamed = {"fingerprint": r["fingerprint"]}
+    for record in (unnamed, {**unnamed, "fingerprint_version": None}):
+        assert sonara.fingerprint_match(record, r) == 1.0, "a record without a version must match"
+
+
+test("foreign fingerprint_version raises ValueError", _foreign_version_raises)
+
 # ------------------------------------------------------------
 print(f"\n{'='*70}")
 print(f"  RESULTS: {passed} PASSED, {failed} FAILED out of {passed + failed} tests")

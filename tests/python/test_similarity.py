@@ -140,6 +140,33 @@ def t_version_mismatch_raises():
     raise AssertionError("expected ValueError on embedding_version mismatch")
 
 
+def _refused(a, b):
+    try:
+        sonara.similarity(a, b)
+    except ValueError:
+        return True
+    return False
+
+
+def t_foreign_version_raises():
+    # Two records of one foreign version agree with each other, not with this build.
+    for version in (sonara.SIMILARITY_VERSION - 1, 999, "1"):
+        foreign = {**r_emb, "embedding_version": version}
+        assert _refused(foreign, foreign), f"two records of version {version!r} compared"
+        assert _refused(foreign, r_emb["embedding"]), f"version {version!r} compared with a vector"
+        assert _refused(r_emb["embedding"], foreign), f"a vector compared with version {version!r}"
+    unnamed = {"embedding": r_emb["embedding"]}
+    assert not _refused(unnamed, r_emb), "a record without a version must still compare"
+
+
+def t_schema_mismatch_raises():
+    # The embedding kept its version while analysis schemas changed values it is built from.
+    schema = r_emb["provenance"]["schema_version"]
+    old = {**r_emb, "provenance": {**r_emb["provenance"], "schema_version": schema - 1}}
+    assert _refused(old, r_emb) and _refused(r_emb, old)
+    assert not _refused(old, old), "two records of one schema must compare"
+
+
 def t_missing_embedding_raises():
     r = sonara.analyze_signal(y_kick120, sr=sr, mode="compact")
     try:
@@ -147,6 +174,10 @@ def t_missing_embedding_raises():
     except ValueError:
         return
     raise AssertionError("expected ValueError when embedding absent")
+
+
+def t_null_embedding_raises():
+    assert _refused({**r_emb, "embedding": None}, r_emb)
 
 
 # ------------------------------------------------------------
@@ -221,7 +252,10 @@ test("similarity works on raw lists", t_raw_lists_work)
 test("similarity works on numpy arrays", t_numpy_arrays_work)
 test("similarity is in [0,1]", t_in_unit_interval)
 test("version mismatch raises ValueError", t_version_mismatch_raises)
+test("foreign embedding_version raises ValueError", t_foreign_version_raises)
+test("schema mismatch raises ValueError", t_schema_mismatch_raises)
 test("missing embedding raises ValueError", t_missing_embedding_raises)
+test("embedding None raises ValueError", t_null_embedding_raises)
 test("profile kwarg accepted", t_profile_kwarg_accepted)
 test("profile='default' equals no-kwarg result", t_default_profile_equals_no_kwarg)
 test("profile='timbre' changes the value", t_timbre_changes_value)

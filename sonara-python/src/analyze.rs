@@ -247,12 +247,13 @@ fn extract_fp_string(obj: &Bound<'_, PyAny>) -> PyResult<String> {
             if let Some(version) = obj
                 .get_item("fingerprint_version")
                 .ok()
-                .and_then(|v| v.extract::<u32>().ok())
+                .filter(|v| !v.is_none())
             {
-                if version != sonara::fingerprint::FINGERPRINT_VERSION {
+                if !version.eq(sonara::fingerprint::FINGERPRINT_VERSION)? {
                     return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                        "fingerprint_version {version} does not match this build's \
+                        "fingerprint_version {} does not match this build's \
                          FINGERPRINT_VERSION {}; re-fingerprint the audio",
+                        version.repr()?,
                         sonara::fingerprint::FINGERPRINT_VERSION
                     )));
                 }

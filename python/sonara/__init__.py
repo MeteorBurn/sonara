@@ -172,15 +172,21 @@ def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bp
 # --- similarity ---
 def _as_embedding(x):
     """Extract an embedding vector (list of float) from a TrackAnalysis dict or
-    accept a raw vector (list / numpy array) as-is. Returns (vector, version)."""
+    accept a raw vector (list / numpy array) as-is. Returns (vector, schema_version)."""
     # Mapping (TrackAnalysis is a dict subclass) → pull the stored embedding.
     if isinstance(x, dict):
-        if "embedding" not in x:
+        if x.get("embedding") is None:
             raise ValueError(
                 "TrackAnalysis has no 'embedding'; analyze with "
                 "features=['embedding'] to compute the similarity vector"
             )
-        return list(x["embedding"]), x.get("embedding_version")
+        version = x.get("embedding_version")
+        if version is not None and version != SIMILARITY_VERSION:
+            raise ValueError(
+                f"embedding_version {version!r} does not match this build's "
+                f"SIMILARITY_VERSION {SIMILARITY_VERSION}; re-analyze the audio"
+            )
+        return list(x["embedding"]), (x.get("provenance") or {}).get("schema_version")
     # Raw vector (list, tuple, or numpy array).
     return [float(v) for v in x], None
 
@@ -199,16 +205,17 @@ def similarity(a, b, *, profile="default"):
     change the stored vector — see ``sonara.SIMILARITY_PROFILES`` for the
     name → weight-table-version map. Unknown names raise ``ValueError``.
 
-    Raises ``ValueError`` if two dict inputs carry different
-    ``embedding_version`` values (their vectors are not comparable), if the
-    two vectors differ in length, or if either holds a non-finite value.
+    Raises ``ValueError`` if a dict input carries an ``embedding_version`` other
+    than ``sonara.SIMILARITY_VERSION``, if two dict inputs carry different
+    ``provenance.schema_version`` values (their vectors are not comparable), if
+    the two vectors differ in length, or if either holds a non-finite value.
     """
-    va, ver_a = _as_embedding(a)
-    vb, ver_b = _as_embedding(b)
-    if ver_a is not None and ver_b is not None and ver_a != ver_b:
+    va, schema_a = _as_embedding(a)
+    vb, schema_b = _as_embedding(b)
+    if schema_a is not None and schema_b is not None and schema_a != schema_b:
         raise ValueError(
-            f"embedding_version mismatch ({ver_a} != {ver_b}); "
-            "vectors from different layout versions are not comparable"
+            f"schema_version mismatch ({schema_a!r} != {schema_b!r}); the embeddings are "
+            "built from differently measured values: re-analyze the older record"
         )
     return _similarity(va, vb, profile=profile)
 

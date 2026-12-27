@@ -297,6 +297,13 @@ All notable changes to sonara are documented in this file.
 - MP3 tags: `tags.original_year` is read from `TXXX` frames named
   `originalyear` or `originaldate`, and the day and month of a `TDAT` frame are
   no longer taken for `tags.year`.
+- `similarity` refuses a record whose `embedding_version` is not this build's,
+  also against a vector or a record of the same foreign version, and two
+  records of different analysis schemas, whose embeddings are built from
+  differently measured values. An `embedding` of `None` raises `ValueError`
+  instead of `TypeError`.
+- `fingerprint_match` refuses every foreign `fingerprint_version`; one that was
+  not a whole number, such as `"2"`, was skipped.
 - Bad settings fail once, before any file is read: an unknown feature name or
   an invalid tempo range raises one `ValueError`.
 - Single Python calls (`analyze_file`, `analyze_signal`, `augment_analysis`,
