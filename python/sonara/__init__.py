@@ -85,7 +85,7 @@ def analyze_signal(y, *, sr=22050, target_sr=None, mode="compact", features=None
     (mono) or a 2-D array shaped ``(channels, samples)``. Integer samples
     (such as 16-bit PCM) raise ``TypeError``; a 2-D array with more channels
     than samples raises ``ValueError`` (it is ``(samples, channels)`` and
-    needs transposing).
+    needs transposing). Do not modify ``y`` from another thread until the call returns.
 
     ``sr`` is the sample rate of ``y``. ``target_sr`` is the rate the analysis
     runs at; ``None`` analyzes at ``sr``. Loudness, dynamics and the stereo
