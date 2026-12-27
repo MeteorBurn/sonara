@@ -216,7 +216,8 @@ pub(crate) fn analyze_signal_inner(
     let (leading_silence, trailing_silence) =
         silence_offsets(rms_frames.as_slice().unwrap(), sr, hop_length, -60.0);
     let silent_frames = (trailing_silence * sr_f / hop_length as Float).round() as usize;
-    beat_positions.carry_grid_to(n_frames - silent_frames, &mut beats);
+    // On a silent track of many hours the `f32` rounding can exceed `n_frames`.
+    beat_positions.carry_grid_to(n_frames.saturating_sub(silent_frames), &mut beats);
 
     // Another algorithm's grid takes the place of the tracked beats and their tempo;
     // `grid_stability`, which asks how evenly the music keeps time, keeps the tracked ones.

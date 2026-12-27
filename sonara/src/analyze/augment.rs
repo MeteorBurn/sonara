@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::config::AnalysisConfig;
-use super::input::analyze_file;
+use super::input::{analyze_file, catch_analysis_panic};
 use super::registry::{
     analysis_feature_names, canonical_feature_name, feature_spec, DependencyClass,
     EMBEDDING_EVIDENCE,
@@ -438,7 +438,18 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
 ///   `None` is first expanded to the mode's default feature set, which
 ///   describes the same emitted fields — an explicit list overrides the mode,
 ///   so the expansion preserves meaning).
+/// - **Internal failure**: a panic inside the call is returned as
+///   [`SonaraError::Numerical`].
 pub fn augment_analysis(
+    cached: &TrackAnalysis,
+    features: &[&str],
+    audio: Option<&Path>,
+    config: &AnalysisConfig,
+) -> Result<TrackAnalysis> {
+    catch_analysis_panic(|| augment_analysis_unguarded(cached, features, audio, config))
+}
+
+fn augment_analysis_unguarded(
     cached: &TrackAnalysis,
     features: &[&str],
     audio: Option<&Path>,
@@ -777,6 +788,20 @@ mod tests {
             }
             other => panic!("expected InvalidParameter, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_augment_panic_on_a_damaged_record_is_an_error() {
+        let y = sine(440.0, SR, 2.0);
+        let mut record = analyze_signal(y.view(), SR, &feature_config(&["chroma"])).unwrap();
+        // Overflows the key correlation to NaN, which the ranking cannot order: any panic will do here.
+        record.chroma_mean = Some(vec![3e38; 12]);
+        let result =
+            augment_analysis(&record, &["key_candidates"], None, &AnalysisConfig::default());
+        assert!(
+            matches!(&result, Err(SonaraError::Numerical(reason)) if reason.starts_with("analysis panicked")),
+            "{result:?}"
+        );
     }
 
     #[test]

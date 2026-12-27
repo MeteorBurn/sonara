@@ -291,6 +291,9 @@ All notable changes to sonara are documented in this file.
 - An MP3, FLAC, M4A or OGG file whose header claims more audio than memory can
   hold no longer ends the process. The file gives what its data hold, or an
   error of its own, and the other files of an `analyze_batch` are not affected.
+- `augment_analysis` raises `RuntimeError` when it fails inside, for example on
+  damaged numbers in the stored record. It could raise a `PanicException`,
+  which `except Exception` does not catch.
 - Bad settings fail once, before any file is read: an unknown feature name or
   an invalid tempo range raises one `ValueError`.
 - Single Python calls (`analyze_file`, `analyze_signal`, `augment_analysis`,
