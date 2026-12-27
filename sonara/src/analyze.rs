@@ -26,7 +26,7 @@
 //! - **Chroma**: proper chroma filterbank (sparse projection)
 //! - **Spectral contrast**: log-spaced frequency bands with partial sort
 //! - **HPCP / chords**: spectral peak detection with harmonic weighting (Gomez 2006)
-//! - **Dissonance**: Sethares (1998) Plomp-Levelt model
+//! - **Dissonance**: Hutchinson & Knopoff (1978) on the spectral peaks
 //! - All features are fused into a single FFT pass to minimize cache pressure.
 //!
 //! ## Where things live

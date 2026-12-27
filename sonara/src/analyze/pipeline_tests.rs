@@ -507,6 +507,20 @@ fn test_optin_triggers_extended_pass_without_leaking_dependencies() {
 }
 
 #[test]
+fn dissonance_covers_the_sounding_frames_only() {
+    let cfg = feature_config(&["dissonance"]);
+    let rough = sine(2000.0, SR, 4.0) + sine(2120.0, SR, 4.0);
+    let mut padded = rough.to_vec();
+    padded.resize(3 * rough.len(), 0.0);
+    let alone = analyze_signal(rough.view(), SR, &cfg).unwrap().dissonance.unwrap();
+    let padded = analyze_signal(Array1::from(padded).view(), SR, &cfg).unwrap().dissonance.unwrap();
+    // Only the few frames at the joint differ.
+    assert!(alone > 0.1 && (padded / alone - 1.0).abs() < 0.02, "{padded} vs {alone}");
+    let silent = analyze_signal(Array1::zeros(SR as usize).view(), SR, &cfg).unwrap();
+    assert_eq!(silent.dissonance.map(Float::to_bits), Some(0), "0, not -0.0");
+}
+
+#[test]
 fn test_structure_is_opt_in() {
     let y = sine(440.0, 22050, 15.0);
     // Playlist mode must NOT compute structure (Full computes everything).

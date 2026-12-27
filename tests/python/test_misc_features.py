@@ -181,6 +181,18 @@ def test_bpm_confidence_always_present():
 test("bpm_confidence present + [0,1] in every mode", test_bpm_confidence_always_present)
 
 
+def test_dissonance_from_peaks_rejects_unequal_lists():
+    assert abs(sonara.dissonance_from_peaks([440.0, 466.16], [1.0, 1.0]) - 0.4909) < 1e-3
+    try:
+        sonara.dissonance_from_peaks([440.0, 466.16], [1.0, 1.0, 1.0])
+    except ValueError:
+        return
+    raise AssertionError("lists of different lengths must raise ValueError")
+
+
+test("dissonance_from_peaks checks its lists", test_dissonance_from_peaks_rejects_unequal_lists)
+
+
 # ------------------------------------------------------------
 # Summary
 # ------------------------------------------------------------

@@ -88,6 +88,11 @@ pub fn py_dissonance_from_peaks<'py>(
     peaks_freq: Vec<Float>,
     peaks_mag: Vec<Float>,
 ) -> PyResult<Float> {
+    if peaks_freq.len() != peaks_mag.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "peaks_freq and peaks_mag must have the same length",
+        ));
+    }
     Ok(rs::dissonance_from_peaks(&peaks_freq, &peaks_mag))
 }
 

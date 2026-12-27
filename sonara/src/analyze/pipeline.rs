@@ -141,7 +141,7 @@ pub(crate) fn analyze_signal_inner(
         flux_sq_sum,
         tuning_sum,
         tuning_frames,
-        dissonance_acc,
+        dissonance_frames,
         hpss_percussive_ratio,
         band_power,
         percussive_power,
@@ -570,7 +570,7 @@ pub(crate) fn analyze_signal_inner(
         };
 
     // ================================================================
-    // TONAL: chords from fused HPCP, dissonance from fused accumulator
+    // TONAL: chords from fused HPCP, dissonance from the frame values
     // ================================================================
 
     let wants_chords = extended && config.wants("chords");
@@ -597,10 +597,7 @@ pub(crate) fn analyze_signal_inner(
         };
 
     let dissonance_val = if wants_diss && n_frames > 0 {
-        Some(crate::tonal::fused_mean_dissonance(
-            dissonance_acc,
-            n_frames,
-        ))
+        Some(crate::tonal::mean_dissonance(&dissonance_frames, &sounding))
     } else {
         None
     };

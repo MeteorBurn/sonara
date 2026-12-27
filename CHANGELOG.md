@@ -34,7 +34,7 @@ All notable changes to sonara are documented in this file.
   fresh run: the chord fields (`chord_sequence`, `chord_events`,
   `chord_change_rate`, `predominant_chord`); `loudness_lufs` and
   `replaygain_db`; `spectral_flatness_*` and `spectral_contrast_*`, which cover
-  the sounding frames only; `embedding` dimensions 25-30, 34, 39 and
+  the sounding frames only; `dissonance`; `embedding` dimensions 25-30, 34, 39, 41 and
   42, and the free places 37, 46 and 47; `beats`, `bpm`, `bpm_raw` and the
   fields measured on the beats;
   `downbeats`, chosen where the sections change and on a 3-beat bar
@@ -123,6 +123,14 @@ All notable changes to sonara are documented in this file.
   values are not comparable. The old feature name in `features=[...]` is an unknown
   feature name, and code that reads the old keys finds nothing. The feature takes more
   processor time.
+- **`dissonance` follows a published formula.** It is the roughness of Hutchinson and
+  Knopoff (1978) between the spectral peaks, averaged over the sounding frames and limited
+  to 1. The old value divided by the sum of the pair weights: it could not exceed 0.18, a
+  faint partial counted like a loud one, and silence lowered it. Old and new values are not
+  comparable, so set thresholds again; place 41 of `embedding` holds the new value, and
+  distances to stored vectors shift. The functions `dissonance` and `dissonance_from_peaks`
+  use the same formula; the second has no upper limit and raises `ValueError` for lists of
+  different lengths.
 - **Three free places in `embedding`.** The vector keeps its 48 places and their
   order, but places 37, 46 and 47 (counted from 0), which held danceability, energy
   and valence, are 0.5 for every track and weigh 0 in both similarity profiles, so

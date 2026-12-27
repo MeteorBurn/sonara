@@ -6,16 +6,17 @@
 //!
 //! Chord detection matches HPCP frames against chord templates via
 //! correlation. Dissonance measures perceived roughness using the
-//! Plomp-Levelt model.
+//! model of Hutchinson and Knopoff (1978).
 //!
 //! Two sets of functions live here. `hpcp`, `dissonance`, `dissonance_from_peaks` and
 //! `hpcp_and_dissonance` are standalone (the Python bindings call some of them). The analysis
 //! computes HPCP, chords and dissonance in its fused pass with `fused_spectral_peaks`,
-//! `fused_hpcp_add`, `fused_frame_dissonance`, `fused_mean_dissonance` and
-//! `chords_from_fused_hpcp`; the two sets are separate code.
+//! `fused_hpcp_add` and `chords_from_fused_hpcp`; the two sets are separate code, except that
+//! both take the dissonance of a frame from `dissonance_from_peaks`.
 
-use ndarray::{Array2, ArrayView1, ArrayView2};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 
+use crate::feature::frame_stats::sounding_frames;
 use crate::types::Float;
 
 // ============================================================
@@ -25,12 +26,11 @@ use crate::types::Float;
 /// Reference frequency for pitch class 0 (C) at A4 = 440 Hz.
 const C_REF: Float = 261.6256; // C4
 
-// Sethares (1998) parameters of the Plomp-Levelt dissonance curve.
-const SETHARES_B1: Float = 3.5144;
-const SETHARES_B2: Float = 5.7564;
-const SETHARES_D_MAX: Float = 0.24;
-const SETHARES_S1: Float = 0.0207;
-const SETHARES_S2: Float = 18.96;
+// Parncutt's fit of the Plomp-Levelt curve, `(y / a * exp(1 - y / a))^2`, as given with its
+// cutoff by Mashinter (2006): the distance in critical bandwidths where two tones sound
+// roughest, and the one from which they are smooth.
+const CBW_ROUGHEST: Float = 0.25;
+const CBW_CUTOFF: Float = 1.2;
 
 /// Note names for chord labels.
 const NOTE_NAMES: [&str; 12] = [
@@ -454,58 +454,76 @@ pub fn chord_descriptors(chords: &[String], duration_sec: Float) -> ChordDescrip
 }
 
 // ============================================================
-// Dissonance — Plomp-Levelt model
+// Dissonance — Hutchinson & Knopoff model
 // ============================================================
 
-/// Compute sensory dissonance from spectral peaks using the Sethares (1998) model.
+/// Sensory dissonance (roughness) of one set of tones, Hutchinson & Knopoff (1978):
 ///
-/// Based on Plomp-Levelt's psychoacoustic experiments, parameterized by Sethares
-/// in "Tuning, Timbre, Spectrum, Scale" (1998). For each pair of peaks, dissonance
-/// depends on frequency separation relative to a frequency-dependent critical band.
+/// ```text
+/// D = sum over pairs of a_i a_j g(y_ij) / sum of a_i^2
+/// y = |f_i - f_j| / (1.72 * mean(f_i, f_j)^0.65)     distance in critical bandwidths
+/// g = (y / 0.25 * exp(1 - y / 0.25))^2 below y = 1.2, else 0
+/// ```
 ///
-/// Returns a value in [0, 1] where 0 = consonant, 1 = maximally dissonant.
+/// Dividing by the energy makes the level cancel out and lets a faint tone count little.
+/// Dividing by the sum of the pair weights instead would score a pair by its distance alone,
+/// however faint one of its tones is.
+///
+/// Two equal tones reach 0.5 at most; dense clusters and noise exceed 1. 0 for fewer than
+/// two peaks. The two lists must have the same length.
 pub fn dissonance_from_peaks(peaks_freq: &[Float], peaks_mag: &[Float]) -> Float {
     let n = peaks_freq.len();
-    if n < 2 {
+    let energy: Float = peaks_mag.iter().map(|m| m * m).sum();
+    if energy <= 0.0 {
         return 0.0;
     }
 
-    let mut diss_sum = 0.0_f32;
-    let mut weight_sum = 0.0_f32;
-
+    // The mean frequency of a pair is at most its higher one, so its reach is too.
+    let reach: Vec<Float> = peaks_freq
+        .iter()
+        .map(|&f| CBW_CUTOFF * critical_bandwidth(f))
+        .collect();
+    let mut pair_sum = 0.0_f32;
     for i in 0..n {
         for j in (i + 1)..n {
-            let f_min = peaks_freq[i].min(peaks_freq[j]);
             let f_diff = (peaks_freq[i] - peaks_freq[j]).abs();
-
-            // Frequency-dependent scaling
-            let s = SETHARES_D_MAX / (SETHARES_S1 * f_min + SETHARES_S2);
-
-            // Plomp-Levelt curve
-            let d = (-SETHARES_B1 * s * f_diff).exp() - (-SETHARES_B2 * s * f_diff).exp();
-            let d = d.max(0.0);
-
-            let w = peaks_mag[i] * peaks_mag[j];
-            diss_sum += w * d;
-            weight_sum += w;
+            if f_diff >= reach[i].max(reach[j]) {
+                continue;
+            }
+            let y = f_diff / critical_bandwidth(0.5 * (peaks_freq[i] + peaks_freq[j]));
+            if y < CBW_CUTOFF {
+                let ratio = y / CBW_ROUGHEST;
+                let g = ratio * (1.0 - ratio).exp();
+                pair_sum += peaks_mag[i] * peaks_mag[j] * g * g;
+            }
         }
     }
-
-    if weight_sum > 0.0 {
-        (diss_sum / weight_sum).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
+    pair_sum / energy
 }
 
-/// Compute mean dissonance across all frames of a power spectrogram.
+/// Critical bandwidth in Hz around `freq`, as fitted by Hutchinson & Knopoff.
+fn critical_bandwidth(freq: Float) -> Float {
+    1.72 * freq.powf(0.65)
+}
+
+/// Dissonance of a track: the mean over its sounding frames, limited to 1; 0 when no frame
+/// sounds. The formula ignores the level, so a noise floor in a pause would read as very
+/// rough. The limit is for the mean only: single frames of music exceed it.
+pub(crate) fn mean_dissonance(frames: &[Float], sounding: &[usize]) -> Float {
+    // Not `sum()`: over no frame it is -0.0.
+    let sum = sounding.iter().fold(0.0, |sum, &t| sum + frames[t]);
+    (sum / sounding.len().max(1) as Float).min(1.0)
+}
+
+/// Dissonance of a power spectrogram: the mean of [`dissonance_from_peaks`] over the sounding
+/// frames, those within 60 dB of the loudest one, limited to 1.
 ///
 /// - `power_spec`: Power spectrogram (n_bins, n_frames)
 /// - `freqs`: Frequency of each bin
 /// - `peak_threshold`: Minimum magnitude for peak detection
 /// - `max_peaks`: Maximum number of peaks per frame
 ///
-/// Returns mean dissonance in [0, 1].
+/// Returns a value in [0, 1], higher is rougher.
 pub fn dissonance(
     power_spec: ArrayView2<Float>,
     freqs: ArrayView1<Float>,
@@ -519,9 +537,9 @@ pub fn dissonance(
     }
 
     let freqs_slice = freqs.as_slice().unwrap();
-    let mut total = 0.0_f32;
+    let mut frames = vec![0.0; n_frames];
 
-    for t in 0..n_frames {
+    for (t, frame) in frames.iter_mut().enumerate() {
         let power_col: Vec<Float> = (0..n_bins).map(|i| power_spec[(i, t)]).collect();
         let peaks = detect_spectral_peaks(
             &power_col,
@@ -535,17 +553,27 @@ pub fn dissonance(
         if peaks.len() >= 2 {
             let pf: Vec<Float> = peaks.iter().map(|p| p.freq).collect();
             let pm: Vec<Float> = peaks.iter().map(|p| p.mag).collect();
-            total += dissonance_from_peaks(&pf, &pm);
+            *frame = dissonance_from_peaks(&pf, &pm);
         }
     }
 
-    total / n_frames as Float
+    mean_dissonance(&frames, &sounding_columns(power_spec))
+}
+
+/// The sounding frames of a power spectrogram; the root of a column's power stands for the RMS.
+fn sounding_columns(power_spec: ArrayView2<Float>) -> Vec<usize> {
+    let levels: Array1<Float> = power_spec
+        .columns()
+        .into_iter()
+        .map(|column| column.sum().sqrt())
+        .collect();
+    sounding_frames(&levels, levels.len())
 }
 
 /// Compute HPCP and dissonance from a power spectrogram in a single pass,
 /// sharing peak detection between both algorithms.
 ///
-/// Returns (hpcp, dissonance_mean).
+/// Returns (hpcp, dissonance), the second as [`dissonance`] does.
 pub fn hpcp_and_dissonance(
     power_spec: ArrayView2<Float>,
     freqs: ArrayView1<Float>,
@@ -558,7 +586,7 @@ pub fn hpcp_and_dissonance(
     let n_frames = power_spec.ncols();
     let n_bins = power_spec.nrows();
     let mut hpcp_result = Array2::<Float>::zeros((12, n_frames));
-    let mut diss_total = 0.0_f32;
+    let mut frames = vec![0.0; n_frames];
 
     let freqs_slice = freqs.as_slice().unwrap();
 
@@ -610,17 +638,12 @@ pub fn hpcp_and_dissonance(
         if peaks.len() >= 2 {
             let pf: Vec<Float> = peaks.iter().map(|p| p.freq).collect();
             let pm: Vec<Float> = peaks.iter().map(|p| p.mag).collect();
-            diss_total += dissonance_from_peaks(&pf, &pm);
+            frames[t] = dissonance_from_peaks(&pf, &pm);
         }
     }
 
-    let diss_mean = if n_frames > 0 {
-        diss_total / n_frames as Float
-    } else {
-        0.0
-    };
-
-    (hpcp_result, diss_mean)
+    let dissonance = mean_dissonance(&frames, &sounding_columns(power_spec));
+    (hpcp_result, dissonance)
 }
 
 /// A chord with its time span, in seconds.
@@ -799,59 +822,6 @@ pub(crate) fn fused_hpcp_add(
     }
 }
 
-/// Dissonance of one frame from the same peaks (Sethares 1998).
-pub(crate) fn fused_frame_dissonance(
-    n_peaks: usize,
-    peaks_freq: &[Float],
-    peaks_mag: &[Float],
-) -> Float {
-    let mut frame_diss = 0.0_f32;
-    if n_peaks >= 2 {
-        let mut diss_sum = 0.0_f32;
-        let mut weight_sum = 0.0_f32;
-        // The exponent factors of a pair depend only on its lower frequency.
-        let factors: Vec<[Float; 2]> = peaks_freq[..n_peaks]
-            .iter()
-            .map(|&f| {
-                let s = SETHARES_D_MAX / (SETHARES_S1 * f + SETHARES_S2);
-                [-SETHARES_B1 * s, -SETHARES_B2 * s]
-            })
-            .collect();
-        for i in 0..n_peaks {
-            for j in (i + 1)..n_peaks {
-                let lower = if peaks_freq[j] < peaks_freq[i] { j } else { i };
-                let [b1, b2] = factors[lower];
-                let f_diff = (peaks_freq[i] - peaks_freq[j]).abs();
-                let w = peaks_mag[i] * peaks_mag[j];
-                weight_sum += w;
-                // Skip a pair too weak to change the sum: 1.442 < log2(e), so d <= 2^-n, and a
-                // term of at most 2^-25 of a normal sum rounds away. Testing against 2^-26
-                // leaves a factor of two for the rounding of `exp` and of the products.
-                let y = b1 * f_diff;
-                let n = (y * -1.442).min(126.0) as u32;
-                let max_term = w.abs() * Float::from_bits((127 - n) << 23);
-                if diss_sum > 1e-20
-                    && diss_sum.is_finite()
-                    && max_term <= diss_sum * (Float::EPSILON / 8.0)
-                {
-                    continue;
-                }
-                let d = (y.exp() - (b2 * f_diff).exp()).max(0.0);
-                diss_sum += w * d;
-            }
-        }
-        if weight_sum > 0.0 {
-            frame_diss = (diss_sum / weight_sum).clamp(0.0, 1.0);
-        }
-    }
-    frame_diss
-}
-
-/// Dissonance of a track: the mean of its frames' dissonance, from their sum.
-pub(crate) fn fused_mean_dissonance(dissonance_acc: Float, n_frames: usize) -> Float {
-    dissonance_acc / n_frames as Float
-}
-
 /// Number of HPCP harmonics.
 pub(crate) const N_HPCP_HARMONICS: usize = 4;
 /// Max spectral peaks for HPCP/dissonance.
@@ -975,6 +945,46 @@ mod tests {
             d > d_octave * 10.0,
             "Minor second ({d}) should be much more dissonant than octave ({d_octave})"
         );
+    }
+
+    #[test]
+    fn dissonance_of_a_peak_list_follows_hutchinson_knopoff() {
+        // Two equal tones: a1 a2 g / (a1^2 + a2^2) = g / 2, with g = 0.9818 a semitone above A4.
+        let equal = dissonance_from_peaks(&[440.0, 466.16], &[1.0, 1.0]);
+        assert!((equal - 0.4909).abs() < 1e-3, "{equal}");
+        // The level does not matter, the balance of the two tones does.
+        let quiet = dissonance_from_peaks(&[440.0, 466.16], &[0.01, 0.01]);
+        assert!((quiet - equal).abs() < 1e-5, "{quiet} vs {equal}");
+        let faint = dissonance_from_peaks(&[440.0, 466.16], &[1.0, 0.001]);
+        assert!(faint < 0.01 * equal, "{faint}");
+    }
+
+    #[test]
+    fn dissonance_of_a_spectrogram_is_the_limited_mean_of_its_sounding_frames() {
+        let freqs = Array1::from_shape_fn(2049, |i| i as Float * 22050.0 / 4096.0);
+        let spectrum = |bins: &[usize], power: Float| {
+            let mut column = Array1::<Float>::zeros(2049);
+            for &b in bins {
+                column[b] = power;
+            }
+            column
+        };
+        // Smooth loud frames, then rough ones 70 dB below them.
+        let mut power = Array2::<Float>::zeros((2049, 6));
+        for t in 0..6 {
+            let column = if t < 3 {
+                spectrum(&[82, 164], 1.0)
+            } else {
+                spectrum(&[82, 87], 1e-7)
+            };
+            power.column_mut(t).assign(&column);
+        }
+        assert_eq!(dissonance(power.view(), freqs.view(), 0.0, 50), 0.0);
+
+        // Fifty equal peaks three bins apart exceed 1 before the limit.
+        let bins: Vec<usize> = (0..50).map(|k| 100 + 3 * k).collect();
+        let dense = spectrum(&bins, 1.0).insert_axis(ndarray::Axis(1));
+        assert_eq!(dissonance(dense.view(), freqs.view(), 0.0, 50), 1.0);
     }
 
     #[test]

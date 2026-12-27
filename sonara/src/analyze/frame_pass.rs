@@ -78,7 +78,8 @@ pub(crate) struct FramePass {
     pub(crate) flux_sq_sum: f64,
     pub(crate) tuning_sum: [f64; 3],
     pub(crate) tuning_frames: usize,
-    pub(crate) dissonance_acc: Float,
+    /// Per frame; empty without `dissonance`.
+    pub(crate) dissonance_frames: Vec<Float>,
     pub(crate) hpss_percussive_ratio: Option<Float>,
     /// Per frame, Σ|X|² of the low, mid and high band; empty without `bar_levels` and `structure`.
     pub(crate) band_power: Vec<[f64; 3]>,
@@ -291,8 +292,7 @@ pub(crate) fn frame_pass(
             );
 
             if wants_dissonance {
-                frame_diss =
-                    crate::tonal::fused_frame_dissonance(n_peaks, &peaks_freq, &peaks_mag);
+                frame_diss = crate::tonal::dissonance_from_peaks(&peaks_freq, &peaks_mag);
             }
         }
 
@@ -322,12 +322,10 @@ pub(crate) fn frame_pass(
 
     // Scatter frame results into arrays, in frame order. Accumulators run
     // across chunks so every sum adds in the same order as one pass.
-    let mut dissonance_acc = 0.0_f32;
+    let mut dissonance_frames = Vec::new();
     let mut scatter_results = |base: usize,
                                frame_results: Vec<FrameResult>,
                                fluxes: Vec<Option<f64>>| {
-        let d_acc = &mut dissonance_acc;
-
         for (i, fr) in frame_results.into_iter().enumerate() {
             let t = base + i;
             centroids[t] = fr.centroid;
@@ -345,7 +343,9 @@ pub(crate) fn frame_pass(
                 for c in 0..12 {
                     hpcp_raw[(c, t)] = fr.hpcp_col[c];
                 }
-                *d_acc += fr.dissonance;
+                if wants_dissonance {
+                    dissonance_frames.push(fr.dissonance);
+                }
             }
             for (i, v) in fr.spectral_shape.into_iter().enumerate() {
                 if let Some(v) = v {
@@ -456,7 +456,7 @@ pub(crate) fn frame_pass(
         flux_sq_sum,
         tuning_sum,
         tuning_frames,
-        dissonance_acc,
+        dissonance_frames,
         hpss_percussive_ratio,
         band_power,
         percussive_power,

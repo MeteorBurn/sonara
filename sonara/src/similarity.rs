@@ -460,7 +460,7 @@ pub fn embed(a: &TrackAnalysis) -> Vec<Float> {
     v.push(lin01(a.dynamic_range_db, 0.0, 30.0));
 
     // ---- Tonal (dims 41..46) ----
-    // Dissonance already 0..1; neutral 0 if not computed.
+    // Dissonance is limited to 0..1; neutral 0 if not computed.
     v.push(finite_or(a.dissonance.unwrap_or(0.0), 0.0).clamp(0.0, 1.0));
     // Chord change rate: 0..4 changes/sec spans still .. busy.
     v.push(lin01(a.chord_change_rate.unwrap_or(0.0), 0.0, 4.0));

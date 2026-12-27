@@ -76,7 +76,9 @@ use crate::types::Float;
 /// power of two of the frame count), so they and `bpm_confidence` differ; a
 /// track whose strongest candidate
 /// lies at 90-95 BPM with a score near 4.0 can get another tempo and other
-/// beats. The other fields keep their meaning and units.
+/// beats. `dissonance` follows the formula of Hutchinson and Knopoff over the
+/// sounding frames, so every stored value differs, and with it dimension 41 of
+/// `embedding`. The other fields keep their meaning and units.
 pub const ANALYSIS_SCHEMA_VERSION: u32 = 8;
 
 /// Provenance metadata: how an analysis result was produced.
@@ -477,6 +479,10 @@ pub struct TrackAnalysis {
     pub chord_events: Option<Vec<ChordEvent>>,
     pub chord_change_rate: Option<Float>,
     pub predominant_chord: Option<String>,
+    /// How rough the strongest tones sound together, 0 to 1: the roughness of
+    /// Hutchinson & Knopoff (1978) between the spectral peaks of 40-5000 Hz,
+    /// averaged over the sounding frames (see `spectral_flatness_mean`). It does
+    /// not depend on the level; its scale depends on the frame length. 0 on silence.
     pub dissonance: Option<Float>,
 
     // -- Key (extended or full) --
