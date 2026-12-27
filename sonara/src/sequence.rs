@@ -38,26 +38,58 @@ pub fn dtw(
 
     // Compute accumulated cost matrix
     let mut d = Array2::<Float>::from_elem((n, m), Float::INFINITY);
-    d[(0, 0)] = c[(0, 0)];
+    let d_raw = d.as_slice_mut().expect("fresh Array2 is contiguous");
+    let c_cow = c.as_standard_layout();
+    let c_raw = c_cow.as_slice().expect("standard layout is contiguous");
+    d_raw[0] = c_raw[0];
 
-    for i in 0..n {
-        for j in 0..m {
-            if i == 0 && j == 0 {
-                continue;
+    if step_sizes_sigma.is_none() {
+        // Branchless fast path for the default 3-step constraint [(1,1), (0,1), (1,0)].
+        for j in 1..m {
+            d_raw[j] = c_raw[j] + d_raw[j - 1];
+        }
+        for i in 1..n {
+            let (prev_part, curr_part) = d_raw.split_at_mut(i * m);
+            let prev = &prev_part[(i - 1) * m..];
+            let curr = &mut curr_part[..m];
+            let c_row = &c_raw[i * m..(i + 1) * m];
+            curr[0] = c_row[0] + prev[0];
+            for j in 1..m {
+                let mut best = prev[j - 1];
+                let left = curr[j - 1];
+                if left < best {
+                    best = left;
+                }
+                let up = prev[j];
+                if up < best {
+                    best = up;
+                }
+                curr[j] = c_row[j] + best;
             }
-            let mut best = Float::INFINITY;
-            for &(di, dj) in steps {
-                if di == 0 && dj == 0 {
+        }
+    } else {
+        let active_steps: Vec<(usize, usize)> = steps
+            .iter()
+            .copied()
+            .filter(|&(di, dj)| di != 0 || dj != 0)
+            .collect();
+        for i in 0..n {
+            let row_off = i * m;
+            for j in 0..m {
+                if i == 0 && j == 0 {
                     continue;
                 }
-                if i >= di && j >= dj {
-                    let prev = d[(i - di, j - dj)];
-                    if prev < best {
-                        best = prev;
+                let mut best = Float::INFINITY;
+                for &(di, dj) in &active_steps {
+                    if i >= di && j >= dj {
+                        let prev = d_raw[(i - di) * m + (j - dj)];
+                        if prev < best {
+                            best = prev;
+                        }
                     }
                 }
+                d_raw[row_off + j] = c_raw[row_off + j] + best;
             }
-            d[(i, j)] = c[(i, j)] + best;
         }
     }
 
@@ -143,6 +175,58 @@ pub fn rqa(sim: ArrayView2<Float>) -> Result<Array2<Float>> {
 // Viterbi algorithm
 // ============================================================
 
+/// 8-lane SIMD-friendly `argmax_i (prev[i] + trans_col[i])` with exact
+/// lowest-index tie-breaking identical to a sequential `0..n` scan.
+#[inline]
+fn argmax_sum(prev: &[Float], trans_col: &[Float]) -> (Float, usize) {
+    const LANES: usize = 8;
+    if prev.len() < 2 * LANES {
+        let mut best_val = Float::NEG_INFINITY;
+        let mut best_state = 0usize;
+        for (i, (&p, &tr)) in prev.iter().zip(trans_col).enumerate() {
+            let v = p + tr;
+            if v > best_val {
+                best_val = v;
+                best_state = i;
+            }
+        }
+        return (best_val, best_state);
+    }
+    let mut best_vals = [Float::NEG_INFINITY; LANES];
+    let mut best_idxs = [0usize; LANES];
+    let (p_chunks, p_rem) = prev.as_chunks::<LANES>();
+    let (t_chunks, t_rem) = trans_col.as_chunks::<LANES>();
+    for (ci, (pc, tc)) in p_chunks.iter().zip(t_chunks).enumerate() {
+        let base = ci * LANES;
+        for lane in 0..LANES {
+            let v = pc[lane] + tc[lane];
+            if v > best_vals[lane] {
+                best_vals[lane] = v;
+                best_idxs[lane] = base + lane;
+            }
+        }
+    }
+    let mut best_val = Float::NEG_INFINITY;
+    let mut best_state = 0usize;
+    for lane in 0..LANES {
+        let v = best_vals[lane];
+        let idx = best_idxs[lane];
+        if v > best_val || (v == best_val && idx < best_state) {
+            best_val = v;
+            best_state = idx;
+        }
+    }
+    let rem_base = p_chunks.len() * LANES;
+    for (offset, (&p, &tr)) in p_rem.iter().zip(t_rem).enumerate() {
+        let v = p + tr;
+        if v > best_val {
+            best_val = v;
+            best_state = rem_base + offset;
+        }
+    }
+    (best_val, best_state)
+}
+
 /// Viterbi decoding for Hidden Markov Models.
 ///
 /// Finds the most likely state sequence given observations.
@@ -175,56 +259,81 @@ pub fn viterbi(
         });
     }
 
-    // Trellis: log probability of best path ending in state s at time t
-    let mut trellis = Array2::<Float>::from_elem((n_states, n_frames), Float::NEG_INFINITY);
-    // Backpointers
-    let mut backptr = Array2::<usize>::zeros((n_states, n_frames));
+    // Transpose `log_trans` once into contiguous row-major `[j * n_states + i]`
+    // so the inner transition scan reads two contiguous L1 slices (`prev_col` and
+    // `log_trans_t[j]`) instead of striding across two 2D arrays.
+    let mut log_trans_t = vec![Float::NEG_INFINITY; n_states * n_states];
+    for i in 0..n_states {
+        for j in 0..n_states {
+            log_trans_t[j * n_states + i] = log_trans[(i, j)];
+        }
+    }
 
-    // Initialize
+    // Rolling 1D trellis columns (`prev_col` and `curr_col`).
+    let uniform_init = -(n_states as Float).ln();
+    let mut prev_col = vec![Float::NEG_INFINITY; n_states];
+    let mut curr_col = vec![Float::NEG_INFINITY; n_states];
     for s in 0..n_states {
         let init = match &log_init {
             Some(p) => p[s],
-            None => -(n_states as Float).ln(), // uniform
+            None => uniform_init,
         };
-        trellis[(s, 0)] = init + log_prob[(s, 0)];
+        prev_col[s] = init + log_prob[(s, 0)];
     }
 
-    // Forward pass
-    for t in 1..n_frames {
-        for j in 0..n_states {
-            let mut best_val = Float::NEG_INFINITY;
-            let mut best_state = 0usize;
-
-            for i in 0..n_states {
-                let val = trellis[(i, t - 1)] + log_trans[(i, j)];
-                if val > best_val {
-                    best_val = val;
-                    best_state = i;
-                }
-            }
-
-            trellis[(j, t)] = best_val + log_prob[(j, t)];
-            backptr[(j, t)] = best_state;
-        }
-    }
-
-    // Backtrack
+    // Backtrack helper: compact `u32` backpointers when `n_states <= u32::MAX`,
+    // stored in frame-major `(n_frames, n_states)` layout.
     let mut states = Array1::<usize>::zeros(n_frames);
-
-    // Find best final state
-    let mut best_final = 0usize;
-    let mut best_val = Float::NEG_INFINITY;
-    for s in 0..n_states {
-        if trellis[(s, n_frames - 1)] > best_val {
-            best_val = trellis[(s, n_frames - 1)];
-            best_final = s;
+    if n_states <= u32::MAX as usize {
+        let mut backptr = vec![0_u32; n_frames * n_states];
+        for t in 1..n_frames {
+            let bp_row = &mut backptr[t * n_states..(t + 1) * n_states];
+            for j in 0..n_states {
+                let trans_col = &log_trans_t[j * n_states..(j + 1) * n_states];
+                let (best_val, best_state) = argmax_sum(&prev_col, trans_col);
+                curr_col[j] = best_val + log_prob[(j, t)];
+                bp_row[j] = best_state as u32;
+            }
+            std::mem::swap(&mut prev_col, &mut curr_col);
         }
-    }
-    states[n_frames - 1] = best_final;
 
-    // Trace back
-    for t in (0..n_frames - 1).rev() {
-        states[t] = backptr[(states[t + 1], t + 1)];
+        let mut best_final = 0usize;
+        let mut best_val = Float::NEG_INFINITY;
+        for (s, &v) in prev_col.iter().enumerate() {
+            if v > best_val {
+                best_val = v;
+                best_final = s;
+            }
+        }
+        states[n_frames - 1] = best_final;
+        for t in (0..n_frames - 1).rev() {
+            states[t] = backptr[(t + 1) * n_states + states[t + 1]] as usize;
+        }
+    } else {
+        let mut backptr = vec![0usize; n_frames * n_states];
+        for t in 1..n_frames {
+            let bp_row = &mut backptr[t * n_states..(t + 1) * n_states];
+            for j in 0..n_states {
+                let trans_col = &log_trans_t[j * n_states..(j + 1) * n_states];
+                let (best_val, best_state) = argmax_sum(&prev_col, trans_col);
+                curr_col[j] = best_val + log_prob[(j, t)];
+                bp_row[j] = best_state;
+            }
+            std::mem::swap(&mut prev_col, &mut curr_col);
+        }
+
+        let mut best_final = 0usize;
+        let mut best_val = Float::NEG_INFINITY;
+        for (s, &v) in prev_col.iter().enumerate() {
+            if v > best_val {
+                best_val = v;
+                best_final = s;
+            }
+        }
+        states[n_frames - 1] = best_final;
+        for t in (0..n_frames - 1).rev() {
+            states[t] = backptr[(t + 1) * n_states + states[t + 1]];
+        }
     }
 
     Ok(states)

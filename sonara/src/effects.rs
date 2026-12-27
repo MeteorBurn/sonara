@@ -4,7 +4,6 @@
 //! preemphasis, deemphasis, and melody separation.
 
 use ndarray::{s, Array1, Array2, ArrayView1};
-use num_complex::Complex;
 
 use crate::core::pitch;
 use crate::core::{audio, convert, spectrum};
@@ -291,8 +290,13 @@ pub fn melody_separate(
     // Align frame counts — pYIN may produce fewer frames than STFT
     let n_f0 = f0.len().min(n_frames);
     let mask_width = freq_res * 2.0; // Gaussian sigma in Hz
+    let inv_width = 1.0 / mask_width;
+    // Truncating beyond ±6 sigma drops values < exp(-18) ≈ 1.5e-8 (below f32 epsilon).
+    let half_bins = ((6.0 * mask_width) / freq_res).ceil() as usize;
+    let freqs_slice = freqs.as_slice().expect("fft_frequencies is contiguous");
 
     let mut mask = Array2::<Float>::zeros((n_bins, n_frames));
+    let mask_raw = mask.as_slice_mut().expect("fresh Array2 is contiguous");
 
     for t in 0..n_f0 {
         if !voiced[t] || f0[t] <= 0.0 {
@@ -303,31 +307,38 @@ pub fn melody_separate(
             if harmonic_freq > sr as Float / 2.0 {
                 break;
             }
-            // Add Gaussian peak at harmonic frequency
-            for b in 0..n_bins {
-                let diff = freqs[b] - harmonic_freq;
-                let gauss = (-0.5 * (diff / mask_width).powi(2)).exp();
-                // Keep max of existing mask and new peak
-                if gauss > mask[(b, t)] {
-                    mask[(b, t)] = gauss;
+            let center_bin = (harmonic_freq / freq_res).round() as usize;
+            let lo = center_bin.saturating_sub(half_bins);
+            let hi = (center_bin + half_bins + 1).min(n_bins);
+            // Add Gaussian peak within ±6 sigma around harmonic bin
+            for b in lo..hi {
+                let z = (freqs_slice[b] - harmonic_freq) * inv_width;
+                let gauss = (-0.5 * z * z).exp();
+                let cell = &mut mask_raw[b * n_frames + t];
+                if gauss > *cell {
+                    *cell = gauss;
                 }
             }
         }
     }
 
-    // Clamp mask to [0, 1]
-    mask.mapv_inplace(|v| v.clamp(0.0, 1.0));
-
-    // 4. Apply soft mask to complex STFT
+    // Clamp mask to [0, 1] and apply soft mask to complex STFT in row-major order.
     let mut melody_stft = Array2::<ComplexFloat>::zeros((n_bins, n_frames));
     let mut accomp_stft = Array2::<ComplexFloat>::zeros((n_bins, n_frames));
+    let stft_raw = stft_matrix.as_slice().expect("stft output is contiguous");
+    let mel_raw = melody_stft.as_slice_mut().expect("fresh Array2 is contiguous");
+    let acc_raw = accomp_stft.as_slice_mut().expect("fresh Array2 is contiguous");
 
-    for t in 0..n_frames {
-        for b in 0..n_bins {
-            let m = mask[(b, t)];
-            melody_stft[(b, t)] = stft_matrix[(b, t)] * Complex::new(m, 0.0);
-            accomp_stft[(b, t)] = stft_matrix[(b, t)] * Complex::new(1.0 - m, 0.0);
-        }
+    for (((m_slot, &s), mel_dst), acc_dst) in mask_raw
+        .iter_mut()
+        .zip(stft_raw)
+        .zip(mel_raw.iter_mut())
+        .zip(acc_raw.iter_mut())
+    {
+        let m = m_slot.clamp(0.0, 1.0);
+        *m_slot = m;
+        *mel_dst = s * m;
+        *acc_dst = s * (1.0 - m);
     }
 
     // 5. Reconstruct via ISTFT
