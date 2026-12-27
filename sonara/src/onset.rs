@@ -7,6 +7,7 @@ use std::f32::consts::{PI, TAU};
 
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use num_complex::Complex;
+use rayon::prelude::*;
 
 use crate::core::spectrum;
 use crate::error::{Result, SonaraError};
@@ -442,17 +443,54 @@ fn onset_strength_energy(
 
     // Pad to align with STFT centering
     let pad_left = 1 + n_fft / (2 * hop_length);
-    let out_len = n_frames - 1 + pad_left;
+    let n_out = n_frames - 1;
+    let out_len = n_out + pad_left;
     let mut env = Array1::<Float>::zeros(out_len);
+    let stft_raw = stft
+        .as_slice()
+        .expect("freshly computed STFT is contiguous");
 
-    for t in 1..n_frames {
-        let mut diff_sum = 0.0;
-        for b in 0..n_bins {
-            let pow_cur = stft[(b, t)].norm_sqr();
-            let pow_prev = stft[(b, t - 1)].norm_sqr();
-            diff_sum += (pow_cur - pow_prev).max(0.0);
-        }
-        env[pad_left + t - 1] = diff_sum / n_bins as Float;
+    // Row-major reduction: each bin row is contiguous across time, and each
+    // bin's norm_sqr is computed once rather than twice.
+    let chunk_bins = 64usize;
+    let sums = (0..n_bins)
+        .into_par_iter()
+        .step_by(chunk_bins)
+        .fold(
+            || vec![0.0_f64; n_out],
+            |mut acc, b0| {
+                let b1 = (b0 + chunk_bins).min(n_bins);
+                for b in b0..b1 {
+                    let row = &stft_raw[b * n_frames..(b + 1) * n_frames];
+                    let mut pow_prev = row[0].norm_sqr();
+                    for (slot, c) in acc.iter_mut().zip(&row[1..]) {
+                        let pow_cur = c.norm_sqr();
+                        let diff = pow_cur - pow_prev;
+                        if diff > 0.0 {
+                            *slot += diff as f64;
+                        }
+                        pow_prev = pow_cur;
+                    }
+                }
+                acc
+            },
+        )
+        .reduce(
+            || vec![0.0_f64; n_out],
+            |mut a, b| {
+                for (dst, src) in a.iter_mut().zip(b.iter()) {
+                    *dst += *src;
+                }
+                a
+            },
+        );
+
+    let inv_bins = 1.0 / n_bins as f64;
+    let env_slice = env
+        .as_slice_mut()
+        .expect("freshly allocated env is contiguous");
+    for (dst, &sum) in env_slice[pad_left..].iter_mut().zip(sums.iter()) {
+        *dst = (sum * inv_bins) as Float;
     }
 
     Ok(env)
@@ -488,21 +526,55 @@ fn onset_strength_phase(
     }
 
     let pad_left = 2 + n_fft / (2 * hop_length);
-    let out_len = n_frames - 2 + pad_left;
+    let n_out = n_frames - 2;
+    let out_len = n_out + pad_left;
     let mut env = Array1::<Float>::zeros(out_len);
+    let stft_raw = stft
+        .as_slice()
+        .expect("freshly computed STFT is contiguous");
 
+    // Row-major reduction: computes arg() once per (bin, frame) instead of 3x.
     // phase[t] - 2*phase[t-1] + phase[t-2], weighted by |S[t]|
-    for t in 2..n_frames {
-        let mut sum = 0.0;
-        for b in 0..n_bins {
-            let p0 = stft[(b, t - 2)].arg();
-            let p1 = stft[(b, t - 1)].arg();
-            let p2 = stft[(b, t)].arg();
-            let mag = stft[(b, t)].norm();
-            // Second-order phase deviation (Dixon 2006, sections 2.2 and 2.4)
-            sum += mag * wrap_phase(p2 - 2.0 * p1 + p0).abs();
-        }
-        env[pad_left + t - 2] = sum / n_bins as Float;
+    let chunk_bins = 64usize;
+    let sums = (0..n_bins)
+        .into_par_iter()
+        .step_by(chunk_bins)
+        .fold(
+            || vec![0.0_f64; n_out],
+            |mut acc, b0| {
+                let b1 = (b0 + chunk_bins).min(n_bins);
+                for b in b0..b1 {
+                    let row = &stft_raw[b * n_frames..(b + 1) * n_frames];
+                    let mut p0 = row[0].arg();
+                    let mut p1 = row[1].arg();
+                    for (slot, c2) in acc.iter_mut().zip(&row[2..]) {
+                        let p2 = c2.arg();
+                        let mag = c2.norm();
+                        // Second-order phase deviation (Dixon 2006, sections 2.2 and 2.4)
+                        *slot += (mag * wrap_phase(p2 - 2.0 * p1 + p0).abs()) as f64;
+                        p0 = p1;
+                        p1 = p2;
+                    }
+                }
+                acc
+            },
+        )
+        .reduce(
+            || vec![0.0_f64; n_out],
+            |mut a, b| {
+                for (dst, src) in a.iter_mut().zip(b.iter()) {
+                    *dst += *src;
+                }
+                a
+            },
+        );
+
+    let inv_bins = 1.0 / n_bins as f64;
+    let env_slice = env
+        .as_slice_mut()
+        .expect("freshly allocated env is contiguous");
+    for (dst, &sum) in env_slice[pad_left..].iter_mut().zip(sums.iter()) {
+        *dst = (sum * inv_bins) as Float;
     }
 
     Ok(env)
@@ -533,25 +605,66 @@ fn onset_strength_complex(
     }
 
     let pad_left = 2 + n_fft / (2 * hop_length);
-    let out_len = n_frames - 2 + pad_left;
+    let n_out = n_frames - 2;
+    let out_len = n_out + pad_left;
     let mut env = Array1::<Float>::zeros(out_len);
+    let stft_raw = stft
+        .as_slice()
+        .expect("freshly computed STFT is contiguous");
 
     // Predicted spectrum: |S[t-1]| * exp(j * (2*phase[t-1] - phase[t-2]))
-    for t in 2..n_frames {
-        let mut sum = 0.0;
-        for b in 0..n_bins {
-            let p0 = stft[(b, t - 2)].arg();
-            let p1 = stft[(b, t - 1)].arg();
-            let mag_prev = stft[(b, t - 1)].norm();
-            let predicted_phase = 2.0 * p1 - p0;
-            let predicted = Complex::new(
-                mag_prev * predicted_phase.cos(),
-                mag_prev * predicted_phase.sin(),
-            );
-            let actual = stft[(b, t)];
-            sum += (actual - predicted).norm();
+    // Equivalently S[t-1] * u[t-1] * conj(u[t-2]) where u = S / |S| (unit phasor),
+    // eliminating all atan2/sin/cos calls while traversing each bin row contiguously.
+    #[inline]
+    fn unit_phasor(z: Complex<Float>) -> Complex<Float> {
+        let m = z.norm();
+        if m > 0.0 {
+            Complex::new(z.re / m, z.im / m)
+        } else {
+            Complex::new(1.0, 0.0)
         }
-        env[pad_left + t - 2] = sum / n_bins as Float;
+    }
+
+    let chunk_bins = 64usize;
+    let sums = (0..n_bins)
+        .into_par_iter()
+        .step_by(chunk_bins)
+        .fold(
+            || vec![0.0_f64; n_out],
+            |mut acc, b0| {
+                let b1 = (b0 + chunk_bins).min(n_bins);
+                for b in b0..b1 {
+                    let row = &stft_raw[b * n_frames..(b + 1) * n_frames];
+                    let mut u0 = unit_phasor(row[0]);
+                    let mut z1 = row[1];
+                    let mut u1 = unit_phasor(z1);
+                    for (slot, &z2) in acc.iter_mut().zip(&row[2..]) {
+                        let predicted = z1 * u1 * u0.conj();
+                        *slot += (z2 - predicted).norm() as f64;
+                        u0 = u1;
+                        z1 = z2;
+                        u1 = unit_phasor(z2);
+                    }
+                }
+                acc
+            },
+        )
+        .reduce(
+            || vec![0.0_f64; n_out],
+            |mut a, b| {
+                for (dst, src) in a.iter_mut().zip(b.iter()) {
+                    *dst += *src;
+                }
+                a
+            },
+        );
+
+    let inv_bins = 1.0 / n_bins as f64;
+    let env_slice = env
+        .as_slice_mut()
+        .expect("freshly allocated env is contiguous");
+    for (dst, &sum) in env_slice[pad_left..].iter_mut().zip(sums.iter()) {
+        *dst = (sum * inv_bins) as Float;
     }
 
     Ok(env)

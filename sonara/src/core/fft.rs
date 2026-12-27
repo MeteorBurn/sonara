@@ -91,6 +91,21 @@ impl FftCache {
         self.last_fwd = Some((n, Arc::clone(&plan)));
         plan
     }
+
+    fn plan_inverse(&mut self, n: usize) -> Arc<dyn ComplexToReal<Float>> {
+        if let Some((cached_n, ref plan)) = self.last_inv {
+            if cached_n == n {
+                return Arc::clone(plan);
+            }
+        }
+        let plan = self.planner.plan_fft_inverse(n);
+        let scratch_len = plan.get_scratch_len();
+        if self.scratch.len() < scratch_len {
+            self.scratch.resize(scratch_len, Complex::new(0.0, 0.0));
+        }
+        self.last_inv = Some((n, Arc::clone(&plan)));
+        plan
+    }
 }
 
 // Thread-local FFT cache: RefCell instead of Mutex (no lock needed for thread_local).
@@ -103,6 +118,12 @@ thread_local! {
 /// it with per-worker scratch vectors via `rayon::map_init`.
 pub(crate) fn plan_forward(n: usize) -> Arc<dyn RealToComplex<Float>> {
     FFT_CACHE.with(|cache| cache.borrow_mut().plan_forward(n))
+}
+
+/// Obtain a reusable inverse complex-to-real FFT plan of length `n` from the
+/// thread-local planner cache.
+pub(crate) fn plan_inverse(n: usize) -> Arc<dyn ComplexToReal<Float>> {
+    FFT_CACHE.with(|cache| cache.borrow_mut().plan_inverse(n))
 }
 
 /// Perform a real-to-complex FFT in-place with scratch buffer reuse.

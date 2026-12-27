@@ -80,6 +80,16 @@ pub fn vqt(
     let fmin = fmin.unwrap_or(32.7032); // C1
 
     check_rows(n_bins, fmin, bins_per_octave)?;
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    // Validate signal before any pre-downsampling so non-finite or empty audio
+    // never reaches rubato (which expects finite input).
+    crate::util::utils::valid_audio(y)?;
+    let input_frames = 1 + y.len() / hop_length;
 
     // Generate target frequencies
     let freqs = convert::cqt_frequencies(n_bins, fmin, bins_per_octave);
@@ -94,6 +104,18 @@ pub fn vqt(
     let mut y_current = y.to_owned();
     let mut sr_current = sr_f;
     let mut hop_current = hop_length;
+
+    // Pre-downsample before the top octave when even the highest requested bin sits
+    // below 3/8 of the halved rate (same Schörkhuber & Klapuri condition as between octaves).
+    // Eliminates the 36-bin anomaly where low-frequency CQT ran at full sample rate.
+    while hop_current.is_multiple_of(2)
+        && y_current.len() >= 2 * hop_current
+        && freqs[n_bins - 1] <= 0.375 * (sr_current / 2.0)
+    {
+        y_current = resample_rubato(y_current.view(), 2, 1)?;
+        sr_current /= 2.0;
+        hop_current /= 2;
+    }
 
     let mut octave_results: Vec<(Array2<ComplexFloat>, usize)> = Vec::new();
 
@@ -140,8 +162,14 @@ pub fn vqt(
     // Reverse octave_results (we processed top-to-bottom, output is bottom-to-top)
     octave_results.reverse();
 
-    // Find the minimum frame count across all octaves
-    let min_frames = octave_results.iter().map(|(_, nf)| *nf).min().unwrap_or(0);
+    // Find the minimum frame count across all octaves, capped at the input-rate
+    // frame count so pre-downsampling ceil(len/2) cannot add a trailing frame.
+    let min_frames = octave_results
+        .iter()
+        .map(|(_, nf)| *nf)
+        .min()
+        .unwrap_or(0)
+        .min(input_frames);
 
     if min_frames == 0 {
         return Err(SonaraError::InsufficientData { needed: 1, got: 0 });
@@ -282,7 +310,8 @@ pub fn icqt(
         residual.zip_mut_with(&change, |r, &c| *r -= c * step);
         gradient = correlate_back(residual.view(), &atoms, hop_length);
         let last = std::mem::replace(&mut power, energy(gradient.iter()));
-        direction = gradient + direction * (power / last) as Float;
+        let beta = (power / last) as Float;
+        direction.zip_mut_with(&gradient, |d, &g| *d = g + *d * beta);
     }
 
     y.slice_collapse(s![..hop_length * (n_frames - 1)]);
@@ -383,19 +412,45 @@ fn cqt_response(
 
     let n_frames = stft_matrix.ncols();
     let n_fft_bins = n_fft / 2 + 1;
+    let stft_raw = stft_matrix.as_slice().expect("stft output is contiguous");
+    let basis_raw = basis.as_slice().expect("filterbank is contiguous");
+    let inv_n_fft = 1.0 / n_fft as Float;
 
-    // Parseval: output = stft_matrix * conj(basis) / n_fft for each frame (Brown and Puckette 1992, eq. 5)
+    // Parseval: output = conj(basis) @ stft_matrix / n_fft (Brown and Puckette 1992, eq. 5).
+    // Each CQ filter row is narrow-band in frequency: restrict to its active non-zero bin span
+    // (> -120 dB of peak) and compute rows in parallel with contiguous STFT row reads.
     let mut output = Array2::<ComplexFloat>::zeros((n_bins, n_frames));
+    let out_raw = output.as_slice_mut().expect("contiguous");
 
-    for t in 0..n_frames {
-        for i in 0..n_bins {
-            let mut val = Complex::new(0.0, 0.0);
-            for f in 0..n_fft_bins {
-                val += basis[(i, f)].conj() * stft_matrix[(f, t)];
+    out_raw
+        .par_chunks_mut(n_frames)
+        .enumerate()
+        .for_each(|(i, out_row)| {
+            let b_row = &basis_raw[i * n_fft_bins..(i + 1) * n_fft_bins];
+            let max_sq = b_row.iter().map(|c| c.norm_sqr()).fold(0.0_f32, Float::max);
+            if max_sq == 0.0 {
+                return;
             }
-            output[(i, t)] = val / n_fft as Float;
-        }
-    }
+            let thresh = max_sq * 1e-12;
+            let lo = b_row
+                .iter()
+                .position(|c| c.norm_sqr() > thresh)
+                .unwrap_or(0);
+            let hi = b_row
+                .iter()
+                .rposition(|c| c.norm_sqr() > thresh)
+                .map_or(lo, |p| p + 1);
+            for (f, &bf) in b_row[lo..hi].iter().enumerate() {
+                let w = bf.conj();
+                let stft_row = &stft_raw[(lo + f) * n_frames..(lo + f + 1) * n_frames];
+                for (dst, &s) in out_row.iter_mut().zip(stft_row) {
+                    *dst += w * s;
+                }
+            }
+            for dst in out_row.iter_mut() {
+                *dst *= inv_n_fft;
+            }
+        });
 
     Ok(output)
 }

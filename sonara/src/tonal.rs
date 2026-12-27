@@ -15,6 +15,7 @@
 //! both take the dissonance of a frame from `dissonance_from_peaks`.
 
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use rayon::prelude::*;
 
 use crate::feature::frame_stats::sounding_frames;
 use crate::types::Float;
@@ -48,31 +49,68 @@ struct SpectralPeak {
     mag: Float,
 }
 
-/// Detect spectral peaks via local maxima with parabolic interpolation.
-///
-/// Returns peaks sorted by magnitude (descending), limited to `max_peaks`.
-fn detect_spectral_peaks(
-    power_spectrum: &[Float],
+/// Tightest `[lo, hi]` interior bin range containing all bins `i in 1..n-1`
+/// with `min_freq <= freqs[i] <= max_freq`.
+fn peak_bin_bounds(
+    n_bins: usize,
     freqs: &[Float],
+    min_freq: Float,
+    max_freq: Float,
+) -> Option<(usize, usize)> {
+    if n_bins < 3 {
+        return None;
+    }
+    let mut lo = None;
+    let mut hi = 0usize;
+    for (i, &f) in freqs[1..n_bins - 1].iter().enumerate() {
+        let bin = i + 1;
+        if f >= min_freq && f <= max_freq {
+            if lo.is_none() {
+                lo = Some(bin);
+            }
+            hi = bin;
+        }
+    }
+    lo.map(|l| (l, hi))
+}
+
+/// Detect spectral peaks in a single frame column into `peaks`, taking `sqrt`
+/// only for bins `(lo - 1)..=(hi + 1)` via `mag_buf`.
+///
+/// Output peaks are sorted by magnitude descending and truncated to `max_peaks`.
+#[allow(clippy::too_many_arguments)]
+fn detect_spectral_peaks_col(
+    power_spec: ArrayView2<Float>,
+    frame: usize,
+    freqs: &[Float],
+    bounds: (usize, usize),
     threshold: Float,
     max_peaks: usize,
     min_freq: Float,
     max_freq: Float,
-) -> Vec<SpectralPeak> {
-    let n = power_spectrum.len();
-    if n < 3 {
-        return Vec::new();
+    mag_buf: &mut Vec<Float>,
+    peaks: &mut Vec<SpectralPeak>,
+) {
+    peaks.clear();
+    if max_peaks == 0 {
+        return;
+    }
+    let n = power_spec.nrows();
+    let (lo, hi) = bounds;
+    let base = lo - 1;
+    let span = hi - lo + 3;
+    mag_buf.clear();
+    mag_buf.reserve(span.saturating_sub(mag_buf.capacity()));
+    for bin in base..=hi + 1 {
+        mag_buf.push(power_spec[(bin, frame)].sqrt());
     }
 
-    let mag: Vec<Float> = power_spectrum.iter().map(|&p| p.sqrt()).collect();
-
-    let mut peaks = Vec::new();
-
-    for i in 1..n - 1 {
-        if mag[i] <= mag[i - 1] || mag[i] <= mag[i + 1] {
-            continue;
-        }
-        if mag[i] < threshold {
+    for i in lo..=hi {
+        let k = i - base;
+        let alpha = mag_buf[k - 1];
+        let beta = mag_buf[k];
+        let gamma = mag_buf[k + 1];
+        if beta <= alpha || beta <= gamma || beta < threshold {
             continue;
         }
         if freqs[i] < min_freq || freqs[i] > max_freq {
@@ -80,18 +118,15 @@ fn detect_spectral_peaks(
         }
 
         // Parabolic interpolation for sub-bin accuracy
-        let alpha = mag[i - 1];
-        let beta = mag[i];
-        let gamma = mag[i + 1];
         let denom = alpha - 2.0 * beta + gamma;
         let (interp_freq, interp_mag) = if denom.abs() > 1e-10 {
             let p = 0.5 * (alpha - gamma) / denom;
             let bin_frac = i as Float + p;
             let freq = if bin_frac >= 0.0 && (bin_frac as usize) < n - 1 {
-                let lo = bin_frac as usize;
-                let hi = lo + 1;
-                let frac = bin_frac - lo as Float;
-                freqs[lo] * (1.0 - frac) + freqs[hi] * frac
+                let lo_b = bin_frac as usize;
+                let hi_b = lo_b + 1;
+                let frac = bin_frac - lo_b as Float;
+                freqs[lo_b] * (1.0 - frac) + freqs[hi_b] * frac
             } else {
                 freqs[i]
             };
@@ -107,10 +142,46 @@ fn detect_spectral_peaks(
         });
     }
 
-    // Sort by magnitude descending, take top max_peaks
-    peaks.sort_by(|a, b| b.mag.partial_cmp(&a.mag).unwrap());
-    peaks.truncate(max_peaks);
-    peaks
+    if peaks.len() > max_peaks {
+        peaks.select_nth_unstable_by(max_peaks, |a, b| b.mag.partial_cmp(&a.mag).unwrap());
+        peaks.truncate(max_peaks);
+    }
+    peaks.sort_unstable_by(|a, b| b.mag.partial_cmp(&a.mag).unwrap());
+}
+
+/// Accumulate normalized HPCP column for one frame from detected peaks.
+fn hpcp_col_from_peaks(peaks: &[SpectralPeak], harmonic_weights: &[Float]) -> [Float; 12] {
+    let mut col = [0.0_f32; 12];
+    for peak in peaks {
+        let mag_sq = peak.mag * peak.mag;
+        for (h, &weight) in harmonic_weights.iter().enumerate() {
+            let freq = peak.freq / (h as Float + 1.0);
+            if freq < 20.0 {
+                continue;
+            }
+            let semitones = 12.0 * (freq / C_REF).log2();
+            let pitch_class = ((semitones % 12.0) + 12.0) % 12.0;
+            // Distance to the rounded value, not to the wrapped bin:
+            // 11.9 is 0.1 from C, not 11.9.
+            let nearest = pitch_class.round();
+            let center = nearest as usize % 12;
+            let dist = (pitch_class - nearest).abs();
+            // Cosine window: full contribution at center, zero at 0.5 semitone away
+            let w = if dist < 0.5 {
+                (std::f32::consts::PI * dist).cos()
+            } else {
+                0.0
+            };
+            col[center] += weight * mag_sq * w;
+        }
+    }
+    let sum: Float = col.iter().sum();
+    if sum > 0.0 {
+        for v in &mut col {
+            *v /= sum;
+        }
+    }
+    col
 }
 
 // ============================================================
@@ -149,61 +220,71 @@ pub fn hpcp(
     let n_frames = power_spec.ncols();
     let n_bins = power_spec.nrows();
     let mut result = Array2::<Float>::zeros((12, n_frames));
+    if n_frames == 0 {
+        return result;
+    }
 
     let freqs = freqs.as_standard_layout();
     let freqs_slice = freqs.as_slice().unwrap();
+    let Some(bounds) = peak_bin_bounds(n_bins, freqs_slice, min_freq, max_freq) else {
+        return result;
+    };
 
     // Harmonic weights: 1.0 for fundamental, decreasing for higher harmonics
     let harmonic_weights: Vec<Float> = (0..n_harmonics).map(|h| 1.0 / (h as Float + 1.0)).collect();
+    let span = bounds.1 - bounds.0 + 3;
 
-    for t in 0..n_frames {
-        let power_col: Vec<Float> = (0..n_bins).map(|i| power_spec[(i, t)]).collect();
-        let peaks = detect_spectral_peaks(
-            &power_col,
-            freqs_slice,
-            peak_threshold,
-            max_peaks,
-            min_freq,
-            max_freq,
-        );
+    let cols: Vec<[Float; 12]> = if n_frames >= 32 {
+        (0..n_frames)
+            .into_par_iter()
+            .map_init(
+                || (Vec::with_capacity(span), Vec::with_capacity(max_peaks + 16)),
+                |(mag_buf, peaks), t| {
+                    detect_spectral_peaks_col(
+                        power_spec,
+                        t,
+                        freqs_slice,
+                        bounds,
+                        peak_threshold,
+                        max_peaks,
+                        min_freq,
+                        max_freq,
+                        mag_buf,
+                        peaks,
+                    );
+                    hpcp_col_from_peaks(peaks, &harmonic_weights)
+                },
+            )
+            .collect()
+    } else {
+        let mut mag_buf = Vec::with_capacity(span);
+        let mut peaks = Vec::with_capacity(max_peaks + 16);
+        (0..n_frames)
+            .map(|t| {
+                detect_spectral_peaks_col(
+                    power_spec,
+                    t,
+                    freqs_slice,
+                    bounds,
+                    peak_threshold,
+                    max_peaks,
+                    min_freq,
+                    max_freq,
+                    &mut mag_buf,
+                    &mut peaks,
+                );
+                hpcp_col_from_peaks(&peaks, &harmonic_weights)
+            })
+            .collect()
+    };
 
-        for peak in &peaks {
-            // Contribute to pitch class for each harmonic
-            for (h, &weight) in harmonic_weights.iter().enumerate() {
-                let freq = peak.freq / (h as Float + 1.0);
-                if freq < 20.0 {
-                    continue;
-                }
-
-                // Frequency to pitch class (continuous)
-                let semitones = 12.0 * (freq / C_REF).log2();
-                let pitch_class = ((semitones % 12.0) + 12.0) % 12.0;
-
-                // Cosine weighting: contribute to nearest pitch class with
-                // weight based on distance (Gomez 2006 style)
-                // Distance to the rounded value, not to the wrapped bin:
-                // 11.9 is 0.1 from C, not 11.9.
-                let nearest = pitch_class.round();
-                let center = nearest as usize % 12;
-                let dist = (pitch_class - nearest).abs();
-
-                // Cosine window: full contribution at center, zero at 0.5 semitone away
-                let w = if dist < 0.5 {
-                    (std::f32::consts::PI * dist).cos()
-                } else {
-                    0.0
-                };
-
-                result[(center, t)] += weight * peak.mag * peak.mag * w;
-            }
-        }
-
-        // L1 normalize
-        let sum: Float = (0..12).map(|c| result[(c, t)]).sum();
-        if sum > 0.0 {
-            for c in 0..12 {
-                result[(c, t)] /= sum;
-            }
+    let dst = result
+        .as_slice_mut()
+        .expect("freshly allocated HPCP is contiguous");
+    for c in 0..12 {
+        let row = &mut dst[c * n_frames..(c + 1) * n_frames];
+        for (slot, col) in row.iter_mut().zip(cols.iter()) {
+            *slot = col[c];
         }
     }
 
@@ -561,36 +642,112 @@ pub fn dissonance(
 
     let freqs = freqs.as_standard_layout();
     let freqs_slice = freqs.as_slice().unwrap();
-    let mut frames = vec![0.0; n_frames];
+    let Some(bounds) = peak_bin_bounds(n_bins, freqs_slice, 40.0, 5000.0) else {
+        return 0.0;
+    };
+    let span = bounds.1 - bounds.0 + 3;
 
-    for (t, frame) in frames.iter_mut().enumerate() {
-        let power_col: Vec<Float> = (0..n_bins).map(|i| power_spec[(i, t)]).collect();
-        let peaks = detect_spectral_peaks(
-            &power_col,
-            freqs_slice,
-            peak_threshold,
-            max_peaks,
-            40.0,
-            5000.0,
-        );
-
-        if peaks.len() >= 2 {
-            let pf: Vec<Float> = peaks.iter().map(|p| p.freq).collect();
-            let pm: Vec<Float> = peaks.iter().map(|p| p.mag).collect();
-            *frame = dissonance_from_peaks(&pf, &pm);
-        }
-    }
+    let frames: Vec<Float> = if n_frames >= 32 {
+        (0..n_frames)
+            .into_par_iter()
+            .map_init(
+                || {
+                    (
+                        Vec::with_capacity(span),
+                        Vec::with_capacity(max_peaks + 16),
+                        Vec::with_capacity(max_peaks),
+                        Vec::with_capacity(max_peaks),
+                        Vec::with_capacity(max_peaks),
+                    )
+                },
+                |(mag_buf, peaks, pf, pm, reach), t| {
+                    detect_spectral_peaks_col(
+                        power_spec,
+                        t,
+                        freqs_slice,
+                        bounds,
+                        peak_threshold,
+                        max_peaks,
+                        40.0,
+                        5000.0,
+                        mag_buf,
+                        peaks,
+                    );
+                    if peaks.len() >= 2 {
+                        pf.clear();
+                        pm.clear();
+                        for p in peaks.iter() {
+                            pf.push(p.freq);
+                            pm.push(p.mag);
+                        }
+                        dissonance_from_peaks_with_scratch(pf, pm, reach)
+                    } else {
+                        0.0
+                    }
+                },
+            )
+            .collect()
+    } else {
+        let mut mag_buf = Vec::with_capacity(span);
+        let mut peaks = Vec::with_capacity(max_peaks + 16);
+        let mut pf = Vec::with_capacity(max_peaks);
+        let mut pm = Vec::with_capacity(max_peaks);
+        let mut reach = Vec::with_capacity(max_peaks);
+        (0..n_frames)
+            .map(|t| {
+                detect_spectral_peaks_col(
+                    power_spec,
+                    t,
+                    freqs_slice,
+                    bounds,
+                    peak_threshold,
+                    max_peaks,
+                    40.0,
+                    5000.0,
+                    &mut mag_buf,
+                    &mut peaks,
+                );
+                if peaks.len() >= 2 {
+                    pf.clear();
+                    pm.clear();
+                    for p in peaks.iter() {
+                        pf.push(p.freq);
+                        pm.push(p.mag);
+                    }
+                    dissonance_from_peaks_with_scratch(&pf, &pm, &mut reach)
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    };
 
     mean_dissonance(&frames, &sounding_columns(power_spec))
 }
 
 /// The sounding frames of a power spectrogram; the root of a column's power stands for the RMS.
 fn sounding_columns(power_spec: ArrayView2<Float>) -> Vec<usize> {
-    let levels: Array1<Float> = power_spec
-        .columns()
-        .into_iter()
-        .map(|column| column.sum().sqrt())
-        .collect();
+    let n_frames = power_spec.ncols();
+    let levels = if let Some(raw) = power_spec.as_slice() {
+        let n_bins = power_spec.nrows();
+        let mut sums = vec![0.0_f32; n_frames];
+        for b in 0..n_bins {
+            let row = &raw[b * n_frames..(b + 1) * n_frames];
+            for (s, &v) in sums.iter_mut().zip(row.iter()) {
+                *s += v;
+            }
+        }
+        for s in &mut sums {
+            *s = s.sqrt();
+        }
+        Array1::from_vec(sums)
+    } else {
+        power_spec
+            .columns()
+            .into_iter()
+            .map(|column| column.sum().sqrt())
+            .collect()
+    };
     sounding_frames(&levels, levels.len())
 }
 
@@ -610,62 +767,108 @@ pub fn hpcp_and_dissonance(
     let n_frames = power_spec.ncols();
     let n_bins = power_spec.nrows();
     let mut hpcp_result = Array2::<Float>::zeros((12, n_frames));
-    let mut frames = vec![0.0; n_frames];
+    if n_frames == 0 {
+        return (hpcp_result, 0.0);
+    }
 
     let freqs = freqs.as_standard_layout();
     let freqs_slice = freqs.as_slice().unwrap();
+    let Some(bounds) = peak_bin_bounds(n_bins, freqs_slice, min_freq, max_freq) else {
+        return (hpcp_result, 0.0);
+    };
 
     let harmonic_weights: Vec<Float> = (0..n_harmonics).map(|h| 1.0 / (h as Float + 1.0)).collect();
+    let span = bounds.1 - bounds.0 + 3;
 
-    for t in 0..n_frames {
-        let power_col: Vec<Float> = (0..n_bins).map(|i| power_spec[(i, t)]).collect();
-        let peaks = detect_spectral_peaks(
-            &power_col,
-            freqs_slice,
-            peak_threshold,
-            max_peaks,
-            min_freq,
-            max_freq,
-        );
-
-        // --- HPCP from peaks ---
-        for peak in &peaks {
-            for (h, &weight) in harmonic_weights.iter().enumerate() {
-                let freq = peak.freq / (h as Float + 1.0);
-                if freq < 20.0 {
-                    continue;
-                }
-                let semitones = 12.0 * (freq / C_REF).log2();
-                let pitch_class = ((semitones % 12.0) + 12.0) % 12.0;
-                // Distance to the rounded value, not to the wrapped bin:
-                // 11.9 is 0.1 from C, not 11.9.
-                let nearest = pitch_class.round();
-                let center = nearest as usize % 12;
-                let dist = (pitch_class - nearest).abs();
-                let w = if dist < 0.5 {
-                    (std::f32::consts::PI * dist).cos()
+    let per_frame: Vec<([Float; 12], Float)> = if n_frames >= 32 {
+        (0..n_frames)
+            .into_par_iter()
+            .map_init(
+                || {
+                    (
+                        Vec::with_capacity(span),
+                        Vec::with_capacity(max_peaks + 16),
+                        Vec::with_capacity(max_peaks),
+                        Vec::with_capacity(max_peaks),
+                        Vec::with_capacity(max_peaks),
+                    )
+                },
+                |(mag_buf, peaks, pf, pm, reach), t| {
+                    detect_spectral_peaks_col(
+                        power_spec,
+                        t,
+                        freqs_slice,
+                        bounds,
+                        peak_threshold,
+                        max_peaks,
+                        min_freq,
+                        max_freq,
+                        mag_buf,
+                        peaks,
+                    );
+                    let col = hpcp_col_from_peaks(peaks, &harmonic_weights);
+                    let diss = if peaks.len() >= 2 {
+                        pf.clear();
+                        pm.clear();
+                        for p in peaks.iter() {
+                            pf.push(p.freq);
+                            pm.push(p.mag);
+                        }
+                        dissonance_from_peaks_with_scratch(pf, pm, reach)
+                    } else {
+                        0.0
+                    };
+                    (col, diss)
+                },
+            )
+            .collect()
+    } else {
+        let mut mag_buf = Vec::with_capacity(span);
+        let mut peaks = Vec::with_capacity(max_peaks + 16);
+        let mut pf = Vec::with_capacity(max_peaks);
+        let mut pm = Vec::with_capacity(max_peaks);
+        let mut reach = Vec::with_capacity(max_peaks);
+        (0..n_frames)
+            .map(|t| {
+                detect_spectral_peaks_col(
+                    power_spec,
+                    t,
+                    freqs_slice,
+                    bounds,
+                    peak_threshold,
+                    max_peaks,
+                    min_freq,
+                    max_freq,
+                    &mut mag_buf,
+                    &mut peaks,
+                );
+                let col = hpcp_col_from_peaks(&peaks, &harmonic_weights);
+                let diss = if peaks.len() >= 2 {
+                    pf.clear();
+                    pm.clear();
+                    for p in peaks.iter() {
+                        pf.push(p.freq);
+                        pm.push(p.mag);
+                    }
+                    dissonance_from_peaks_with_scratch(&pf, &pm, &mut reach)
                 } else {
                     0.0
                 };
-                hpcp_result[(center, t)] += weight * peak.mag * peak.mag * w;
-            }
-        }
+                (col, diss)
+            })
+            .collect()
+    };
 
-        // L1 normalize HPCP
-        let sum: Float = (0..12).map(|c| hpcp_result[(c, t)]).sum();
-        if sum > 0.0 {
-            for c in 0..12 {
-                hpcp_result[(c, t)] /= sum;
-            }
-        }
-
-        // --- Dissonance from same peaks ---
-        if peaks.len() >= 2 {
-            let pf: Vec<Float> = peaks.iter().map(|p| p.freq).collect();
-            let pm: Vec<Float> = peaks.iter().map(|p| p.mag).collect();
-            frames[t] = dissonance_from_peaks(&pf, &pm);
+    let dst = hpcp_result
+        .as_slice_mut()
+        .expect("freshly allocated HPCP is contiguous");
+    for c in 0..12 {
+        let row = &mut dst[c * n_frames..(c + 1) * n_frames];
+        for (slot, (col, _)) in row.iter_mut().zip(per_frame.iter()) {
+            *slot = col[c];
         }
     }
+    let frames: Vec<Float> = per_frame.into_iter().map(|(_, d)| d).collect();
 
     let dissonance = mean_dissonance(&frames, &sounding_columns(power_spec));
     (hpcp_result, dissonance)

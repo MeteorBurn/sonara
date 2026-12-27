@@ -91,7 +91,7 @@ const HPSS_MIDDLE: [(usize, usize); 148] = {
 /// `hpss_median_31` over an already-padded slice of length `count + 30`, writing
 /// `count` medians into `out`. `split0` and `split1` are caller-provided scratch
 /// buffers reused across bins.
-fn hpss_median_31_padded(
+pub(crate) fn hpss_median_31_padded(
     padded: &[Float],
     out: &mut [Float],
     split0: &mut Vec<Float>,

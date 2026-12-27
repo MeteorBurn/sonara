@@ -28,6 +28,42 @@ const PARALLEL_THRESHOLD: usize = 32;
 // STFT / ISTFT
 // ============================================================
 
+/// Tiled 32×32 transpose from frame-major `(n_frames, n_bins)` into bin-major `(n_bins, n_frames)`.
+fn transpose_frames_to_bins<T: Copy + Send + Sync>(
+    flat: &[T],
+    dst: &mut [T],
+    n_frames: usize,
+    n_bins: usize,
+    parallel: bool,
+) {
+    const TILE: usize = 32;
+    let transpose_band = |(band_idx, dst_band): (usize, &mut [T])| {
+        let b0 = band_idx * TILE;
+        let nb = (n_bins - b0).min(TILE);
+        let mut t0 = 0;
+        while t0 < n_frames {
+            let nt = (n_frames - t0).min(TILE);
+            for dt in 0..nt {
+                let src_row = &flat[(t0 + dt) * n_bins + b0..(t0 + dt) * n_bins + b0 + nb];
+                for db in 0..nb {
+                    dst_band[db * n_frames + t0 + dt] = src_row[db];
+                }
+            }
+            t0 += nt;
+        }
+    };
+    let band_stride = TILE * n_frames;
+    if parallel && band_stride > 0 {
+        dst.par_chunks_mut(band_stride)
+            .enumerate()
+            .for_each(transpose_band);
+    } else if band_stride > 0 {
+        for item in dst.chunks_mut(band_stride).enumerate() {
+            transpose_band(item);
+        }
+    }
+}
+
 /// Short-time Fourier Transform.
 ///
 /// Returns a complex-valued matrix `D` of shape `(1 + n_fft/2, n_frames)`.
@@ -94,45 +130,53 @@ pub fn stft(
     let y_raw = y_padded.as_slice().unwrap();
     let win_raw = fft_window.as_slice().unwrap();
 
-    // Pre-allocate output matrix. Each thread writes to non-overlapping columns.
+    // Pre-allocate output matrix.
     let mut stft_matrix = Stft::zeros((n_bins, n_frames));
+    let fft_plan = fft::plan_forward(n_fft);
 
     if n_frames >= PARALLEL_THRESHOLD {
-        // Parallel: collect FFT results into a flat contiguous buffer,
-        // then copy into the output matrix. One buffer pair per rayon chunk.
-        // Flat buffer avoids Vec<Vec<>> and the associated per-frame allocation.
-        let flat: Vec<Complex<Float>> = (0..n_frames)
-            .into_par_iter()
-            .flat_map_iter(|col| {
-                let start = col * hop_length;
-                let mut fft_in = vec![0.0_f32; n_fft];
-                for i in 0..n_fft {
-                    fft_in[i] = y_raw[start + i] * win_raw[i];
-                }
-                fft::rfft_alloc(&mut fft_in).expect("FFT failed")
-            })
-            .collect();
+        // Compute all frames in parallel into a single pre-allocated frame-major buffer
+        // with per-worker scratch (zero per-frame allocations), then tiled-transpose.
+        let mut flat = vec![Complex::new(0.0, 0.0); n_frames * n_bins];
+        flat.par_chunks_mut(n_bins)
+            .enumerate()
+            .for_each_init(
+                || (vec![0.0_f32; n_fft], fft_plan.make_scratch_vec()),
+                |(fft_in, fft_scratch), (col, out_col)| {
+                    let start = col * hop_length;
+                    for (dst, (&sample, &win)) in fft_in
+                        .iter_mut()
+                        .zip(y_raw[start..start + n_fft].iter().zip(win_raw))
+                    {
+                        *dst = sample * win;
+                    }
+                    fft_plan
+                        .process_with_scratch(fft_in, out_col, fft_scratch)
+                        .expect("FFT failed");
+                },
+            );
 
-        // Copy flat buffer into matrix (contiguous read, strided write)
-        for col in 0..n_frames {
-            let offset = col * n_bins;
-            for i in 0..n_bins {
-                stft_matrix[(i, col)] = flat[offset + i];
-            }
-        }
+        let dst_raw = stft_matrix.as_slice_mut().expect("contiguous");
+        transpose_frames_to_bins(&flat, dst_raw, n_frames, n_bins, true);
     } else {
         // Sequential: single buffer pair, no rayon overhead.
         let mut fft_input = vec![0.0_f32; n_fft];
         let mut fft_output = vec![Complex::new(0.0, 0.0); n_bins];
+        let mut fft_scratch = fft_plan.make_scratch_vec();
 
         for col in 0..n_frames {
             let start = col * hop_length;
 
-            for i in 0..n_fft {
-                fft_input[i] = y_raw[start + i] * win_raw[i];
+            for (dst, (&sample, &win)) in fft_input
+                .iter_mut()
+                .zip(y_raw[start..start + n_fft].iter().zip(win_raw))
+            {
+                *dst = sample * win;
             }
 
-            fft::rfft(&mut fft_input, &mut fft_output)?;
+            fft_plan
+                .process_with_scratch(&mut fft_input, &mut fft_output, &mut fft_scratch)
+                .map_err(|e| SonaraError::Fft(e.to_string()))?;
 
             for i in 0..n_bins {
                 stft_matrix[(i, col)] = fft_output[i];
@@ -200,41 +244,57 @@ pub fn stft_power(
         }
     }
 
-    if n_frames >= PARALLEL_THRESHOLD {
-        let flat: Vec<Float> = (0..n_frames)
-            .into_par_iter()
-            .flat_map_iter(|col| {
-                let start = col * hop_length;
-                let mut fft_in = vec![0.0_f32; n_fft];
-                for i in 0..n_fft {
-                    fft_in[i] = y_raw[start + i] * win_raw[i];
-                }
-                let fft_out = fft::rfft_alloc(&mut fft_in).expect("FFT failed");
-                fft_out
-                    .into_iter()
-                    .map(|c| apply_power(c, use_norm_sqr, use_norm, power))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+    let fft_plan = fft::plan_forward(n_fft);
 
-        for col in 0..n_frames {
-            let offset = col * n_bins;
-            for i in 0..n_bins {
-                spec[(i, col)] = flat[offset + i];
-            }
-        }
+    if n_frames >= PARALLEL_THRESHOLD {
+        let mut flat = vec![0.0_f32; n_frames * n_bins];
+        flat.par_chunks_mut(n_bins)
+            .enumerate()
+            .for_each_init(
+                || {
+                    (
+                        vec![0.0_f32; n_fft],
+                        vec![Complex::new(0.0, 0.0); n_bins],
+                        fft_plan.make_scratch_vec(),
+                    )
+                },
+                |(fft_in, fft_out, fft_scratch), (col, out_col)| {
+                    let start = col * hop_length;
+                    for (dst, (&sample, &win)) in fft_in
+                        .iter_mut()
+                        .zip(y_raw[start..start + n_fft].iter().zip(win_raw))
+                    {
+                        *dst = sample * win;
+                    }
+                    fft_plan
+                        .process_with_scratch(fft_in, fft_out, fft_scratch)
+                        .expect("FFT failed");
+                    for (dst, &c) in out_col.iter_mut().zip(fft_out.iter()) {
+                        *dst = apply_power(c, use_norm_sqr, use_norm, power);
+                    }
+                },
+            );
+
+        let dst_raw = spec.as_slice_mut().expect("contiguous");
+        transpose_frames_to_bins(&flat, dst_raw, n_frames, n_bins, true);
     } else {
         let mut fft_in = vec![0.0_f32; n_fft];
         let mut fft_out = vec![Complex::new(0.0, 0.0); n_bins];
+        let mut fft_scratch = fft_plan.make_scratch_vec();
 
         for col in 0..n_frames {
             let start = col * hop_length;
 
-            for i in 0..n_fft {
-                fft_in[i] = y_raw[start + i] * win_raw[i];
+            for (dst, (&sample, &win)) in fft_in
+                .iter_mut()
+                .zip(y_raw[start..start + n_fft].iter().zip(win_raw))
+            {
+                *dst = sample * win;
             }
 
-            fft::rfft(&mut fft_in, &mut fft_out)?;
+            fft_plan
+                .process_with_scratch(&mut fft_in, &mut fft_out, &mut fft_scratch)
+                .map_err(|e| SonaraError::Fft(e.to_string()))?;
 
             for i in 0..n_bins {
                 spec[(i, col)] = apply_power(fft_out[i], use_norm_sqr, use_norm, power);
@@ -297,64 +357,115 @@ pub fn istft(
     let expected_len = n_fft + hop_length * (n_frames - 1);
     let scale = 1.0 / n_fft as Float;
     let win_raw = ifft_window.as_slice().unwrap();
+    let win_scaled: Vec<Float> = win_raw.iter().map(|&w| w * scale).collect();
+    let win_sq: Vec<Float> = win_raw.iter().map(|&w| w * w).collect();
+    let ifft_plan = fft::plan_inverse(n_fft);
+    let stft_std = stft_matrix.as_standard_layout();
+    let stft_raw = stft_std.as_slice().expect("standard layout is contiguous");
 
-    // Step 1: Parallel IFFT of all frames
-    let ifft_frames: Vec<Vec<Float>> = if n_frames >= PARALLEL_THRESHOLD {
-        (0..n_frames)
+    // Step 1 + 2: Chunked parallel IFFT + local overlap-add.
+    // Each chunk transposes its columns sequentially from row-major `stft_raw`,
+    // reuses a single L1-resident IFFT output frame, and overlap-adds into a
+    // small local buffer instead of allocating a full `(n_frames * n_fft)` matrix.
+    let mut y = Array1::<Float>::zeros(expected_len);
+    let y_raw = y.as_slice_mut().unwrap();
+
+    const CHUNK_FRAMES: usize = 32;
+    if n_frames >= PARALLEL_THRESHOLD {
+        let n_chunks = n_frames.div_ceil(CHUNK_FRAMES);
+        let chunks: Vec<(usize, Vec<Float>)> = (0..n_chunks)
             .into_par_iter()
-            .map(|col| {
-                let mut spectrum: Vec<Complex<Float>> =
-                    (0..n_bins).map(|i| stft_matrix[(i, col)]).collect();
-                spectrum[0].im = 0.0;
-                spectrum[n_bins - 1].im = 0.0;
-                let mut output = vec![0.0_f32; n_fft];
-                fft::irfft(&mut spectrum, &mut output).expect("IFFT failed");
-                // Apply scale and window in one pass
-                for i in 0..n_fft {
-                    output[i] *= scale * win_raw[i];
-                }
-                output
-            })
-            .collect()
+            .map_init(
+                || {
+                    (
+                        vec![Complex::new(0.0, 0.0); CHUNK_FRAMES * n_bins],
+                        vec![0.0_f32; n_fft],
+                        ifft_plan.make_scratch_vec(),
+                    )
+                },
+                |(chunk_specs, frame_buf, fft_scratch), chunk_idx| {
+                    let c0 = chunk_idx * CHUNK_FRAMES;
+                    let c1 = (c0 + CHUNK_FRAMES).min(n_frames);
+                    let count = c1 - c0;
+
+                    // Sequential row sweep of `stft_raw` into chunk-local frame-major buffer.
+                    for bin in 0..n_bins {
+                        let row = &stft_raw[bin * n_frames + c0..bin * n_frames + c1];
+                        for (j, &val) in row.iter().enumerate() {
+                            chunk_specs[j * n_bins + bin] = val;
+                        }
+                    }
+
+                    let chunk_len = n_fft + hop_length * (count - 1);
+                    let mut local_y = vec![0.0_f32; chunk_len];
+                    for j in 0..count {
+                        let spec = &mut chunk_specs[j * n_bins..(j + 1) * n_bins];
+                        spec[0].im = 0.0;
+                        spec[n_bins - 1].im = 0.0;
+                        ifft_plan
+                            .process_with_scratch(spec, frame_buf, fft_scratch)
+                            .expect("IFFT failed");
+                        let offset = j * hop_length;
+                        for ((dst, &val), &w) in local_y[offset..offset + n_fft]
+                            .iter_mut()
+                            .zip(frame_buf.iter())
+                            .zip(&win_scaled)
+                        {
+                            *dst += val * w;
+                        }
+                    }
+                    (c0 * hop_length, local_y)
+                },
+            )
+            .collect();
+
+        for (start, local_y) in chunks {
+            for (dst, &val) in y_raw[start..start + local_y.len()]
+                .iter_mut()
+                .zip(local_y.iter())
+            {
+                *dst += val;
+            }
+        }
     } else {
-        let mut frames = Vec::with_capacity(n_frames);
         let mut spectrum = vec![Complex::new(0.0, 0.0); n_bins];
-        let mut output = vec![0.0_f32; n_fft];
+        let mut frame_buf = vec![0.0_f32; n_fft];
+        let mut fft_scratch = ifft_plan.make_scratch_vec();
         for col in 0..n_frames {
-            for i in 0..n_bins {
-                spectrum[i] = stft_matrix[(i, col)];
+            for (i, slot) in spectrum.iter_mut().enumerate() {
+                *slot = stft_raw[i * n_frames + col];
             }
             spectrum[0].im = 0.0;
             spectrum[n_bins - 1].im = 0.0;
-            fft::irfft(&mut spectrum, &mut output)?;
-            let mut frame = vec![0.0_f32; n_fft];
-            for i in 0..n_fft {
-                frame[i] = output[i] * scale * win_raw[i];
+            ifft_plan
+                .process_with_scratch(&mut spectrum, &mut frame_buf, &mut fft_scratch)
+                .map_err(|e| SonaraError::Fft(e.to_string()))?;
+            let offset = col * hop_length;
+            for ((dst, &val), &w) in y_raw[offset..offset + n_fft]
+                .iter_mut()
+                .zip(frame_buf.iter())
+                .zip(&win_scaled)
+            {
+                *dst += val * w;
             }
-            frames.push(frame);
         }
-        frames
-    };
+    }
 
-    // Step 2: Sequential overlap-add (has write dependencies)
-    let mut y = Array1::<Float>::zeros(expected_len);
+    // Window-sum envelope (depends only on window and hop_length)
     let mut window_sum = Array1::<Float>::zeros(expected_len);
-
-    for (col, frame) in ifft_frames.iter().enumerate() {
+    let ws_raw = window_sum.as_slice_mut().unwrap();
+    for col in 0..n_frames {
         let offset = col * hop_length;
-        for i in 0..n_fft {
-            y[offset + i] += frame[i];
-            window_sum[offset + i] += win_raw[i] * win_raw[i];
+        for (dst, &w2) in ws_raw[offset..offset + n_fft].iter_mut().zip(&win_sq) {
+            *dst += w2;
         }
     }
 
     // Step 3: Normalize by window sum (avoid divide by zero)
     let tiny = utils::tiny(1.0_f32);
-    let y_raw = y.as_slice_mut().unwrap();
-    let ws_raw = window_sum.as_slice().unwrap();
-    for i in 0..expected_len {
-        if ws_raw[i] > tiny {
-            y_raw[i] /= ws_raw[i];
+    for (dst, &ws) in y_raw.iter_mut().zip(ws_raw.iter()) {
+        if ws > tiny {
+            *dst /= ws;
         }
     }
 
@@ -377,15 +488,36 @@ pub fn istft(
 /// - `magnitude[f, t] = |D[f, t]|^power`
 /// - `phase[f, t] = exp(j * angle(D[f, t]))`
 pub fn magphase(d: ArrayView2<ComplexFloat>, power: Float) -> (Spectrogram, Array2<ComplexFloat>) {
-    let mag = d.mapv(|c| c.norm().powf(power));
-    let phase = d.mapv(|c| {
-        let norm = c.norm();
-        if norm > 0.0 {
+    let shape = d.dim();
+    let d_cow = d.as_standard_layout();
+    let d_raw = d_cow.as_slice().expect("standard layout is contiguous");
+    let mut mag = Spectrogram::zeros(shape);
+    let mut phase = Array2::<ComplexFloat>::zeros(shape);
+    let mag_raw = mag.as_slice_mut().expect("contiguous");
+    let phase_raw = phase.as_slice_mut().expect("contiguous");
+    let is_one = (power - 1.0).abs() < 1e-12;
+    let is_two = (power - 2.0).abs() < 1e-12;
+
+    for ((&c, m_dst), p_dst) in d_raw
+        .iter()
+        .zip(mag_raw.iter_mut())
+        .zip(phase_raw.iter_mut())
+    {
+        let norm_sq = c.norm_sqr();
+        let norm = norm_sq.sqrt();
+        *m_dst = if is_one {
+            norm
+        } else if is_two {
+            norm_sq
+        } else {
+            norm.powf(power)
+        };
+        *p_dst = if norm > 0.0 {
             c / norm
         } else {
             Complex::new(1.0, 0.0)
-        }
-    });
+        };
+    }
     (mag, phase)
 }
 
@@ -505,48 +637,47 @@ pub fn phase_vocoder(
     let n_frames = d.ncols();
     let n_steps = ((n_frames as Float - 1.0) / rate).ceil() as usize + 1;
 
-    // Expected phase advance per bin per hop
-    let dphi: Array1<Float> = Array1::from_shape_fn(n_bins, |k| {
-        2.0 * PI * k as Float * hop as Float / n_fft as Float
-    });
-
+    let d_cow = d.as_standard_layout();
+    let d_raw = d_cow.as_slice().expect("standard layout is contiguous");
     let mut output = Array2::<ComplexFloat>::zeros((n_bins, n_steps));
+    let out_raw = output.as_slice_mut().expect("contiguous");
+    let dphi_scale = 2.0 * PI * hop as Float / n_fft as Float;
+    let inv_two_pi = 1.0 / (2.0 * PI);
 
-    // Initialize phase from first frame
-    let mut phase: Array1<Float> = Array1::from_shape_fn(n_bins, |i| d[(i, 0)].arg());
+    // Frequency bins are independent: process each contiguous bin row in parallel
+    // with `phase` kept in a register across `step = 0..n_steps`.
+    out_raw
+        .par_chunks_mut(n_steps)
+        .enumerate()
+        .for_each(|(i, out_row)| {
+            let d_row = &d_raw[i * n_frames..(i + 1) * n_frames];
+            let dphi_i = i as Float * dphi_scale;
+            let mut phase_i = d_row[0].arg();
 
-    for step in 0..n_steps {
-        let time_pos = step as Float * rate;
-        let frame_idx = time_pos.floor() as usize;
-        let frac = time_pos - frame_idx as Float;
+            for (step, dst) in out_row.iter_mut().enumerate() {
+                let time_pos = step as Float * rate;
+                let frame_idx = time_pos.floor() as usize;
+                let frac = time_pos - frame_idx as Float;
 
-        if frame_idx < n_frames - 1 {
-            // Interpolate magnitude
-            for i in 0..n_bins {
-                let mag0 = d[(i, frame_idx)].norm();
-                let mag1 = d[(i, frame_idx + 1)].norm();
-                let mag = (1.0 - frac) * mag0 + frac * mag1;
-                output[(i, step)] = Complex::new(mag * phase[i].cos(), mag * phase[i].sin());
-            }
+                if frame_idx < n_frames.saturating_sub(1) {
+                    let c0 = d_row[frame_idx];
+                    let c1 = d_row[frame_idx + 1];
+                    let mag = (1.0 - frac) * c0.norm() + frac * c1.norm();
+                    let (sin_p, cos_p) = phase_i.sin_cos();
+                    *dst = Complex::new(mag * cos_p, mag * sin_p);
 
-            // Advance phase
-            if step + 1 < n_steps {
-                for i in 0..n_bins {
-                    let phase0 = d[(i, frame_idx)].arg();
-                    let phase1 = d[(i, frame_idx + 1)].arg();
-                    let mut dp = phase1 - phase0 - dphi[i];
-                    // Wrap to [-pi, pi]
-                    dp = dp - (dp / (2.0 * PI)).round() * 2.0 * PI;
-                    phase[i] += dphi[i] + dp;
+                    if step + 1 < n_steps {
+                        let mut dp = c1.arg() - c0.arg() - dphi_i;
+                        dp -= (dp * inv_two_pi).round() * (2.0 * PI);
+                        phase_i += dphi_i + dp;
+                    }
+                } else if frame_idx < n_frames {
+                    let mag = d_row[frame_idx].norm();
+                    let (sin_p, cos_p) = phase_i.sin_cos();
+                    *dst = Complex::new(mag * cos_p, mag * sin_p);
                 }
             }
-        } else if frame_idx < n_frames {
-            for i in 0..n_bins {
-                let mag = d[(i, frame_idx)].norm();
-                output[(i, step)] = Complex::new(mag * phase[i].cos(), mag * phase[i].sin());
-            }
-        }
-    }
+        });
 
     Ok(output)
 }

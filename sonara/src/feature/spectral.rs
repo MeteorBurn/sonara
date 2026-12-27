@@ -15,6 +15,7 @@
 use std::f32::consts::PI;
 
 use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2};
+use rayon::prelude::*;
 
 use crate::core::{convert, spectrum};
 use crate::error::{Result, SonaraError};
@@ -113,44 +114,107 @@ fn melspectrogram_fused(
     let use_norm = (power - 1.0).abs() < 1e-12;
 
     let mut mel_spec = Spectrogram::zeros((n_mels, n_frames));
+    if n_mels == 0 || n_frames == 0 {
+        return Ok(mel_spec);
+    }
 
-    // Process frames — sequential here for cache locality of mel output.
-    // The inner FFT is the bottleneck, not the mel projection.
-    let mut fft_in = vec![0.0_f32; n_fft];
-    let mut fft_out = vec![num_complex::Complex::new(0.0, 0.0); n_bins];
-    let mut power_col = vec![0.0_f32; n_bins];
+    let plan = crate::core::fft::plan_forward(n_fft);
+    let scratch_len = plan.get_scratch_len();
+    let mut frame_major = vec![0.0_f32; n_frames * n_mels];
 
-    for col in 0..n_frames {
+    let process_frame = |col: usize,
+                         mel_out: &mut [Float],
+                         fft_in: &mut [Float],
+                         fft_out: &mut [num_complex::Complex<Float>],
+                         fft_scratch: &mut [num_complex::Complex<Float>],
+                         power_col: &mut [Float]|
+     -> Result<()> {
         let start = col * hop_length;
-
-        // Windowed copy + FFT
-        for i in 0..n_fft {
-            fft_in[i] = y_raw[start + i] * win_raw[i];
+        for (dst, (&sample, &w)) in fft_in
+            .iter_mut()
+            .zip(y_raw[start..start + n_fft].iter().zip(win_raw.iter()))
+        {
+            *dst = sample * w;
         }
-        crate::core::fft::rfft(&mut fft_in, &mut fft_out)?;
+        plan.process_with_scratch(fft_in, fft_out, fft_scratch)
+            .map_err(|e| SonaraError::InvalidParameter {
+                param: "fft",
+                reason: e.to_string(),
+            })?;
 
-        // Fused power computation
         if use_norm_sqr {
-            for i in 0..n_bins {
-                power_col[i] = fft_out[i].norm_sqr();
+            for (p, c) in power_col.iter_mut().zip(fft_out.iter()) {
+                *p = c.norm_sqr();
             }
         } else if use_norm {
-            for i in 0..n_bins {
-                power_col[i] = fft_out[i].norm();
+            for (p, c) in power_col.iter_mut().zip(fft_out.iter()) {
+                *p = c.norm();
             }
         } else {
-            for i in 0..n_bins {
-                power_col[i] = fft_out[i].norm().powf(power);
+            for (p, c) in power_col.iter_mut().zip(fft_out.iter()) {
+                *p = c.norm().powf(power);
             }
         }
 
-        // Sparse mel projection — only multiply non-zero filter weights
-        for (m, (start_bin, weights)) in sparse_mel.iter().enumerate() {
+        for (out_m, (start_bin, weights)) in mel_out.iter_mut().zip(sparse_mel.iter()) {
             let mut sum = 0.0;
-            for (k, &w) in weights.iter().enumerate() {
-                sum += w * power_col[start_bin + k];
+            for (w, &p) in weights.iter().zip(&power_col[*start_bin..]) {
+                sum += *w * p;
             }
-            mel_spec[(m, col)] = sum;
+            *out_m = sum;
+        }
+        Ok(())
+    };
+
+    if n_frames >= 32 {
+        frame_major
+            .par_chunks_mut(n_mels)
+            .enumerate()
+            .try_for_each_init(
+                || {
+                    (
+                        vec![0.0_f32; n_fft],
+                        vec![num_complex::Complex::new(0.0, 0.0); n_bins],
+                        vec![num_complex::Complex::new(0.0, 0.0); scratch_len],
+                        vec![0.0_f32; n_bins],
+                    )
+                },
+                |(fft_in, fft_out, fft_scratch, power_col), (col, mel_out)| {
+                    process_frame(col, mel_out, fft_in, fft_out, fft_scratch, power_col)
+                },
+            )?;
+    } else {
+        let mut fft_in = vec![0.0_f32; n_fft];
+        let mut fft_out = vec![num_complex::Complex::new(0.0, 0.0); n_bins];
+        let mut fft_scratch = vec![num_complex::Complex::new(0.0, 0.0); scratch_len];
+        let mut power_col = vec![0.0_f32; n_bins];
+        for (col, mel_out) in frame_major.chunks_mut(n_mels).enumerate() {
+            process_frame(
+                col,
+                mel_out,
+                &mut fft_in,
+                &mut fft_out,
+                &mut fft_scratch,
+                &mut power_col,
+            )?;
+        }
+    }
+
+    // Cache-tiled transpose from (n_frames, n_mels) to (n_mels, n_frames).
+    const TILE: usize = 32;
+    let dst = mel_spec
+        .as_slice_mut()
+        .expect("freshly allocated mel_spec is contiguous");
+    for m0 in (0..n_mels).step_by(TILE) {
+        let m1 = (m0 + TILE).min(n_mels);
+        for t0 in (0..n_frames).step_by(TILE) {
+            let t1 = (t0 + TILE).min(n_frames);
+            for m in m0..m1 {
+                let dst_row = &mut dst[m * n_frames + t0..m * n_frames + t1];
+                for (j, slot) in dst_row.iter_mut().enumerate() {
+                    *slot = frame_major[(t0 + j) * n_mels + m];
+                }
+            }
         }
     }
 
@@ -216,8 +280,9 @@ pub fn chroma_stft(
     n_chroma: usize,
     tuning: Float,
 ) -> Result<Spectrogram> {
-    let spec = match (y, s_power) {
-        (_, Some(s)) => s.to_owned(),
+    let owned_spec;
+    let spec: ArrayView2<Float> = match (y, s_power) {
+        (_, Some(s)) => s,
         (Some(y), None) => {
             let (spec, _) = spectrum::spectrogram(
                 Some(y),
@@ -229,7 +294,8 @@ pub fn chroma_stft(
                 true,
                 PadMode::Constant,
             )?;
-            spec
+            owned_spec = spec;
+            owned_spec.view()
         }
         _ => {
             return Err(SonaraError::InvalidParameter {
@@ -241,23 +307,33 @@ pub fn chroma_stft(
 
     let chroma_fb = filters::chroma(sr, n_fft, n_chroma, tuning);
 
-    // chroma_fb @ spec
+    // chroma_fb @ spec via BLAS/sgemm (Gaussian chroma weights are dense across bins).
     let n_frames = spec.ncols();
-    let n_bins = spec.nrows();
-    let mut chroma = Spectrogram::zeros((n_chroma, n_frames));
+    let k = spec.nrows().min(chroma_fb.ncols());
+    let mut chroma = if k == 0 || n_frames == 0 || n_chroma == 0 {
+        Spectrogram::zeros((n_chroma, n_frames))
+    } else {
+        chroma_fb.slice(s![.., ..k]).dot(&spec.slice(s![..k, ..]))
+    };
 
-    for t in 0..n_frames {
+    // Row-major L-inf normalization per frame (sequential cache access).
+    if n_chroma > 0 && n_frames > 0 {
+        let mut max_vals = vec![0.0_f32; n_frames];
         for c in 0..n_chroma {
-            let mut sum = 0.0;
-            for f in 0..n_bins.min(chroma_fb.ncols()) {
-                sum += chroma_fb[(c, f)] * spec[(f, t)];
+            let row = chroma.row(c);
+            for (m, &v) in max_vals.iter_mut().zip(row.iter()) {
+                if v > *m {
+                    *m = v;
+                }
             }
-            chroma[(c, t)] = sum;
         }
-        // L-inf normalize column
-        let max_val = chroma.column(t).iter().copied().fold(0.0_f32, Float::max);
-        if max_val > 0.0 {
-            chroma.column_mut(t).mapv_inplace(|v| v / max_val);
+        for c in 0..n_chroma {
+            let mut row = chroma.row_mut(c);
+            for (v, &m) in row.iter_mut().zip(max_vals.iter()) {
+                if m > 0.0 {
+                    *v /= m;
+                }
+            }
         }
     }
 
@@ -498,37 +574,113 @@ pub fn spectral_contrast(
     }
 
     let mut contrast = Spectrogram::zeros((n_bands + 1, n_frames));
+    if n_frames == 0 {
+        return Ok(contrast);
+    }
 
-    for t in 0..n_frames {
-        for b in 0..n_bands {
-            // Find bins in this band
+    // Precompute contiguous bin ranges once (fft_frequencies is non-decreasing).
+    let freq_limit = n_bins.min(freqs.len());
+    let freqs_slice = freqs.as_slice().expect("fft_frequencies is contiguous");
+    let freqs_used = &freqs_slice[..freq_limit];
+    let band_ranges: Vec<(usize, usize)> = (0..n_bands)
+        .map(|b| {
             let lo = band_edges[b];
             let hi = band_edges[b + 1];
+            let start = freqs_used.partition_point(|&f| f < lo);
+            let end = freqs_used.partition_point(|&f| f < hi).max(start);
+            (start, end)
+        })
+        .collect();
+    let max_band_len = band_ranges
+        .iter()
+        .map(|&(s, e)| e - s)
+        .max()
+        .unwrap_or(0);
 
-            let mut band_vals: Vec<Float> = Vec::new();
-            for f in 0..n_bins.min(freqs.len()) {
-                if freqs[f] >= lo && freqs[f] < hi {
-                    band_vals.push(spec[(f, t)]);
+    let spec_std = spec.as_standard_layout();
+    let spec_raw = spec_std
+        .as_slice()
+        .expect("standard-layout spectrogram is contiguous");
+    let n_rows_out = n_bands + 1;
+
+    // Process frames in tiles along time so reads from row-major `spec` are sequential,
+    // and use O(n) selection instead of full sort per band.
+    const TILE: usize = 64;
+    let n_tiles = n_frames.div_ceil(TILE);
+    let tile_results: Vec<Vec<Float>> = (0..n_tiles)
+        .into_par_iter()
+        .map_init(
+            || (vec![0.0_f32; max_band_len], vec![0.0_f32; TILE]),
+            |(band_vals, col_sums), tile_idx| {
+                let t0 = tile_idx * TILE;
+                let t1 = (t0 + TILE).min(n_frames);
+                let tile_w = t1 - t0;
+                let mut out = vec![0.0_f32; n_rows_out * tile_w];
+
+                // Last row: overall mean magnitude per frame (sequential row sweep).
+                if n_bins > 0 {
+                    let sums = &mut col_sums[..tile_w];
+                    sums.fill(0.0);
+                    for f in 0..n_bins {
+                        let row = &spec_raw[f * n_frames + t0..f * n_frames + t1];
+                        for (s, &v) in sums.iter_mut().zip(row.iter()) {
+                            *s += v;
+                        }
+                    }
+                    let inv_bins = 1.0 / n_bins as Float;
+                    let last_row = &mut out[n_bands * tile_w..(n_bands + 1) * tile_w];
+                    for (slot, &s) in last_row.iter_mut().zip(sums.iter()) {
+                        *slot = (s * inv_bins).max(1e-10).log10();
+                    }
                 }
-            }
 
-            if band_vals.is_empty() {
-                continue;
-            }
+                // Band contrasts via O(n) quantile selection.
+                for (b, &(start, end)) in band_ranges.iter().enumerate() {
+                    let len = end - start;
+                    if len == 0 {
+                        continue;
+                    }
+                    let q_idx = ((len as Float * quantile) as usize).min(len - 1);
+                    let p_idx = len - 1 - q_idx;
+                    let out_row = &mut out[b * tile_w..(b + 1) * tile_w];
+                    for (j, slot) in out_row.iter_mut().enumerate() {
+                        let t = t0 + j;
+                        band_vals.clear();
+                        for f in start..end {
+                            band_vals.push(spec_raw[f * n_frames + t]);
+                        }
+                        let (_, v_ref, _) =
+                            band_vals.select_nth_unstable_by(q_idx, Float::total_cmp);
+                        let valley = (*v_ref).max(1e-10);
+                        let peak = if p_idx == q_idx {
+                            valley
+                        } else if p_idx > q_idx {
+                            let (_, p_ref, _) = band_vals[q_idx + 1..]
+                                .select_nth_unstable_by(p_idx - q_idx - 1, Float::total_cmp);
+                            (*p_ref).max(1e-10)
+                        } else {
+                            let (_, p_ref, _) = band_vals[..q_idx]
+                                .select_nth_unstable_by(p_idx, Float::total_cmp);
+                            (*p_ref).max(1e-10)
+                        };
+                        *slot = peak.log10() - valley.log10();
+                    }
+                }
 
-            band_vals.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            let n = band_vals.len();
-            let q_idx = ((n as Float * quantile) as usize).min(n - 1);
-            let valley = band_vals[q_idx].max(1e-10);
-            let peak = band_vals[n - 1 - q_idx].max(1e-10);
+                out
+            },
+        )
+        .collect();
 
-            contrast[(b, t)] = peak.log10() - valley.log10();
-        }
-        // Last row: overall contrast
-        let all_vals: Vec<Float> = (0..n_bins).map(|f| spec[(f, t)]).collect();
-        if !all_vals.is_empty() {
-            let mean: Float = all_vals.iter().sum::<Float>() / all_vals.len() as Float;
-            contrast[(n_bands, t)] = mean.max(1e-10).log10();
+    let contrast_raw = contrast
+        .as_slice_mut()
+        .expect("freshly allocated contrast is contiguous");
+    for (tile_idx, tile_out) in tile_results.iter().enumerate() {
+        let t0 = tile_idx * TILE;
+        let tile_w = (t0 + TILE).min(n_frames) - t0;
+        for r in 0..n_rows_out {
+            contrast_raw[r * n_frames + t0..r * n_frames + t0 + tile_w]
+                .copy_from_slice(&tile_out[r * tile_w..(r + 1) * tile_w]);
         }
     }
 
@@ -599,19 +751,80 @@ pub fn zero_crossing_rate(
     frame_length: usize,
     hop_length: usize,
 ) -> Result<Spectrogram> {
-    let frames = utils::frame(y, frame_length, hop_length)?;
-    let n_frames = frames.ncols();
-    let mut zcr = Spectrogram::zeros((1, n_frames));
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    if frame_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "frame_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    let n = y.len();
+    if n < frame_length {
+        return Err(SonaraError::InsufficientData {
+            needed: frame_length,
+            got: n,
+        });
+    }
 
-    for t in 0..n_frames {
-        let col = frames.column(t);
-        let mut crossings = 0usize;
-        for i in 1..col.len() {
-            if (col[i] > 0.0 && col[i - 1] <= 0.0) || (col[i] <= 0.0 && col[i - 1] > 0.0) {
-                crossings += 1;
+    let n_frames = 1 + (n - frame_length) / hop_length;
+    let y_std = y.as_standard_layout();
+    let y_raw = y_std
+        .as_slice()
+        .expect("standard-layout signal is contiguous");
+    let mut zcr = Spectrogram::zeros((1, n_frames));
+    let out = zcr
+        .as_slice_mut()
+        .expect("freshly allocated zcr is contiguous");
+    let denom = frame_length as Float;
+
+    #[inline]
+    fn is_crossing(prev: Float, cur: Float) -> usize {
+        usize::from((cur > 0.0 && prev <= 0.0) || (cur <= 0.0 && prev > 0.0))
+    }
+
+    // When frame_length is a multiple of hop_length (e.g. 2048 / 512), count
+    // intra-block and boundary crossings in a single linear pass over y_raw.
+    if frame_length.is_multiple_of(hop_length) {
+        let blocks_per_frame = frame_length / hop_length;
+        let n_blocks = n_frames + blocks_per_frame - 1;
+        let mut block_zc = Vec::with_capacity(n_blocks);
+        let mut boundary_zc = Vec::with_capacity(n_blocks.saturating_sub(1));
+        for b in 0..n_blocks {
+            let start = b * hop_length;
+            let slice = &y_raw[start..start + hop_length];
+            let mut count = 0_usize;
+            for pair in slice.windows(2) {
+                count += is_crossing(pair[0], pair[1]);
+            }
+            block_zc.push(count);
+            if b + 1 < n_blocks {
+                boundary_zc.push(is_crossing(slice[hop_length - 1], y_raw[start + hop_length]));
             }
         }
-        zcr[(0, t)] = crossings as Float / frame_length as Float;
+        for (t, slot) in out.iter_mut().enumerate() {
+            let mut crossings = 0_usize;
+            for k in 0..blocks_per_frame {
+                crossings += block_zc[t + k];
+            }
+            for k in 0..blocks_per_frame - 1 {
+                crossings += boundary_zc[t + k];
+            }
+            *slot = crossings as Float / denom;
+        }
+    } else {
+        for (t, slot) in out.iter_mut().enumerate() {
+            let start = t * hop_length;
+            let mut crossings = 0_usize;
+            for pair in y_raw[start..start + frame_length].windows(2) {
+                crossings += is_crossing(pair[0], pair[1]);
+            }
+            *slot = crossings as Float / denom;
+        }
     }
 
     Ok(zcr)

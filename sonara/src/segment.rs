@@ -4,9 +4,31 @@
 //! and subsegmentation.
 
 use ndarray::{Array2, ArrayView2};
+use rayon::prelude::*;
 
 use crate::error::Result;
 use crate::types::Float;
+
+/// Transpose `(n_features, n_frames)` into contiguous `(n_frames, n_features)` in `f64`
+/// alongside per-frame squared L2 norms and L2 norms.
+fn frames_f64_with_norms(data: ArrayView2<Float>) -> (Array2<f64>, Vec<f64>, Vec<f64>) {
+    let n_feat = data.nrows();
+    let n = data.ncols();
+    let mut cols = Array2::<f64>::zeros((n, n_feat));
+    let mut norm_sq = vec![0.0_f64; n];
+    {
+        let raw = cols.as_slice_mut().expect("contiguous");
+        for f in 0..n_feat {
+            for i in 0..n {
+                let v = data[(f, i)] as f64;
+                raw[i * n_feat + f] = v;
+                norm_sq[i] += v * v;
+            }
+        }
+    }
+    let norms: Vec<f64> = norm_sq.iter().map(|&s| s.sqrt()).collect();
+    (cols, norm_sq, norms)
+}
 
 /// Compute a recurrence (self-similarity) matrix.
 ///
@@ -28,71 +50,68 @@ pub fn recurrence_matrix(
         return Ok(Array2::zeros((0, 0)));
     }
 
-    // Compute pairwise distance matrix
-    let mut dist = Array2::<Float>::zeros((n, n));
-    for i in 0..n {
-        for j in i + 1..n {
-            let d = match metric {
-                "cosine" => {
-                    let mut dot = 0.0;
-                    let mut n1 = 0.0;
-                    let mut n2 = 0.0;
-                    for f in 0..data.nrows() {
-                        dot += data[(f, i)] * data[(f, j)];
-                        n1 += data[(f, i)].powi(2);
-                        n2 += data[(f, j)].powi(2);
-                    }
-                    1.0 - dot / (n1.sqrt() * n2.sqrt() + 1e-10)
-                }
-                _ => {
-                    let mut sum = 0.0;
-                    for f in 0..data.nrows() {
-                        sum += (data[(f, i)] - data[(f, j)]).powi(2);
-                    }
-                    sum.sqrt()
-                }
-            };
-            dist[(i, j)] = d;
-            dist[(j, i)] = d;
-        }
-    }
+    let (cols, norm_sq, norms) = frames_f64_with_norms(data);
+    let gram = cols.dot(&cols.t());
+    let gram_raw = gram.as_slice().expect("contiguous");
+    let is_cosine = metric == "cosine";
 
-    // Threshold by k-nearest-neighbors
     let k_actual = if k == 0 {
         (2.0 * (n as Float).sqrt()).ceil() as usize
     } else {
         k
     };
+
+    // Compute each row's distances and k-NN mask in parallel via O(N) selection.
     let mut rec = Array2::<Float>::zeros((n, n));
-
-    for i in 0..n {
-        // Find k-th nearest neighbor distance
-        let mut row: Vec<Float> = dist.row(i).to_vec();
-        row.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let threshold = if k_actual < row.len() {
-            row[k_actual]
-        } else {
-            Float::INFINITY
-        };
-
-        for j in 0..n {
-            if dist[(i, j)] <= threshold && i != j {
-                rec[(i, j)] = 1.0;
-            }
-        }
-    }
+    let rec_raw = rec.as_slice_mut().expect("contiguous");
+    rec_raw
+        .par_chunks_mut(n)
+        .enumerate()
+        .for_each_init(
+            || (vec![0.0 as Float; n], vec![0.0 as Float; n]),
+            |(row_dists, sel_buf), (i, rec_row)| {
+                let g_row = &gram_raw[i * n..(i + 1) * n];
+                let n1 = norms[i];
+                let ns1 = norm_sq[i];
+                for j in 0..n {
+                    row_dists[j] = if i == j {
+                        0.0
+                    } else if is_cosine {
+                        (1.0 - g_row[j] / (n1 * norms[j] + 1e-10)) as Float
+                    } else {
+                        (ns1 + norm_sq[j] - 2.0 * g_row[j]).max(0.0).sqrt() as Float
+                    };
+                }
+                let threshold = if k_actual < n {
+                    sel_buf.copy_from_slice(row_dists);
+                    let (_, nth, _) = sel_buf.select_nth_unstable_by(k_actual, Float::total_cmp);
+                    *nth
+                } else {
+                    Float::INFINITY
+                };
+                for j in 0..n {
+                    if row_dists[j] <= threshold && i != j {
+                        rec_row[j] = 1.0;
+                    }
+                }
+            },
+        );
 
     // Symmetrize: keep mutual nearest neighbors only
     if sym {
-        let mut sym_rec = Array2::<Float>::zeros((n, n));
+        let rec_raw = rec.as_slice_mut().expect("contiguous");
         for i in 0..n {
-            for j in 0..n {
-                if rec[(i, j)] > 0.0 && rec[(j, i)] > 0.0 {
-                    sym_rec[(i, j)] = 1.0;
-                }
+            for j in (i + 1)..n {
+                let mutual = if rec_raw[i * n + j] > 0.0 && rec_raw[j * n + i] > 0.0 {
+                    1.0
+                } else {
+                    0.0
+                };
+                rec_raw[i * n + j] = mutual;
+                rec_raw[j * n + i] = mutual;
             }
+            rec_raw[i * n + i] = 0.0;
         }
-        rec = sym_rec;
     }
 
     Ok(rec)
@@ -106,35 +125,36 @@ pub fn cross_similarity(
 ) -> Result<Array2<Float>> {
     let n1 = data1.ncols();
     let n2 = data2.ncols();
-    let n_feat = data1.nrows();
+    if n1 == 0 || n2 == 0 {
+        return Ok(Array2::zeros((n1, n2)));
+    }
+
+    let (cols1, norm_sq1, norms1) = frames_f64_with_norms(data1);
+    let (cols2, norm_sq2, norms2) = frames_f64_with_norms(data2);
+    let gram = cols1.dot(&cols2.t());
+    let gram_raw = gram.as_slice().expect("contiguous");
+    let is_cosine = metric == "cosine";
 
     let mut sim = Array2::<Float>::zeros((n1, n2));
-
-    for i in 0..n1 {
-        for j in 0..n2 {
-            let d = match metric {
-                "cosine" => {
-                    let mut dot = 0.0;
-                    let mut na = 0.0;
-                    let mut nb = 0.0;
-                    for f in 0..n_feat {
-                        dot += data1[(f, i)] * data2[(f, j)];
-                        na += data1[(f, i)].powi(2);
-                        nb += data2[(f, j)].powi(2);
-                    }
-                    dot / (na.sqrt() * nb.sqrt() + 1e-10)
+    let sim_raw = sim.as_slice_mut().expect("contiguous");
+    sim_raw
+        .par_chunks_mut(n2)
+        .enumerate()
+        .for_each(|(i, out_row)| {
+            let g_row = &gram_raw[i * n2..(i + 1) * n2];
+            let na = norms1[i];
+            let nsa = norm_sq1[i];
+            if is_cosine {
+                for (j, dst) in out_row.iter_mut().enumerate() {
+                    *dst = (g_row[j] / (na * norms2[j] + 1e-10)) as Float;
                 }
-                _ => {
-                    let mut sum = 0.0;
-                    for f in 0..n_feat {
-                        sum += (data1[(f, i)] - data2[(f, j)]).powi(2);
-                    }
-                    (-sum.sqrt()).exp() // Gaussian kernel
+            } else {
+                for (j, dst) in out_row.iter_mut().enumerate() {
+                    let dist = (nsa + norm_sq2[j] - 2.0 * g_row[j]).max(0.0).sqrt();
+                    *dst = (-dist as Float).exp();
                 }
-            };
-            sim[(i, j)] = d;
-        }
-    }
+            }
+        });
 
     Ok(sim)
 }
