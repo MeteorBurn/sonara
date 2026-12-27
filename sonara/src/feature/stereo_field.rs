@@ -2,7 +2,6 @@
 
 use ndarray::ArrayView2;
 
-use crate::feature::frame_stats::{sorted_quantile, sorted_series};
 use crate::types::Float;
 
 // ---- Stereo field (Side share and L/R correlation on the file's channels), math in f64 ----
@@ -95,11 +94,36 @@ pub(crate) fn stereo_field(channels: ArrayView2<Float>, sr: u32) -> StereoField 
         _ => return StereoField::default(),
     };
     let fs = sr as f64;
+    let interleaved_stereo = if channels.nrows() == 2 && channels.strides() == [1, 2] {
+        channels.as_slice_memory_order()
+    } else {
+        None
+    };
     // Each channel's mean comes off before the low-pass: left in, a constant
     // offset would reach the filter as a step and read as bass.
-    let mean =
-        |x: ndarray::ArrayView1<Float>| x.iter().map(|&v| v as f64).sum::<f64>() / x.len() as f64;
-    let (mean_l, mean_r) = (mean(left), mean(right));
+    let n_f = left.len() as f64;
+    let (mean_l, mean_r) = if channels.nrows() == 1 {
+        let sum = match left.as_slice() {
+            Some(s) => s.iter().map(|&v| v as f64).sum::<f64>(),
+            None => left.iter().map(|&v| v as f64).sum::<f64>(),
+        };
+        let m = sum / n_f;
+        (m, m)
+    } else if let Some(interleaved) = interleaved_stereo {
+        let (mut sum_l, mut sum_r) = (0.0_f64, 0.0_f64);
+        for &[l, r] in interleaved.as_chunks::<2>().0 {
+            sum_l += l as f64;
+            sum_r += r as f64;
+        }
+        (sum_l / n_f, sum_r / n_f)
+    } else {
+        let (mut sum_l, mut sum_r) = (0.0_f64, 0.0_f64);
+        for (&l, &r) in left.iter().zip(right.iter()) {
+            sum_l += l as f64;
+            sum_r += r as f64;
+        }
+        (sum_l / n_f, sum_r / n_f)
+    };
     // Low-pass biquads `[b0, b1, b2, a1, a2]`: bilinear transform with
     // prewarping, as `scipy.signal.butter(4, 150, fs=fs)`.
     let low_pass = (STEREO_LOW_CUTOFF_HZ < fs / 2.0).then(|| {
@@ -133,9 +157,13 @@ pub(crate) fn stereo_field(channels: ArrayView2<Float>, sr: u32) -> StereoField 
     );
     // Filter state per section, left then right.
     let mut state = [[[0.0_f64; 2]; 2]; 2];
-    let mut correlations: Vec<Float> = Vec::new();
-    for (&l, &r) in left.iter().zip(right.iter()) {
-        let (l, r) = (l as f64, r as f64);
+    let est_frames = if frame_len > 0.0 {
+        (left.len() as f64 / frame_len) as usize
+    } else {
+        0
+    };
+    let mut correlations: Vec<Float> = Vec::with_capacity(est_frames);
+    let mut process_pair = |l: f64, r: f64| {
         whole.add(l, r);
         frame.add(l, r);
         // A trailing partial frame is never closed, so it is dropped.
@@ -151,22 +179,41 @@ pub(crate) fn stereo_field(channels: ArrayView2<Float>, sr: u32) -> StereoField 
             }
             low.add(low_l, low_r);
         }
+    };
+    if let Some(interleaved) = interleaved_stereo {
+        for &[l, r] in interleaved.as_chunks::<2>().0 {
+            process_pair(l as f64, r as f64);
+        }
+    } else {
+        for (&l, &r) in left.iter().zip(right.iter()) {
+            process_pair(l as f64, r as f64);
+        }
     }
     let any = !correlations.is_empty();
+    // Compute mean before in-place selection reorders `correlations`.
+    let correlation_mean = any.then(|| {
+        let sum: f64 = correlations.iter().map(|&c| c as f64).sum();
+        (sum / correlations.len() as f64) as Float
+    });
+    let correlation_p05 = any.then(|| {
+        let pos = STEREO_CORRELATION_LOW_QUANTILE * (correlations.len() - 1) as f64;
+        let lo = pos.floor() as usize;
+        let hi = pos.ceil() as usize;
+        let (_, lo_val, right) = correlations.select_nth_unstable_by(lo, Float::total_cmp);
+        let lo_v = *lo_val as f64;
+        let hi_v = if hi == lo {
+            lo_v
+        } else {
+            right.iter().copied().min_by(Float::total_cmp).unwrap() as f64
+        };
+        (lo_v + (hi_v - lo_v) * (pos - lo as f64)) as Float
+    });
     StereoField {
         side_ratio: whole.side_ratio(),
         // Without the filter `low` holds no samples and reads `None`.
         side_ratio_low: low.side_ratio(),
-        correlation_mean: any.then(|| {
-            let sum: f64 = correlations.iter().map(|&c| c as f64).sum();
-            (sum / correlations.len() as f64) as Float
-        }),
-        correlation_p05: any.then(|| {
-            sorted_quantile(
-                &sorted_series(&correlations),
-                STEREO_CORRELATION_LOW_QUANTILE,
-            )
-        }),
+        correlation_mean,
+        correlation_p05,
     }
 }
 

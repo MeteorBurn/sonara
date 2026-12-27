@@ -201,16 +201,27 @@ fn analyze_native_mono(
     config: &AnalysisConfig,
     measured: ChannelMeasures,
 ) -> Result<TrackAnalysis> {
-    // The resampler panics on non-finite samples: reject them before it runs.
-    let native_zcr = validated_zero_crossing_rate(native.view())?;
     let caller_sr = if sr == 0 { native_sr } else { sr };
     let (y, zero_crossing_rate) = if caller_sr != native_sr {
+        // The resampler panics on non-finite samples: reject them before it runs.
+        // Single-channel input was already verified in `measure_channels`; multi-channel
+        // downmixing can overflow finite extremes to infinity.
+        if measured.channels > 1 {
+            let finite = match native.as_slice() {
+                Some(samples) => samples.iter().all(|sample| sample.is_finite()),
+                None => native.iter().all(|sample| sample.is_finite()),
+            };
+            if !finite {
+                validated_zero_crossing_rate(native.view())?;
+            }
+        }
         let resampled = audio::resample(native.view(), native_sr, caller_sr)?;
         // The analysis reads only the resampled copy: free the native one first.
         drop(native);
         let zero_crossing_rate = validated_zero_crossing_rate(resampled.view())?;
         (resampled.into(), zero_crossing_rate)
     } else {
+        let native_zcr = validated_zero_crossing_rate(native.view())?;
         (native, native_zcr)
     };
     analyze_signal_inner(

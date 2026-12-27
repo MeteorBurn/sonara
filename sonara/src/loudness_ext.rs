@@ -4,7 +4,9 @@
 //! - [`true_peak_db`] — true peak (dBTP) via 4x oversampling (BS.1770-4 Annex 2).
 //! - [`replaygain_db`] — ReplayGain-style track gain to a -18 LUFS reference.
 
-use ndarray::ArrayView1;
+use std::sync::OnceLock;
+
+use ndarray::{s, ArrayView1};
 
 use crate::types::Float;
 
@@ -53,7 +55,73 @@ pub fn replaygain_db(loudness_lufs: Float) -> Float {
 // the oversampled peak is guaranteed >= the raw sample peak.
 const TP_L: usize = 4; // oversampling factor
 const TP_HALF: usize = 6; // taps-per-phase = 2 * TP_HALF = 12; total taps = TP_L * 12 = 48
+const TP_TAPS: usize = 2 * TP_HALF; // taps per phase (12)
 const TP_BLOCK: usize = 64; // interior output positions summed side by side
+
+struct TruePeakTable {
+    /// Polyphase filter taps indexed by `[phase][tap]` for contiguous phase access.
+    proto: [[Float; TP_TAPS]; TP_L],
+    /// Largest L1 gain of phases `1..TP_L` with `1e-5` rounding safety margin.
+    gain: Float,
+}
+
+fn true_peak_table() -> &'static TruePeakTable {
+    static TABLE: OnceLock<TruePeakTable> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        // Build the polyphase prototype: h[idx] = sinc((idx-center)/L) * blackman.
+        let m = TP_L * TP_TAPS;
+        let center = (TP_HALF * TP_L) as Float;
+        let mut flat = [0.0 as Float; TP_L * TP_TAPS];
+        for (idx, slot) in flat.iter_mut().enumerate() {
+            let arg = (idx as Float - center) / TP_L as Float;
+            *slot = sinc(arg) * blackman(idx, m);
+        }
+        // Normalise each polyphase branch (phase p = taps p, p+L, p+2L, ...) to unit
+        // DC gain, so a constant / low-frequency input is reconstructed at gain 1.
+        let mut proto = [[0.0 as Float; TP_TAPS]; TP_L];
+        for (p, phase_taps) in proto.iter_mut().enumerate() {
+            let mut s = 0.0 as Float;
+            for t in 0..TP_TAPS {
+                s += flat[t * TP_L + p];
+            }
+            if s.abs() > 1e-12 {
+                for (t, dst) in phase_taps.iter_mut().enumerate() {
+                    *dst = flat[t * TP_L + p] / s;
+                }
+            } else {
+                for (t, dst) in phase_taps.iter_mut().enumerate() {
+                    *dst = flat[t * TP_L + p];
+                }
+            }
+        }
+        // Largest gain of any phase. The 1e-5 margin exceeds all rounding in the sums
+        // and in the bound itself (under 30 roundings of 2^-24 each).
+        let gain = (1..TP_L)
+            .map(|p| proto[p].iter().map(|h| h.abs()).sum::<Float>())
+            .fold(0.0, Float::max)
+            * (1.0 + 1e-5);
+        TruePeakTable { proto, gain }
+    })
+}
+
+#[inline]
+fn eval_block_peak(span: &[Float], len: usize, table: &TruePeakTable, peak: &mut Float) {
+    // The bound also covers every partial sum, so none can overflow in a skipped
+    // block. A NaN sum never raises the peak, and an infinite sample has already
+    // made it infinite. Underflow matters only far below the 1e-12 floor.
+    if max_abs(span) * table.gain <= *peak {
+        return;
+    }
+    for taps in &table.proto[1..] {
+        let mut acc = [0.0 as Float; TP_BLOCK];
+        for (t, &h) in taps.iter().enumerate() {
+            for (a, &v) in acc[..len].iter_mut().zip(&span[TP_TAPS - 1 - t..]) {
+                *a += h * v;
+            }
+        }
+        *peak = peak.max(max_abs(&acc));
+    }
+}
 
 #[inline]
 fn sinc(x: Float) -> Float {
@@ -103,52 +171,44 @@ pub fn true_peak_db(y: ArrayView1<Float>) -> Float {
         return ABS_GATE_LUFS;
     }
 
-    // Fast contiguous access (only copies for the rare non-contiguous view).
-    let owned: Option<Vec<Float>> = match y.as_slice() {
-        Some(_) => None,
-        None => Some(y.iter().copied().collect()),
-    };
-    let x: &[Float] = match owned {
-        Some(ref v) => v.as_slice(),
-        None => y.as_slice().unwrap(),
-    };
+    let table = true_peak_table();
+    let x_slice = y.as_slice();
 
-    // Raw sample peak (this is exactly phase 0 of the interpolator).
+    // Single pass over `y` computes both the raw sample peak (phase 0) and a
+    // per-TP_BLOCK maximum envelope. Interior blocks whose overlapping chunks
+    // already stay below `peak / gain` never touch `y` a second time, avoiding
+    // both a second RAM pass and any full-channel copy on strided views.
+    let n_chunks = n.div_ceil(TP_BLOCK);
+    let mut chunk_max = Vec::with_capacity(n_chunks);
     let mut peak: Float = 0.0;
-    for &v in x {
-        peak = peak.max(v.abs());
-    }
-
-    // Build the polyphase prototype: h[idx] = sinc((idx-center)/L) * blackman.
-    let taps = 2 * TP_HALF; // per phase
-    let m = TP_L * taps; // total prototype length
-    let center = (TP_HALF * TP_L) as Float;
-    let mut proto = vec![0.0 as Float; m];
-    for idx in 0..m {
-        let arg = (idx as Float - center) / TP_L as Float;
-        proto[idx] = sinc(arg) * blackman(idx, m);
-    }
-    // Normalise each polyphase branch (phase p = taps p, p+L, p+2L, ...) to unit
-    // DC gain, so a constant / low-frequency input is reconstructed at gain 1.
-    for p in 0..TP_L {
-        let mut s = 0.0 as Float;
-        let mut t = 0;
-        while t < taps {
-            s += proto[t * TP_L + p];
-            t += 1;
+    if let Some(x) = x_slice {
+        for chunk in x.chunks(TP_BLOCK) {
+            let m = max_abs(chunk);
+            chunk_max.push(m);
+            if m > peak {
+                peak = m;
+            }
         }
-        if s.abs() > 1e-12 {
-            let mut t = 0;
-            while t < taps {
-                proto[t * TP_L + p] /= s;
-                t += 1;
+    } else {
+        let mut it = y.iter();
+        for _ in 0..n_chunks {
+            let mut m: Float = 0.0;
+            for &v in it.by_ref().take(TP_BLOCK) {
+                let a = v.abs();
+                if a > m {
+                    m = a;
+                }
+            }
+            chunk_max.push(m);
+            if m > peak {
+                peak = m;
             }
         }
     }
 
     // Scan every inter-sample position. Phase 0 == raw samples (already in `peak`),
     // so only phases 1..L need reconstruction. The window centered on sample `i`
-    // reads x[i+TP_HALF-t] for t in 0..taps, i.e. x[i-(TP_HALF-1)..=i+TP_HALF].
+    // reads x[i+TP_HALF-t] for t in 0..TP_TAPS, i.e. x[i-(TP_HALF-1)..=i+TP_HALF].
     //
     // Interior samples (where that range is fully in-bounds) are summed in blocks
     // with no clamping; the few edge samples fall back to a clamped path.
@@ -156,45 +216,51 @@ pub fn true_peak_db(y: ArrayView1<Float>) -> Float {
     let hi_edge = n.saturating_sub(TP_HALF); // one past last fully-interior i
     let ni = n as isize;
 
-    // Largest gain of any phase. The 1e-5 margin exceeds all rounding in the sums
-    // and in the bound itself (under 30 roundings of 2^-24 each).
-    let gain = (1..TP_L)
-        .map(|p| (0..taps).map(|t| proto[t * TP_L + p].abs()).sum::<Float>())
-        .fold(0.0, Float::max)
-        * (1.0 + 1e-5);
-
     // Interior fast path (no clamping). The sums of a block run side by side, each
-    // adding its taps in the order t = 0..taps.
+    // adding its taps in the order t = 0..TP_TAPS.
+    let mut strided_buf = [0.0 as Float; TP_BLOCK + TP_TAPS - 1];
     for start in (lo_edge..hi_edge).step_by(TP_BLOCK) {
         let len = TP_BLOCK.min(hi_edge - start);
-        let span = &x[start + TP_HALF + 1 - taps..start + TP_HALF + len];
-        // The bound also covers every partial sum, so none can overflow in a skipped
-        // block. A NaN sum never raises the peak, and an infinite sample has already
-        // made it infinite. Underflow matters only far below the 1e-12 floor.
-        if max_abs(span) * gain <= peak {
+        let span_start = start + TP_HALF + 1 - TP_TAPS;
+        let span_end = start + TP_HALF + len;
+        let k0 = span_start / TP_BLOCK;
+        let k1 = (span_end - 1) / TP_BLOCK;
+        let mut coarse_max = 0.0 as Float;
+        for &m in &chunk_max[k0..=k1] {
+            if m > coarse_max {
+                coarse_max = m;
+            }
+        }
+        if coarse_max * table.gain <= peak {
             continue;
         }
-        for p in 1..TP_L {
-            let mut acc = [0.0 as Float; TP_BLOCK];
-            for t in 0..taps {
-                let h = proto[t * TP_L + p];
-                for (a, &v) in acc[..len].iter_mut().zip(&span[taps - 1 - t..]) {
-                    *a += h * v;
-                }
+        if let Some(x) = x_slice {
+            eval_block_peak(&x[span_start..span_end], len, table, &mut peak);
+        } else {
+            let span_len = span_end - span_start;
+            for (dst, &v) in strided_buf[..span_len]
+                .iter_mut()
+                .zip(y.slice(s![span_start..span_end]))
+            {
+                *dst = v;
             }
-            peak = peak.max(max_abs(&acc));
+            eval_block_peak(&strided_buf[..span_len], len, table, &mut peak);
         }
     }
 
     // Edge samples (clamped reflection at the boundaries).
     let edge_iter = (0..lo_edge.min(n)).chain(hi_edge.max(lo_edge)..n);
     for i in edge_iter {
-        for p in 1..TP_L {
+        for taps in &table.proto[1..] {
             let mut acc = 0.0 as Float;
-            for t in 0..taps {
+            for (t, &h) in taps.iter().enumerate() {
                 let xi = i as isize + TP_HALF as isize - t as isize;
                 let xc = xi.clamp(0, ni - 1) as usize;
-                acc += proto[t * TP_L + p] * x[xc];
+                let sample = match x_slice {
+                    Some(x) => x[xc],
+                    None => y[xc],
+                };
+                acc += h * sample;
             }
             let a = acc.abs();
             if a > peak {
@@ -282,5 +348,43 @@ mod tests {
         assert!(true_peak_db(silence.view()).is_finite());
         let empty = Array1::<Float>::zeros(0);
         assert!(true_peak_db(empty.view()).is_finite());
+    }
+
+    #[test]
+    fn test_true_peak_strided_matches_contiguous_bit_for_bit() {
+        let sr = 44100u32;
+        for n in [1usize, 5, 11, 64, 128, 4097] {
+            let f = sr as Float / 4.0;
+            let phase = PI / 4.0;
+            let contig = Array1::from_shape_fn(n, |i| {
+                let env = if i % 257 < 16 { 1.0 } else { 0.2 };
+                env * (2.0 * PI * f * i as Float / sr as Float + phase).sin()
+            });
+            // Interleaved stereo layout (`stride == 2`) matching `analyze_file`.
+            let mut interleaved = Vec::with_capacity(n * 2);
+            for &v in &contig {
+                interleaved.push(v);
+                interleaved.push(-0.5 * v);
+            }
+            let inter_view = ndarray::ArrayView2::from_shape((n, 2), &interleaved)
+                .unwrap()
+                .reversed_axes();
+            let strided_l = inter_view.row(0);
+            assert!(strided_l.as_slice().is_none() || n <= 1);
+            assert_eq!(
+                true_peak_db(contig.view()).to_bits(),
+                true_peak_db(strided_l).to_bits(),
+                "mismatch at n={n} for stride=2 view"
+            );
+
+            // Reversed view (`stride == -1`).
+            let rev_view = contig.slice(s![..;-1]);
+            let rev_contig = Array1::from_iter(rev_view.iter().copied());
+            assert_eq!(
+                true_peak_db(rev_contig.view()).to_bits(),
+                true_peak_db(rev_view).to_bits(),
+                "mismatch at n={n} for reversed view"
+            );
+        }
     }
 }

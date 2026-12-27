@@ -1,6 +1,10 @@
 //! Sample-rate conversion and the mono mix.
 
+use std::cell::RefCell;
+use std::sync::OnceLock;
+
 use ndarray::{Array1, ArrayView1, Axis};
+use rayon::prelude::*;
 
 use crate::error::{Result, SonaraError};
 use crate::types::Float;
@@ -30,6 +34,68 @@ pub fn resample(y: ArrayView1<Float>, orig_sr: u32, target_sr: u32) -> Result<Ar
     resample_rubato(y, orig_sr, target_sr)
 }
 
+/// Number of symmetric non-zero tap pairs in [`decimate_half`].
+const HALF_BAND_TAPS: usize = 8;
+/// Output length above which [`decimate_half`] processes interior chunks in parallel.
+const DECIMATE_PAR_THRESHOLD: usize = 65_536;
+const DECIMATE_CHUNK_OUT: usize = 16_384;
+
+/// Cached `(center, coeffs)` for the 31-tap Hamming-windowed half-band FIR.
+fn half_band_coeffs() -> (Float, [Float; HALF_BAND_TAPS]) {
+    static COEFFS: OnceLock<(Float, [Float; HALF_BAND_TAPS])> = OnceLock::new();
+    *COEFFS.get_or_init(|| {
+        const CENTER_COEFF: Float = 0.5;
+        let pi = std::f32::consts::PI;
+        let raw_coeffs: [Float; HALF_BAND_TAPS] = [
+            0.5 * (pi * 0.5).recip() * (0.54 - 0.46 * (2.0 * pi * 14.0 / 30.0).cos()), // k=1
+            0.5 * -(pi * 1.5).recip() * (0.54 - 0.46 * (2.0 * pi * 12.0 / 30.0).cos()), // k=3
+            0.5 * (pi * 2.5).recip() * (0.54 - 0.46 * (2.0 * pi * 10.0 / 30.0).cos()), // k=5
+            0.5 * -(pi * 3.5).recip() * (0.54 - 0.46 * (2.0 * pi * 8.0 / 30.0).cos()), // k=7
+            0.5 * (pi * 4.5).recip() * (0.54 - 0.46 * (2.0 * pi * 6.0 / 30.0).cos()),  // k=9
+            0.5 * -(pi * 5.5).recip() * (0.54 - 0.46 * (2.0 * pi * 4.0 / 30.0).cos()), // k=11
+            0.5 * (pi * 6.5).recip() * (0.54 - 0.46 * (2.0 * pi * 2.0 / 30.0).cos()),  // k=13
+            0.5 * -(pi * 7.5).recip() * (0.54 - 0.46 * (2.0 * pi * 0.0 / 30.0).cos()), // k=15
+        ];
+        let raw_sum = CENTER_COEFF + 2.0 * raw_coeffs.iter().sum::<Float>();
+        let scale = 1.0 / raw_sum;
+        let center = CENTER_COEFF * scale;
+        let coeffs: [Float; HALF_BAND_TAPS] = std::array::from_fn(|j| raw_coeffs[j] * scale);
+        (center, coeffs)
+    })
+}
+
+#[inline]
+fn decimate_half_interior_chunk(
+    raw: &[Float],
+    base_out: usize,
+    out_chunk: &mut [Float],
+    center: Float,
+    coeffs: [Float; HALF_BAND_TAPS],
+) {
+    if out_chunk.is_empty() {
+        return;
+    }
+    let [c0, c1, c2, c3, c4, c5, c6, c7] = coeffs;
+    let in_start = 2 * base_out - 15;
+    let in_end = 2 * (base_out + out_chunk.len() - 1) + 16;
+    let chunk_in = &raw[in_start..in_end];
+    for (local_i, dst) in out_chunk.iter_mut().enumerate() {
+        let w: &[Float; 31] = (&chunk_in[2 * local_i..2 * local_i + 31])
+            .try_into()
+            .expect("interior half-band window is in bounds");
+        let mut sum = center * w[15];
+        sum += c0 * (w[14] + w[16]);
+        sum += c1 * (w[12] + w[18]);
+        sum += c2 * (w[10] + w[20]);
+        sum += c3 * (w[8] + w[22]);
+        sum += c4 * (w[6] + w[24]);
+        sum += c5 * (w[4] + w[26]);
+        sum += c6 * (w[2] + w[28]);
+        sum += c7 * (w[0] + w[30]);
+        *dst = sum;
+    }
+}
+
 /// 2:1 decimation using a 31-tap half-band FIR low-pass filter.
 ///
 /// Half-band filters have the property that every other coefficient (at even
@@ -39,56 +105,22 @@ pub fn resample(y: ArrayView1<Float>, orig_sr: u32, target_sr: u32) -> Result<Ar
 /// Filter: Hamming-windowed sinc, normalized to unity DC gain.
 /// Cutoff at Fs/4 (the new Nyquist after 2:1 decimation).
 fn decimate_half(y: ArrayView1<Float>) -> Array1<Float> {
-    // 31-tap half-band FIR: h[center] = 0.5, non-zero at odd offsets ±1,±3,...,±15
-    // Coefficients: (1/2)*sinc(k/2) * hamming_window, then all normalized to sum=1.0
-    //
-    // Ideal sinc(k/2) at odd offsets from center:
-    //   k=1:  2/π    k=3: -2/(3π)   k=5:  2/(5π)   k=7: -2/(7π)
-    //   k=9:  2/(9π) k=11:-2/(11π)  k=13: 2/(13π)  k=15:-2/(15π)
-    // Multiplied by 0.5 and Hamming window w[15±k] = 0.54 - 0.46*cos(2π(15±k)/30)
-    // Then all 17 non-zero coefficients normalized so their sum = 1.0.
-
-    // Pre-computed normalized coefficients for offsets ±k from center (k=1,3,5,...,15)
-    // These sum (with center=0.5 before normalization) to 1.0 after scaling.
-    const N_TAPS: usize = 8; // number of (symmetric) non-zero tap pairs
-    const CENTER_COEFF: Float = 0.5;
-
-    // Ideal half-sinc values * Hamming window, before normalization
-    // h_raw[j] for offset k = 2*j+1 from center
-    let raw_coeffs: [Float; N_TAPS] = {
-        let pi = std::f32::consts::PI;
-        [
-            0.5 * (pi * 0.5).recip() * (0.54 - 0.46 * (2.0 * pi * 14.0 / 30.0).cos()), // k=1
-            0.5 * -(pi * 1.5).recip() * (0.54 - 0.46 * (2.0 * pi * 12.0 / 30.0).cos()), // k=3
-            0.5 * (pi * 2.5).recip() * (0.54 - 0.46 * (2.0 * pi * 10.0 / 30.0).cos()), // k=5
-            0.5 * -(pi * 3.5).recip() * (0.54 - 0.46 * (2.0 * pi * 8.0 / 30.0).cos()), // k=7
-            0.5 * (pi * 4.5).recip() * (0.54 - 0.46 * (2.0 * pi * 6.0 / 30.0).cos()),  // k=9
-            0.5 * -(pi * 5.5).recip() * (0.54 - 0.46 * (2.0 * pi * 4.0 / 30.0).cos()), // k=11
-            0.5 * (pi * 6.5).recip() * (0.54 - 0.46 * (2.0 * pi * 2.0 / 30.0).cos()),  // k=13
-            0.5 * -(pi * 7.5).recip() * (0.54 - 0.46 * (2.0 * pi * 0.0 / 30.0).cos()), // k=15
-        ]
-    };
-
-    // Normalize: sum of all coefficients should be 1.0 for unity DC gain
-    // Pre-compute scaled coefficients (avoid per-sample division)
-    let raw_sum = CENTER_COEFF + 2.0 * raw_coeffs.iter().sum::<Float>();
-    let scale = 1.0 / raw_sum;
-    let center = CENTER_COEFF * scale;
-    let coeffs: [Float; N_TAPS] = std::array::from_fn(|j| raw_coeffs[j] * scale);
+    let (center, coeffs) = half_band_coeffs();
 
     let n = y.len();
     let n_out = n / 2;
     let mut out = Array1::<Float>::zeros(n_out);
+    let out_slice = out.as_slice_mut().expect("fresh Array1 is contiguous");
     // A strided view has no slice: copy it once.
     let y = y.as_standard_layout();
     let raw = y.as_slice().unwrap();
 
     // Interior samples (no boundary checks needed)
-    let safe_start = (N_TAPS * 2) / 2 + 1; // first output where all taps are in-bounds
-    let safe_end = n_out.saturating_sub(N_TAPS); // last safe output
+    let safe_start = (HALF_BAND_TAPS * 2) / 2 + 1; // first output where all taps are in-bounds
+    let safe_end = n_out.saturating_sub(HALF_BAND_TAPS); // last safe output
 
     // Boundary samples (with bounds checking)
-    for i in 0..safe_start.min(n_out) {
+    for (i, dst) in out_slice[..safe_start.min(n_out)].iter_mut().enumerate() {
         let c = i * 2;
         let mut sum = center * raw[c];
         for (j, &coeff) in coeffs.iter().enumerate() {
@@ -103,22 +135,34 @@ fn decimate_half(y: ArrayView1<Float>) -> Array1<Float> {
             };
             sum += coeff * (left + right);
         }
-        out[i] = sum;
+        *dst = sum;
     }
 
-    // Interior samples (hot loop, no bounds checks)
-    for i in safe_start..safe_end {
-        let c = i * 2;
-        let mut sum = center * raw[c];
-        for (j, &coeff) in coeffs.iter().enumerate() {
-            let k = 2 * j + 1;
-            sum += coeff * (raw[c - k] + raw[c + k]);
+    // Interior samples (hot loop, unrolled fixed window with no per-tap bounds checks)
+    if safe_start < safe_end {
+        let interior = &mut out_slice[safe_start..safe_end];
+        if interior.len() >= DECIMATE_PAR_THRESHOLD {
+            interior
+                .par_chunks_mut(DECIMATE_CHUNK_OUT)
+                .enumerate()
+                .for_each(|(chunk_idx, chunk)| {
+                    decimate_half_interior_chunk(
+                        raw,
+                        safe_start + chunk_idx * DECIMATE_CHUNK_OUT,
+                        chunk,
+                        center,
+                        coeffs,
+                    );
+                });
+        } else {
+            decimate_half_interior_chunk(raw, safe_start, interior, center, coeffs);
         }
-        out[i] = sum;
     }
 
     // Trailing boundary samples
-    for i in safe_end.max(safe_start)..n_out {
+    let trail_start = safe_end.max(safe_start).min(n_out);
+    for (offset, dst) in out_slice[trail_start..n_out].iter_mut().enumerate() {
+        let i = trail_start + offset;
         let c = i * 2;
         let mut sum = center * raw[c];
         for (j, &coeff) in coeffs.iter().enumerate() {
@@ -133,7 +177,7 @@ fn decimate_half(y: ArrayView1<Float>) -> Array1<Float> {
             };
             sum += coeff * (left + right);
         }
-        out[i] = sum;
+        *dst = sum;
     }
 
     out
@@ -153,34 +197,85 @@ pub(super) fn rubato_resampler(orig_sr: u32, target_sr: u32, chunk_size: usize) 
     .map_err(|e| SonaraError::Fft(format!("resampler init: {e}")))
 }
 
+const RUBATO_CACHE_CAP: usize = 8;
+type RubatoCacheKey = (u32, u32, usize);
+type RubatoCacheEntry = (RubatoCacheKey, rubato::Fft<f32>);
+
+thread_local! {
+    /// Per-thread cache of reset `rubato::Fft` plans keyed by `(orig_sr, target_sr, chunk_size)`.
+    /// Entries are taken out before processing and pushed back only after `reset()`,
+    /// so no `RefCell` borrow is ever held during resampling and a panic never leaves
+    /// a dirty or borrowed entry behind.
+    static RUBATO_CACHE: RefCell<Vec<RubatoCacheEntry>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+fn take_cached_resampler(orig_sr: u32, target_sr: u32, chunk_size: usize) -> Result<rubato::Fft<f32>> {
+    let key = (orig_sr, target_sr, chunk_size);
+    let cached = RUBATO_CACHE.with(|cache| {
+        let mut entries = cache.borrow_mut();
+        entries
+            .iter()
+            .position(|(k, _)| *k == key)
+            .map(|idx| entries.swap_remove(idx).1)
+    });
+    match cached {
+        Some(resampler) => Ok(resampler),
+        None => rubato_resampler(orig_sr, target_sr, chunk_size),
+    }
+}
+
+fn return_cached_resampler(
+    orig_sr: u32,
+    target_sr: u32,
+    chunk_size: usize,
+    mut resampler: rubato::Fft<f32>,
+) {
+    use rubato::Resampler;
+    resampler.reset();
+    let key = (orig_sr, target_sr, chunk_size);
+    RUBATO_CACHE.with(|cache| {
+        let mut entries = cache.borrow_mut();
+        if entries.len() >= RUBATO_CACHE_CAP {
+            entries.remove(0);
+        }
+        entries.push((key, resampler));
+    });
+}
+
 /// General resampling using rubato sinc interpolation.
 pub(crate) fn resample_rubato(
     y: ArrayView1<Float>,
     orig_sr: u32,
     target_sr: u32,
 ) -> Result<Array1<Float>> {
-    use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
+    use rubato::audioadapter_buffers::direct::SequentialSlice;
     use rubato::Resampler;
 
-    let mut resampler = rubato_resampler(orig_sr, target_sr, 1024)?;
+    const CHUNK_SIZE: usize = 1024;
+    let mut resampler = take_cached_resampler(orig_sr, target_sr, CHUNK_SIZE)?;
 
     let input_len = y.len();
-    let input_vec: Vec<Float> = y.to_vec();
-    let input_data = vec![input_vec];
-    let input = SequentialSliceOfVecs::new(&input_data, 1, input_len)
+    let input_cow = y.as_standard_layout();
+    let input_slice = input_cow
+        .as_slice()
+        .expect("standard layout input is contiguous");
+    let input = SequentialSlice::new(input_slice, 1, input_len)
         .map_err(|e| SonaraError::Fft(format!("resampler input buffer: {e}")))?;
 
     let output_len = resampler.process_all_needed_output_len(input_len);
-    let mut output_data = vec![vec![0.0f32; output_len]];
-    let mut output = SequentialSliceOfVecs::new_mut(&mut output_data, 1, output_len)
+    let mut output_vec = vec![0.0f32; output_len];
+    let mut output = SequentialSlice::new_mut(&mut output_vec, 1, output_len)
         .map_err(|e| SonaraError::Fft(format!("resampler output buffer: {e}")))?;
 
     let (_nbr_in, nbr_out) = resampler
         .process_all_into_buffer(&input, &mut output, input_len, None)
         .map_err(|e| SonaraError::Fft(format!("resample: {e}")))?;
 
-    output_data[0].truncate(nbr_out);
-    Ok(Array1::from_vec(output_data.into_iter().next().unwrap()))
+    return_cached_resampler(orig_sr, target_sr, CHUNK_SIZE, resampler);
+
+    output_vec.truncate(nbr_out);
+    Ok(Array1::from_vec(output_vec))
 }
 
 #[cfg(test)]
@@ -277,5 +372,45 @@ mod tests {
         let rms_orig = (y.mapv(|v| v * v).sum() / y.len() as Float).sqrt();
         let rms_dec = (decimated.mapv(|v| v * v).sum() / decimated.len() as Float).sqrt();
         assert_abs_diff_eq!(rms_orig, rms_dec, epsilon = 0.05);
+    }
+
+    #[test]
+    fn test_resample_rubato_cache_is_bit_identical() {
+        let y1 = Array1::from_shape_fn(8192, |i| (0.03 * i as Float).sin());
+        let y2 = Array1::from_shape_fn(12345, |i| (0.07 * i as Float).cos());
+        let first = resample_rubato(y1.view(), 48000, 22050).unwrap();
+        let _other = resample_rubato(y2.view(), 48000, 22050).unwrap();
+        let cached = resample_rubato(y1.view(), 48000, 22050).unwrap();
+        assert_eq!(first.len(), cached.len());
+        for (&a, &b) in first.iter().zip(cached.iter()) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+
+    #[test]
+    fn test_decimate_half_parallel_matches_scalar_reference() {
+        // Exceeds DECIMATE_PAR_THRESHOLD (65_536 output samples -> 131_072+ input samples).
+        let n = 150_003;
+        let y = Array1::from_shape_fn(n, |i| {
+            let t = i as Float * 0.017;
+            t.sin() + 0.3 * (3.1 * t).cos()
+        });
+        let got = decimate_half(y.view());
+        let (center, coeffs) = half_band_coeffs();
+        let raw = y.as_slice().unwrap();
+        assert_eq!(got.len(), n / 2);
+        for i in 0..got.len() {
+            let c = i * 2;
+            let mut sum = center * raw[c];
+            for (j, &coeff) in coeffs.iter().enumerate() {
+                let k = (2 * j + 1) as isize;
+                let il = c as isize - k;
+                let ir = c as isize + k;
+                let left = if il >= 0 { raw[il as usize] } else { 0.0 };
+                let right = if (ir as usize) < n { raw[ir as usize] } else { 0.0 };
+                sum += coeff * (left + right);
+            }
+            assert_eq!(got[i].to_bits(), sum.to_bits(), "mismatch at output {i}");
+        }
     }
 }

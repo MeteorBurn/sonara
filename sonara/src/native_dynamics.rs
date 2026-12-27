@@ -47,6 +47,7 @@ pub struct NativeDynamics {
     pub envelope: Vec<Float>,
 }
 
+#[derive(Clone, Copy)]
 struct Biquad {
     b: [f64; 3],
     a1: f64,
@@ -124,28 +125,108 @@ fn full_sub_blocks(n: usize, sr: u32) -> usize {
     j
 }
 
-/// Channel-weighted K-filtered energy of every full 10 ms sub-block. Streams
-/// each channel so memory is 100 values per second, not a filtered copy.
-fn sub_block_energy(channels: ArrayView2<Float>, sr: u32) -> Vec<f64> {
-    let mut energy = vec![0.0f64; full_sub_blocks(channels.ncols(), sr)];
-    if energy.is_empty() {
-        return energy;
-    }
-    let [shelf, high_pass] = k_weighting(sr as f64);
-    let weights = channel_weights(channels.nrows());
-    for (row, &w) in channels.outer_iter().zip(&weights) {
-        if w == 0.0 {
-            continue;
+fn sub_block_energy_channel(
+    row: ndarray::ArrayView1<Float>,
+    n_sub: usize,
+    sr: u32,
+    shelf: &Biquad,
+    high_pass: &Biquad,
+) -> Vec<f64> {
+    let mut out = Vec::with_capacity(n_sub);
+    let (mut st_shelf, mut st_hp) = ([0.0f64; 2], [0.0f64; 2]);
+    if let Some(slice) = row.as_slice() {
+        for j in 0..n_sub {
+            let start = sub_start(j, sr);
+            let end = sub_start(j + 1, sr);
+            let mut acc = 0.0f64;
+            for &x in &slice[start..end] {
+                let y = high_pass.step(shelf.step(x as f64, &mut st_shelf), &mut st_hp);
+                acc += y * y;
+            }
+            out.push(acc);
         }
-        let (mut st_shelf, mut st_hp) = ([0.0f64; 2], [0.0f64; 2]);
+    } else {
         let mut samples = row.iter();
-        for (j, e) in energy.iter_mut().enumerate() {
+        for j in 0..n_sub {
             let len = sub_start(j + 1, sr) - sub_start(j, sr);
             let mut acc = 0.0f64;
             for &x in samples.by_ref().take(len) {
                 let y = high_pass.step(shelf.step(x as f64, &mut st_shelf), &mut st_hp);
                 acc += y * y;
             }
+            out.push(acc);
+        }
+    }
+    out
+}
+
+/// Channel-weighted K-filtered energy of every full 10 ms sub-block. Streams
+/// each channel so memory is 100 values per second, not a filtered copy.
+fn sub_block_energy(channels: ArrayView2<Float>, sr: u32) -> Vec<f64> {
+    let n_sub = full_sub_blocks(channels.ncols(), sr);
+    if n_sub == 0 {
+        return Vec::new();
+    }
+    let [shelf, high_pass] = k_weighting(sr as f64);
+    let weights = channel_weights(channels.nrows());
+
+    // Interleaved stereo fast path (`stride == 2`, weights `[1.0, 1.0]`): read L
+    // and R in one sequential RAM pass so both independent biquad chains execute
+    // side-by-side without two strided passes over the file buffer.
+    if channels.nrows() == 2 && channels.strides() == [1, 2] {
+        if let Some(interleaved) = channels.as_slice_memory_order() {
+            let mut energy = Vec::with_capacity(n_sub);
+            let (mut st_shelf_l, mut st_hp_l) = ([0.0f64; 2], [0.0f64; 2]);
+            let (mut st_shelf_r, mut st_hp_r) = ([0.0f64; 2], [0.0f64; 2]);
+            for j in 0..n_sub {
+                let start = sub_start(j, sr);
+                let end = sub_start(j + 1, sr);
+                let mut acc_l = 0.0f64;
+                let mut acc_r = 0.0f64;
+                for &[l, r] in interleaved[start * 2..end * 2].as_chunks::<2>().0 {
+                    let yl = high_pass.step(shelf.step(l as f64, &mut st_shelf_l), &mut st_hp_l);
+                    let yr = high_pass.step(shelf.step(r as f64, &mut st_shelf_r), &mut st_hp_r);
+                    acc_l += yl * yl;
+                    acc_r += yr * yr;
+                }
+                // Matches channel-0 then channel-1 accumulation with weights [1.0, 1.0].
+                energy.push(acc_l + acc_r);
+            }
+            return energy;
+        }
+    }
+
+    if channels.nrows() == 1 {
+        let w = weights[0];
+        if w == 0.0 {
+            return vec![0.0f64; n_sub];
+        }
+        let mut energy = sub_block_energy_channel(channels.row(0), n_sub, sr, &shelf, &high_pass);
+        if w != 1.0 {
+            for e in &mut energy {
+                *e *= w;
+            }
+        }
+        return energy;
+    }
+
+    // Parallel per-channel filtering; `collect` preserves channel order so the
+    // final weighted accumulation is bit-identical to sequential channel order.
+    let per_channel: Vec<Option<(f64, Vec<f64>)>> = (0..channels.nrows())
+        .into_par_iter()
+        .map(|c| {
+            let w = weights[c];
+            (w != 0.0).then(|| {
+                (
+                    w,
+                    sub_block_energy_channel(channels.row(c), n_sub, sr, &shelf, &high_pass),
+                )
+            })
+        })
+        .collect();
+    let mut energy = vec![0.0f64; n_sub];
+    for (w, ch) in per_channel.into_iter().flatten() {
+        for (e, &acc) in energy.iter_mut().zip(&ch) {
             *e += w * acc;
         }
     }
@@ -354,9 +435,16 @@ pub fn native_dynamics(channels: ArrayView2<Float>, sr: u32) -> NativeDynamics {
         .map(|w| {
             let (mut seg_peak, mut seg_sq) = (0.0 as Float, 0.0f64);
             for row in channels.outer_iter() {
-                for &x in row.slice(s![w[0]..w[1]]) {
-                    seg_peak = seg_peak.max(x.abs());
-                    seg_sq += x as f64 * x as f64;
+                if let Some(slice) = row.as_slice() {
+                    for &x in &slice[w[0]..w[1]] {
+                        seg_peak = seg_peak.max(x.abs());
+                        seg_sq += x as f64 * x as f64;
+                    }
+                } else {
+                    for &x in row.slice(s![w[0]..w[1]]) {
+                        seg_peak = seg_peak.max(x.abs());
+                        seg_sq += x as f64 * x as f64;
+                    }
                 }
             }
             (seg_peak, seg_sq)
@@ -379,10 +467,18 @@ pub fn native_dynamics(channels: ArrayView2<Float>, sr: u32) -> NativeDynamics {
     let rms_gate = 10f64.powf(-70.0 / 20.0);
     let (mut crest_sum, mut crest_n) = (0.0f64, 0usize);
     out.envelope.reserve(n_frames);
+    // `bounds` is monotonically non-decreasing in both `start` and `end`, and
+    // `cuts` is strictly increasing containing every frame edge: two cursors
+    // find each frame's segment span in O(1) amortized time.
+    let (mut i_start, mut i_end) = (0usize, 0usize);
     for (start, end) in bounds {
-        // Every frame edge is a cut, so both searches hit.
-        let at = |x: usize| cuts.binary_search(&x).unwrap_or_else(|i| i);
-        let (frame_peak, frame_sq) = fold(&segments[at(start)..at(end)]);
+        while i_start < cuts.len() && cuts[i_start] < start {
+            i_start += 1;
+        }
+        while i_end < cuts.len() && cuts[i_end] < end {
+            i_end += 1;
+        }
+        let (frame_peak, frame_sq) = fold(&segments[i_start..i_end]);
         out.envelope.push(frame_peak);
         if end > start {
             let frame_rms = (frame_sq / (n_ch * (end - start)) as f64).sqrt();
@@ -621,5 +717,47 @@ mod tests {
             native_dynamics(x.view(), 44100),
             native_dynamics(x.view(), 44100)
         );
+    }
+
+    #[test]
+    fn ebur128_interleaved_and_strided_layouts_are_bit_identical() {
+        let sr = 44100;
+        let n = sr as usize * 2 + 137;
+        // Distinct asymmetric L/R signals so swapping channels or mixing states fails loudly.
+        let contig = Array2::from_shape_fn((2, n), |(c, i)| {
+            let f = if c == 0 { 440.0 } else { 1137.0 };
+            let a = if c == 0 { 0.35 } else { 0.21 };
+            (a * (2.0 * std::f64::consts::PI * f * i as f64 / sr as f64).sin()) as Float
+        });
+        let mut interleaved = Vec::with_capacity(2 * n);
+        for i in 0..n {
+            interleaved.push(contig[[0, i]]);
+            interleaved.push(contig[[1, i]]);
+        }
+        let inter_view = ArrayView2::from_shape((n, 2), &interleaved)
+            .unwrap()
+            .reversed_axes();
+        assert_eq!(inter_view.strides(), &[1, 2]);
+        assert_eq!(ebur128(contig.view(), sr), ebur128(inter_view, sr));
+        assert_eq!(
+            native_dynamics(contig.view(), sr),
+            native_dynamics(inter_view, sr)
+        );
+
+        // Non-contiguous 5.1 layout (stride > 1, including LFE channel weight 0).
+        let six_contig = Array2::from_shape_fn((6, sr as usize), |(c, i)| {
+            let f = 220.0 * (c + 1) as f64;
+            (0.1 * (2.0 * std::f64::consts::PI * f * i as f64 / sr as f64).sin()) as Float
+        });
+        let mut six_inter = Vec::with_capacity(6 * sr as usize);
+        for i in 0..sr as usize {
+            for c in 0..6 {
+                six_inter.push(six_contig[[c, i]]);
+            }
+        }
+        let six_inter_view = ArrayView2::from_shape((sr as usize, 6), &six_inter)
+            .unwrap()
+            .reversed_axes();
+        assert_eq!(ebur128(six_contig.view(), sr), ebur128(six_inter_view, sr));
     }
 }
