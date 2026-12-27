@@ -24,7 +24,17 @@ pip install .
 
 Wheels of published versions are on the
 [releases page](https://github.com/MeteorBurn/sonara/releases). A wheel can be older than this
-documentation. To work on the code, use the setup in [CONTRIBUTING.md](CONTRIBUTING.md).
+documentation.
+
+To work on the code, build the bindings into a virtual environment named `.venv` in the repository
+root; after a change in Rust, build again:
+
+```bash
+python -m pip install "maturin>=1.9,<2" "numpy>=1.23,<3"
+maturin develop --release --locked
+```
+
+The core crate needs neither Python nor maturin: `cargo check -p sonara`.
 
 ## Quick start
 
@@ -88,7 +98,6 @@ print(sonara.fingerprint_match(a, b))  # near 1 for copies of one recording
 
 | Page | Read it to |
 |---|---|
-| [Contributing](CONTRIBUTING.md) | build, test and change it |
 | [Changelog](CHANGELOG.md) | see what changed |
 
 ## License

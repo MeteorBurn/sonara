@@ -30,7 +30,6 @@ STANDARD_TESTS = (
 )
 # Needs the real tracks of scripts/tracks.json and librosa: run by hand.
 HAND_RUN = {"test_toolbox"}
-CONTRACT_FILES = ("CONTRIBUTING.md",)
 RUNNER_PATH = "scripts/run_python_tests.py"
 
 
@@ -45,10 +44,6 @@ def check_contract() -> None:
             f"missing={sorted(discovered - expected)}, "
             f"stale={sorted(expected - discovered)}"
         )
-    for relative in CONTRACT_FILES:
-        text = (ROOT / relative).read_text(encoding="utf-8")
-        if RUNNER_PATH not in text:
-            raise AssertionError(f"{relative} does not use {RUNNER_PATH!r}")
 
     # Local agent rules may not exist in a clean clone. A CLAUDE.md that
     # imports AGENTS.md (`@AGENTS.md`) inherits its runner rule instead of

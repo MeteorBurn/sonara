@@ -5,6 +5,12 @@ use crate::types::Float;
 // ---- Tuning (deviation from A4 = 440 Hz), per-frame math in f64 ----
 
 /// Mean resultant length below which `tuning_offset_cents` abstains.
+///
+/// Fitted, not from the literature: Dressler & Streich give the confidence and no bar for it.
+/// Picked from 0.03, 0.05, 0.08, 0.10 and 0.12 on 60 whole tracks of the owner's collection by how
+/// far the offsets of a track's two halves agree: at 0.08, 47 tracks keep an offset and the halves
+/// differ by 1.3 cents in the median, 8.1 at most; at 0.05 the worst case is 13.8, at 0.03 it is 32.9.
+/// Checked afterwards on 20 other tracks of the collection and 15 FMA clips of other genres.
 const TUNING_MIN_CONFIDENCE: Float = 0.08;
 /// With few voting frames the bar is `TUNING_SHORT_BAR / √frames` instead:
 /// noise reads about 0.4/√frames, so under ~3 s it would clear the fixed bar

@@ -23,15 +23,32 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 
 ## Descriptors
 
-- **Every formula and parameter needs a source:** a standard, the method's literature or an established implementation. Never fit a method, constant or code path to the owner's tracks or to a verification dataset. Data may confirm a choice, never produce it. For each parameter report its source, the data that picked it and the data that only confirmed it. Report a shortfall; never tune it away.
-- **Exception, a derived formula:** a formula derived from a trained model is allowed when no published formula exists, it is a short readable formula with fixed constants, it was derived on varied music and not only on the owner's library, it passed a bar written down beforehand on human ratings and on tracks unseen during derivation, the model's license permits it, and the field's description names its origin. If it fails any of these, the property stays with the model, outside Sonara.
+- **Formulas and parameters:** by default they come from a published source (a standard, a paper on the method, an established implementation) when one exists and meets the bar. Fitting to data, the owner's tracks included, is allowed when no published solution exists, when it misses the bar, or when the owner asks for it. A fit keeps these conditions:
+  1. The bar is written down before the first measurement.
+  2. No constant is fitted silently: not inside a refactoring and not without the owner's consent.
+  3. The data is split into a part for fitting and a part for checking; the checking part covers tracks and genres the fit did not see, and the report names how many variants were tried.
+  4. The code and the report say where each number comes from: the literature, or a fit, on which data and checked on what.
 - **Removed descriptors** are listed in `sonara/src/analyze/registry.rs` under "Removed, waiting for a verified formula". One returns only with a verified formula or the owner's own labels. Do not leave always-`None` fields for them.
 - **`None` next to a confidence means the measurement was undecidable** on this track: on abstention keep the confidence and store `None`. `None` without a confidence means the feature was not requested or the property is undefined on the track.
 - **Synthetic signals show only that code works.** They never show that DSP is right, and a result on them is no reason to change an algorithm. Correctness and every change of a value are judged on real tracks, toolbox functions included. The one exception is a signal that a standard itself defines as its reference: loudness against the test signals of its standard, sharpness and roughness against the sounds that define 1 acum and 1 asper.
 - **BPM, key and chords:** a change needs before/after numbers on real tracks (`check_tracks.py`), not on GiantSteps or RWC. For tempo, avoid static ACF score-ratio rules: they regress House and Techno.
 - **New descriptor:** follow `docs/agents/descriptor-workflow.md` *(local)*.
 
-**Adding, renaming or removing a result field:** go through every row of [Result fields](CONTRIBUTING.md#result-fields) in `CONTRIBUTING.md`, then run `check_tracks.py`, which must list exactly the fields you changed, and record the outcome in the plan of the change. The change is complete when each row is updated or does not apply.
+### Result fields
+
+A field that is added, renamed or removed changes in every row below. Then run `check_tracks.py`, which must list exactly the fields you changed, and record the outcome in the plan of the change. The change is complete when each row is updated or does not apply.
+
+| Where | What |
+| --- | --- |
+| `sonara/src/analyze/registry.rs` | the feature's row, the evidence and embedding lists, the names expected in tests |
+| `sonara/src/analyze/track_analysis.rs` | the field and its description |
+| `sonara/src/analyze/pipeline.rs` | computing and assigning the value |
+| `sonara/src/analyze/augment.rs` | copying or recomputing it on a stored record |
+| `sonara/src/analyze/config.rs` | the list of features in the documentation comment |
+| `sonara-python/src/record_dict.rs` | writing the key and reading it back |
+| `python/sonara/__init__.py`, `__init__.pyi`, `_result.py` | documentation, type stubs, printed summary |
+| `sonara/tests`, `sonara/benches`, `sonara/examples`, `tests/python`, `bench/bpm-grid/` | code that uses the field |
+| `README.md`, `CHANGELOG.md` | where they mention the field; an entry for the change |
 
 ## Engineering contracts
 
@@ -50,7 +67,6 @@ English only. It describes the library as it is now, without history or plans, a
 
 Take every statement from the code and run the Python examples you change. Headings are link targets: search for links before renaming one. No speed or accuracy figures without a source in git, no local paths, no names of projects that use Sonara, no advice on which grid mode suits which music.
 
-For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Checks
 
@@ -70,7 +86,8 @@ For numeric behavior or reference data read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **One gate per task.** Run it after the last edit of a task that changes computed values, the API, bindings, dependencies or code structure, or when the owner asks for it. Between the steps of a series, check each step with its diff, `cargo check`, the targeted tests and `check_tracks.py`; a step commit does not need the gate.
 - **`check_tracks.py`** only reports a moved value. It fails, and the gate with it, when the bindings do not build, the snapshot is missing or a track cannot be analyzed. A refactor moves nothing. After any other edit tell the owner which fields moved, on how many tracks and by how much; `--save` makes the new values the snapshot and runs only after the owner accepts them. The script and `tracks.json` stay out of git: the snapshot names the owner's tracks.
-- **Tests:** unit tests sit at the bottom of their module. Files in `tests/python/` run as plain scripts: a pytest-style function without a driver silently runs nothing. `scripts/run_python_tests.py` runs that set alone.
+- **Tests:** unit tests sit at the bottom of their module. Files in `tests/python/` run as plain scripts: a pytest-style function without a driver silently runs nothing. `scripts/run_python_tests.py` runs that set alone: add a new file to its `STANDARD_TESTS`, and a new public function to the table of `test_bindings.py`.
+- **Clippy:** `scripts/clippy_known.txt` counts the warnings each crate had when it came under the check. Add no entry; remove one you fixed.
 - **Analysis speed:** benchmark the Rust runner on real files with `bench/refactor-tools/speed/compare.ps1` *(local)*.
 - **Independent references** on the owner's machine: `audio-python` from `C:\Utils\tools\audio` (librosa, pyloudnorm), the Essentia executables (mainly `essentia_streaming_extractor_music`), `ffmpeg` and `ffprobe` on PATH. For native dynamics run `audio-python bench/native-dynamics/verify.py ebu` with bindings built; `itu` covers BS.2217, `tracks` regenerates the 30-track report.
 
