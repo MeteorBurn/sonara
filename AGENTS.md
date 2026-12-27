@@ -7,7 +7,7 @@ This file serves every agent: Claude Code and Codex both read it directly. It is
 ## Start of a task
 
 1. Run `git status --short` and read the relevant diff. Preserve work that is not yours.
-2. Before changing code, read `docs/archive/plans/REWORK_DECISIONS_2026-11-29.md` *(local)*: the owner's decisions and the state on 2026-12-25. Read sections 1–6 and the parts of 7 and 8 about the quantity you change. If it is missing, stop and ask the owner. The file is closed: new plans and decisions go where [Agent skills](#agent-skills) says, and a newer decision wins over an older one. Then read `GLOSSARY.md`, the ADRs in `docs/adr/` *(local)* that touch the area, and `docs/agents/technical/INDEX.md` *(local)* and take the route of the task: see [Technical documentation](#technical-documentation).
+2. Before changing code, read `GLOSSARY.md`, the ADRs in `docs/adr/` *(local)* that touch the area, and `docs/agents/technical/INDEX.md` *(local)* and take the route of the task: see [Technical documentation](#technical-documentation). New plans and decisions go where [Agent skills](#agent-skills) says, and a newer decision wins over an older one.
 3. For a code question, use graphify before searching the sources: see [Code navigation](#code-navigation) and [graphify](#graphify).
 4. Before any code edit, load `andrej-karpathy-skills:karpathy-guidelines`; for `.rs` files also `rust-skills`. This holds for the lead and for every sub-agent.
 
