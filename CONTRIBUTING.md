@@ -91,10 +91,13 @@ It prints one line per step and `GATE PASSED` or `GATE FAILED`. Run it once, aft
 
 ### Clippy
 
-`scripts/check_clippy.py` runs Clippy on the core crate and fails on warnings that are not in
-`scripts/clippy_known.txt`. That file counts older warnings per lint and file. Do not add entries. If you
+`scripts/check_clippy.py` runs Clippy on the core crate and the bindings and fails on warnings that are not in
+`scripts/clippy_known.txt`. That file counts, per lint and file, the warnings each crate had when it came under the check. Do not add entries. If you
 fix a listed warning, remove it from the list. A newer Clippy can report lints that the list does not
 know; if a warning is in code you did not touch, say so in the pull request.
+
+Do not apply Clippy's proposals to numeric code without comparing [values on real music](#values-on-real-music):
+some of them change a result, for example for `NaN`.
 
 ### Python tests
 
@@ -107,6 +110,7 @@ python tests/python/test_similarity.py
 
 A function named `test_...` runs only if the script calls it. Check that a new test is executed. A new
 file must also be added to `STANDARD_TESTS` in the runner, which otherwise refuses to start.
+`test_bindings.py` fails when no script names a public function; add a line to its table for a new one.
 
 ### Values on real music
 

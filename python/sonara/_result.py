@@ -12,6 +12,11 @@ def _fmt_duration(sec: float) -> str:
     return f"{m}:{s:02d}"
 
 
+def _fmt_decided(value: str | None, confidence: float) -> str:
+    """A value with its confidence; None is an abstention."""
+    return f"{'undecided' if value is None else value}  (conf {confidence:.2f})"
+
+
 class TrackAnalysis(dict):
     """Result of `sonara.analyze_*`. Behaves as a dict; adds `.print()` for a human-readable summary."""
 
@@ -66,7 +71,14 @@ class TrackAnalysis(dict):
         if "time_signature" in self:
             ts = self["time_signature"]
             conf = self.get("time_signature_confidence")
-            rhythm.append(("Time signature", f"{ts}  (conf {conf:.2f})" if conf is not None else str(ts)))
+            meter = str(ts) if conf is None else _fmt_decided(None if ts == "N/A" else ts, conf)
+            rhythm.append(("Time signature", meter))
+        if "rhythm_level_confidence" in self:
+            double, one_and_half = self.get("rhythm_level_double_ratio"), self.get("rhythm_level_one_and_half_ratio")
+            levels = None if double is None else f"x2 {double:.2f}, x1.5 {one_and_half:.2f}"
+            rhythm.append(("Rhythm levels", _fmt_decided(levels, self["rhythm_level_confidence"])))
+        if "hpss_percussive_ratio" in self:
+            rhythm.append(("Percussive share", f"{self['hpss_percussive_ratio']:.0%}"))
         # --- silence ---
         if "leading_silence_sec" in self or "trailing_silence_sec" in self:
             lead = self.get("leading_silence_sec", 0.0)
@@ -98,6 +110,10 @@ class TrackAnalysis(dict):
             tonal.append(("Chord changes", f"{self['chord_change_rate']:.2f}/sec"))
         if "dissonance" in self:
             tonal.append(("Dissonance", f"{self['dissonance']:.3f}"))
+        if "tuning_confidence" in self:
+            cents = self.get("tuning_offset_cents")
+            offset = None if cents is None else f"{cents:+.1f} cents"
+            tonal.append(("Tuning", _fmt_decided(offset, self["tuning_confidence"])))
         # --- key candidates ---
         if "key_candidates" in self and self["key_candidates"]:
             def _short_key(name: str) -> str:
@@ -122,6 +138,21 @@ class TrackAnalysis(dict):
             perceptual.append(("ReplayGain", f"{self['replaygain_db']:+.1f} dB"))
         if "loudness_range_lu" in self:
             perceptual.append(("Loudness range", f"{self['loudness_range_lu']:.1f} LU"))
+        if "sample_peak_dbfs" in self:
+            perceptual.append(("Sample peak", f"{self['sample_peak_dbfs']:.1f} dBFS"))
+        if "crest_factor_db" in self:
+            perceptual.append(("Crest factor", f"{self['crest_factor_db']:.1f} dB"))
+        if "sharpness" in self:
+            perceptual.append(("Sharpness", f"{self['sharpness']:.2f} acum"))
+        if self.get("roughness") is not None:
+            perceptual.append(("Roughness", f"{self['roughness']:.2f} asper"))
+        stereo = []
+        if "stereo_side_ratio" in self:
+            stereo.append(f"side ratio {self['stereo_side_ratio']:.2f}")
+        if "stereo_correlation_mean" in self:
+            stereo.append(f"correlation {self['stereo_correlation_mean']:+.2f}")
+        if stereo:
+            perceptual.append(("Stereo", ", ".join(stereo)))
         # --- similarity ---
         if "embedding" in self:
             ver = self.get("embedding_version", "?")
@@ -153,6 +184,8 @@ class TrackAnalysis(dict):
                     tags.append((label, str(t[key])))
             if "year" in t:
                 tags.append(("Year", str(t["year"])))
+            if "original_year" in t:
+                tags.append(("Original year", str(t["original_year"])))
             if "track_no" in t:
                 tags.append(("Track", str(t["track_no"])))
 
@@ -201,6 +234,8 @@ class TrackAnalysis(dict):
                 f"hop {p['hop_length']}",
                 str(p.get("mode", "?")),
             ]
+            if "bpm_min" in p:  # both limits or none
+                parts.append(f"tempo range {p['bpm_min']:g}-{p['bpm_max']:g} BPM")
             if "requested_features" in p:
                 parts.append(f"features [{', '.join(p['requested_features'])}]")
             lines.append("")

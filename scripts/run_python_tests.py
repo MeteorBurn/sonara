@@ -25,6 +25,7 @@ STANDARD_TESTS = (
     "test_native_dynamics",
     "test_misc_features",
     "test_augment",
+    "test_bindings",
 )
 CONTRACT_FILES = ("CONTRIBUTING.md",)
 RUNNER_PATH = "scripts/run_python_tests.py"
@@ -69,7 +70,9 @@ def run_suite() -> None:
     for name in STANDARD_TESTS:
         path = ROOT / "tests" / "python" / f"{name}.py"
         print(f"=== {name} ===", flush=True)
-        subprocess.run([sys.executable, str(path)], cwd=ROOT, env=env, check=True)
+        code = subprocess.run([sys.executable, str(path)], cwd=ROOT, env=env).returncode
+        if code:  # no traceback of our own: it would bury the one of the script
+            sys.exit(code)
 
 
 def main() -> int:

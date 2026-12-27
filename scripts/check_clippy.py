@@ -1,9 +1,9 @@
-"""Clippy on the core crate: fails on a warning that is not in the known list.
+"""Clippy on the core crate and the bindings: fails on a warning that is not in the known list.
 
     .\\.venv\\Scripts\\python.exe scripts/check_clippy.py            check
     .\\.venv\\Scripts\\python.exe scripts/check_clippy.py --update   rewrite the list
 
-`clippy_known.txt` holds the warnings the crate had when the check was added,
+`clippy_known.txt` holds the warnings each crate had when it came under the check,
 counted per lint and file. Take entries out as they are fixed; do not add any.
 """
 
@@ -19,7 +19,7 @@ KNOWN = Path(__file__).with_name("clippy_known.txt")
 
 def warnings():
     run = subprocess.run(
-        ["cargo", "clippy", "-p", "sonara", "--all-targets", "--message-format=json"],
+        ["cargo", "clippy", "-p", "sonara", "-p", "sonara-python", "--all-targets", "--message-format=json"],
         check=False, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     found = {}
@@ -34,7 +34,7 @@ def warnings():
             continue
         span = next(s for s in message["spans"] if s["is_primary"])
         file = span["file_name"].replace("\\", "/")
-        if file.startswith("sonara/"):  # not the vendored crates
+        if file.startswith(("sonara/", "sonara-python/")):  # not the vendored crates
             # the library and its test build report the same place twice
             found[message["code"]["code"], file, span["line_start"], span["column_start"]] = message["rendered"]
     if run.returncode != 0:

@@ -5,6 +5,10 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from . import feature as feature
+
+__version__: str
+
 # Type aliases
 # Returned arrays are float32 (complex64 for complex spectra).
 AudioArray = NDArray[np.float32]

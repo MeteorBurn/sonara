@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Tests for the opt-in extras: silence offsets and key candidates.
+"""Tests for the opt-in extras, silence offsets and key candidates, and for the printed summary.
 
 These features are opt-in (compact and playlist never enable them) and must
 appear in the result dict only in full mode or when requested via `features=[...]`. Runs as a standalone
 script (exits nonzero on failure), matching the repo's test convention.
 """
 
+import contextlib
+import io
 import sys
 import numpy as np
 
@@ -192,6 +194,77 @@ def test_dissonance_from_peaks_rejects_unequal_lists():
 
 test("dissonance_from_peaks checks its lists", test_dissonance_from_peaks_rejects_unequal_lists)
 
+
+# ------------------------------------------------------------
+# Printed summary
+# ------------------------------------------------------------
+
+def summary(record):
+    """The lines of `print()`, by label."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        record.print()
+    lines = [line.strip().split("  ", 1) for line in out.getvalue().splitlines() if line.strip()]
+    return {line[0]: line[1].strip() if len(line) == 2 else "" for line in lines}
+
+
+NUMBERS = {  # the label and the end of its line
+    "Tuning": "",
+    "Rhythm levels": "",
+    "Percussive share": "%",
+    "Sharpness": " acum",
+    "Roughness": " asper",
+    "Stereo": "",
+    "Sample peak": " dBFS",
+    "Crest factor": " dB",
+}
+
+
+def pulsed_triad():
+    y = np.tile(a_minor_triad(), 3)
+    return y * (np.arange(len(y)) % (SR // 2) < SR // 8)
+
+
+def test_summary_full():
+    y = pulsed_triad()
+    r = sonara.analyze_signal(np.stack([y, 0.5 * y]), sr=SR, mode="full", bpm_min=70, bpm_max=180)
+    r["tags"] = {"year": 2015, "original_year": 1996}  # analyze_signal reads no tags
+    lines = summary(r)
+    for label, unit in NUMBERS.items():
+        assert label in lines, f"no line {label!r}"
+        assert lines[label].endswith(unit), f"{label}: {lines[label]!r}"
+    conf = r["tuning_confidence"]
+    assert lines["Tuning"] == f"{r['tuning_offset_cents']:+.1f} cents  (conf {conf:.2f})", lines["Tuning"]
+    assert f"x2 {r['rhythm_level_double_ratio']:.2f}" in lines["Rhythm levels"], lines["Rhythm levels"]
+    assert lines["Original year"] == "1996"
+    assert "tempo range 70-180 BPM" in lines["Provenance"], lines["Provenance"]
+    assert lines["Beats"] == str(r["n_beats"])
+
+
+def test_summary_compact():
+    lines = summary(sonara.analyze_signal(pulsed_triad(), sr=SR))
+    extra = [label for label in (*NUMBERS, "Original year") if label in lines]
+    assert not extra, f"lines of features that were not requested: {extra}"
+    assert "tempo range" not in lines["Provenance"]
+
+
+def test_summary_undecided():
+    r = sonara.analyze_signal(np.zeros(3 * SR, dtype=np.float32), sr=SR, mode="full")
+    assert r["tuning_offset_cents"] is None and r["rhythm_level_double_ratio"] is None
+    lines = summary(r)
+    assert lines["Tuning"] == f"undecided  (conf {r['tuning_confidence']:.2f})", lines["Tuning"]
+    assert lines["Rhythm levels"] == f"undecided  (conf {r['rhythm_level_confidence']:.2f})", lines["Rhythm levels"]
+    # a stored record may have lost its nulls
+    lines = summary(sonara.TrackAnalysis(
+        time_signature="N/A", time_signature_confidence=0.16, tuning_confidence=0.01, rhythm_level_confidence=0.0))
+    assert lines["Time signature"] == "undecided  (conf 0.16)", lines["Time signature"]
+    assert lines["Tuning"] == "undecided  (conf 0.01)", lines["Tuning"]
+    assert lines["Rhythm levels"] == "undecided  (conf 0.00)", lines["Rhythm levels"]
+
+
+test("print() of a full record shows every number with its unit", test_summary_full)
+test("print() of a compact record leaves the rest out", test_summary_compact)
+test("print() shows an abstention as undecided", test_summary_undecided)
 
 # ------------------------------------------------------------
 # Summary

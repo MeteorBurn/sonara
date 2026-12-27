@@ -146,6 +146,14 @@ All notable changes to sonara are documented in this file.
 
 ### Added
 
+- **More in `TrackAnalysis.print()`.** The summary also shows the tuning, the
+  rhythm levels, the percussive share, sharpness, roughness, the stereo width,
+  the sample peak, the crest factor, the original year and the tempo range. A
+  tuning, rhythm levels or time signature that could not be decided read
+  `undecided`, with the confidence.
+- **Type information.** The package carries `py.typed`, so type checkers use its
+  stubs, which now also know `sonara.__version__` and the functions of
+  `sonara.feature`.
 - **Grid presets.** `grid_mode` on `analyze_file`, `analyze_signal` and
   `analyze_batch` (`AnalysisConfig::grid_mode` in Rust) lays `bpm`, `beats` and
   everything counted on them by another algorithm: `"normal"`, `"dynamic"`,

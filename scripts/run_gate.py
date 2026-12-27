@@ -37,7 +37,9 @@ def main():
         run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
         print(f"{'ok  ' if run.returncode == 0 else 'FAIL'}  {name}  ({time.monotonic() - t:.0f} s)", flush=True)
         if run.returncode != 0:
-            print("\n".join((run.stdout + run.stderr).splitlines()[-40:]))
+            # stderr of cargo is compiler warnings, unless it did not compile or a test program crashed
+            out, err = run.stdout.splitlines(), run.stderr.splitlines()
+            print("\n".join(out[-40:] + err[-5:] if out else err[-40:]))
             print(f"GATE FAILED at: {name}")
             return 1
         if name == "real tracks":
