@@ -95,6 +95,33 @@ assert len(results) == len(done) == len(paths)
 """
 
 
+FORGED_BESIDE_INTACT = """
+import sys
+import sonara
+
+intact, forged = sys.argv[1:]
+alone = sonara.analyze_batch([intact])
+assert not alone[0].failed
+results = sonara.analyze_batch([intact, forged])
+assert len(results) == 2
+assert results[0] == alone[0]
+"""
+
+
+def forge_flac_length(data):
+    """Set the 36-bit total samples of STREAMINFO to the maximum, 2^36 - 1."""
+    assert data[:4] == b"fLaC"
+    data[21] |= 0x0F
+    data[22:26] = b"\xff" * 4
+
+
+def forge_mp3_length(data):
+    """Set the frame count of the Xing/Info header to the maximum, 2^32 - 1."""
+    tag = max(data.find(b"Xing"), data.find(b"Info"))
+    assert tag >= 0 and data[tag + 7] & 1
+    data[tag + 8:tag + 12] = b"\xff" * 4
+
+
 def child_finishes(code, *args):
     """Run `code` in its own process: a hang or an abort cannot be handled from inside."""
     start = time.perf_counter()
@@ -304,6 +331,16 @@ def main():
     except KeyboardInterrupt:
         check("KeyboardInterrupt in progress is raised by analyze_batch", True)
     check("progress is not called after an interruption", len(interrupted_calls) == 2)
+
+    # 16. A header that claims more audio than memory holds must not end the process.
+    for name, forge in (("tagged.flac", forge_flac_length), ("tagged.mp3", forge_mp3_length)):
+        intact = os.path.join(fixtures, name)
+        data = bytearray(pathlib.Path(intact).read_bytes())
+        forge(data)
+        forged = os.path.join(tmp, f"forged_{name}")
+        pathlib.Path(forged).write_bytes(data)
+        check(f"forged length in {name} leaves the batch intact",
+              child_finishes(FORGED_BESIDE_INTACT, intact, forged))
 
     print(f"\n{'='*60}")
     print(f"  RESULTS: {passed} PASSED, {failed} FAILED")

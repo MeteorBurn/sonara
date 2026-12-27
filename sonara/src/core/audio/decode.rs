@@ -413,9 +413,12 @@ fn load_symphonia(
 
     // Pre-allocate output with estimated capacity (avoid repeated growth)
     let estimated_samples = estimated_frames
-        .map(|f| f as usize * n_channels)
+        .map(|f| (f as usize).saturating_mul(n_channels))
         .unwrap_or(sr as usize * 300 * n_channels); // fallback: 5 min
-    let mut samples = Vec::with_capacity(estimated_samples);
+    let mut samples = Vec::new();
+    // A damaged header can claim more than memory holds, and `with_capacity` would
+    // end the process. Ignore a refusal: the buffer then grows while decoding.
+    let _ = samples.try_reserve_exact(estimated_samples);
 
     // Symphonia 0.6 converts generic decoded buffers directly into an
     // interleaved vector. Reuse the packet vector across the decode loop.
