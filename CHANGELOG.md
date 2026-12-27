@@ -334,6 +334,11 @@ All notable changes to sonara are documented in this file.
   first use.
 - Memory: loading no longer keeps spare copies of the audio. The peak working
   set on a 30-minute stereo 44.1 kHz file is 633 MB, down from 1541 MB.
+- **Toolbox functions with other values than before:**
+  - `onset_detect(backtrack=True)` goes back to the nearest minimum before the
+    onset. It went to the lowest one, often many seconds earlier.
+  - `onset_strength_method(method="phase")` maps the phase deviation onto half a
+    turn around zero (Dixon 2006). The curve was about 2.5 times too high.
 - `istft` takes a spectrum with imaginary parts in its first or last row, such as
   the result of `phase_vocoder`, and returns exactly `length` samples. Past the
   end of the signal they are zeros.

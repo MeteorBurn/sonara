@@ -3,6 +3,8 @@
 //! Onset detection via spectral flux, energy, phase, and complex-domain methods.
 //! Includes onset_detect, onset_strength, onset_strength_multi, and onset_backtrack.
 
+use std::f32::consts::{PI, TAU};
+
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use num_complex::Complex;
 
@@ -366,6 +368,11 @@ fn onset_strength_energy(
     Ok(env)
 }
 
+/// The same angle within half a turn of zero.
+fn wrap_phase(phase: Float) -> Float {
+    (phase + PI).rem_euclid(TAU) - PI
+}
+
 /// Phase-based onset strength: phase deviation weighted by magnitude.
 fn onset_strength_phase(
     y: ArrayView1<Float>,
@@ -402,12 +409,8 @@ fn onset_strength_phase(
             let p1 = stft[(b, t - 1)].arg();
             let p2 = stft[(b, t)].arg();
             let mag = stft[(b, t)].norm();
-            // Second-order phase deviation
-            let mut phase_dev = p2 - 2.0 * p1 + p0;
-            // Wrap to [-pi, pi]
-            phase_dev = ((phase_dev + std::f32::consts::PI) % (2.0 * std::f32::consts::PI))
-                - std::f32::consts::PI;
-            sum += mag * phase_dev.abs();
+            // Second-order phase deviation (Dixon 2006, sections 2.2 and 2.4)
+            sum += mag * wrap_phase(p2 - 2.0 * p1 + p0).abs();
         }
         env[pad_left + t - 2] = sum / n_bins as Float;
     }
@@ -464,32 +467,21 @@ fn onset_strength_complex(
     Ok(env)
 }
 
-/// Backtrack onset events to the nearest preceding energy minimum.
+/// Move each onset to the last local minimum of `energy` at or before it, the rule of
+/// `librosa.onset.onset_backtrack`. An onset without such a minimum stays in place, where
+/// librosa moves it to frame 0.
 pub fn onset_backtrack(events: &[usize], energy: ArrayView1<Float>) -> Vec<usize> {
-    let mut backtracked = Vec::with_capacity(events.len());
-
-    for &event in events {
-        let mut best = event;
-        let mut best_val = energy.get(event).copied().unwrap_or(Float::INFINITY);
-
-        // Search backwards for minimum
-        let search_start = if backtracked.is_empty() {
-            0
-        } else {
-            *backtracked.last().unwrap()
-        };
-        for i in (search_start..event).rev() {
-            if let Some(&val) = energy.get(i) {
-                if val < best_val {
-                    best_val = val;
-                    best = i;
-                }
-            }
-        }
-        backtracked.push(best);
-    }
-
-    backtracked
+    let is_minimum = |i: usize| energy[i] <= energy[i - 1] && energy[i] < energy[i + 1];
+    let last_inner = energy.len().saturating_sub(2);
+    events
+        .iter()
+        .map(|&event| {
+            (1..=event.min(last_inner))
+                .rev()
+                .find(|&i| is_minimum(i))
+                .unwrap_or(event)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -546,10 +538,24 @@ mod tests {
     #[test]
     fn test_onset_backtrack() {
         let energy = Array1::from_vec(vec![0.5, 0.1, 0.3, 0.8, 0.2, 0.9, 0.1]);
-        let events = vec![3, 5];
-        let bt = onset_backtrack(&events, energy.view());
-        assert!(bt[0] <= 3);
-        assert!(bt[1] <= 5);
+        assert_eq!(onset_backtrack(&[3, 5], energy.view()), [1, 4]);
+    }
+
+    #[test]
+    fn onset_backtrack_stops_at_the_nearest_minimum() {
+        // the minimum at 3 is nearer, the one at 1 lower
+        let energy = Array1::from_vec(vec![0.5, 0.05, 0.3, 0.1, 0.8, 0.9]);
+        assert_eq!(onset_backtrack(&[5], energy.view()), [3]);
+        // no minimum before the onset: it stays
+        let rising = Array1::from_vec(vec![0.1, 0.2, 0.3, 0.1]);
+        assert_eq!(onset_backtrack(&[0, 2, 3], rising.view()), [0, 2, 3]);
+    }
+
+    #[test]
+    fn phase_deviation_lies_within_half_a_turn() {
+        for (phase, wrapped) in [(-4.0, TAU - 4.0), (3.5, 3.5 - TAU), (-9.0, TAU - 9.0), (0.5, 0.5)] {
+            assert!((wrap_phase(phase) - wrapped).abs() < 1e-5, "{phase}");
+        }
     }
 
     #[test]
