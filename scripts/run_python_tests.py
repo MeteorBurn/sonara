@@ -27,6 +27,7 @@ STANDARD_TESTS = (
     "test_augment",
     "test_bindings",
     "test_toolbox_arguments",
+    "test_toolbox_concurrency",
 )
 # Needs the real tracks of scripts/tracks.json and librosa: run by hand.
 HAND_RUN = {"test_toolbox"}

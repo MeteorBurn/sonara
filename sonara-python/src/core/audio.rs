@@ -29,6 +29,10 @@ pub fn py_to_mono<'py>(py: Python<'py>, y: ArrayIn2<'py, f32>) -> Bound<'py, PyA
     rs::to_mono(y.as_array()).into_pyarray(py)
 }
 
+/// Resample an audio signal from `orig_sr` to `target_sr`.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "resample", signature = (y, *, orig_sr, target_sr))]
 pub fn py_resample<'py>(
@@ -37,9 +41,11 @@ pub fn py_resample<'py>(
     orig_sr: u32,
     target_sr: u32,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
-    rs::resample(y.as_array(), orig_sr, target_sr)
-        .map(|r| r.into_pyarray(py))
-        .into_pyresult()
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| rs::resample(y_view, orig_sr, target_sr))
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
 #[pyfunction]
@@ -54,6 +60,10 @@ pub fn py_get_samplerate(path: PathBuf) -> PyResult<u32> {
     rs::get_samplerate(&path).into_pyresult()
 }
 
+/// Autocorrelate a signal using FFT.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "autocorrelate", signature = (y, *, max_size=None))]
 pub fn py_autocorrelate<'py>(
@@ -61,11 +71,17 @@ pub fn py_autocorrelate<'py>(
     y: ArrayIn1<'py, f32>,
     max_size: Option<usize>,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
-    rs::autocorrelate(y.as_array(), max_size)
-        .map(|r| r.into_pyarray(py))
-        .into_pyresult()
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| rs::autocorrelate(y_view, max_size))
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
+/// Linear prediction coefficients via Levinson-Durbin recursion.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "lpc", signature = (y, *, order))]
 pub fn py_lpc<'py>(
@@ -73,9 +89,9 @@ pub fn py_lpc<'py>(
     y: ArrayIn1<'py, f32>,
     order: usize,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
-    rs::lpc(y.as_array(), order)
-        .map(|r| r.into_pyarray(py))
-        .into_pyresult()
+    let y_view = y.as_array();
+    let result = py.detach(|| rs::lpc(y_view, order)).into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
 #[pyfunction]
@@ -144,6 +160,9 @@ pub fn py_mu_expand<'py>(
     rs::mu_expand(y.as_array(), mu).into_pyarray(py)
 }
 
+/// Stream decoded and resampled blocks from an audio file.
+///
+/// Releases the GIL while decoding and resampling.
 #[pyfunction]
 #[pyo3(name = "stream_with_resample", signature = (
     path, *, block_length=64, frame_length=2048, hop_length=512, target_sr=22050, mono=true
@@ -157,15 +176,18 @@ pub fn py_stream_with_resample<'py>(
     target_sr: u32,
     mono: bool,
 ) -> PyResult<Vec<Bound<'py, PyArray1<f32>>>> {
-    let blocks = rs::stream_with_resample(
-        &path,
-        block_length,
-        frame_length,
-        hop_length,
-        target_sr,
-        mono,
-    )
-    .into_pyresult()?;
+    let blocks = py
+        .detach(|| {
+            rs::stream_with_resample(
+                &path,
+                block_length,
+                frame_length,
+                hop_length,
+                target_sr,
+                mono,
+            )
+        })
+        .into_pyresult()?;
     Ok(blocks.into_iter().map(|b| b.into_pyarray(py)).collect())
 }
 

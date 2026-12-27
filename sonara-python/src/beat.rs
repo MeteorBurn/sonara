@@ -4,9 +4,15 @@ use pyo3::prelude::*;
 use crate::error::IntoPyResult;
 use sonara::beat as rs;
 
+/// Dynamic programming beat tracker.
+///
+/// Releases the GIL while running. Do not modify `y` or `onset_envelope` from
+/// another thread until the call returns.
 #[pyfunction]
 #[pyo3(name = "beat_track", signature = (*, y=None, onset_envelope=None, sr=22050, hop_length=512, start_bpm=120.0, tightness=100.0, trim=true, bpm_min=None, bpm_max=None))]
+#[allow(clippy::too_many_arguments)]
 pub fn py_beat_track(
+    py: Python<'_>,
     y: Option<ArrayIn1<'_, f32>>,
     onset_envelope: Option<ArrayIn1<'_, f32>>,
     sr: u32,
@@ -19,9 +25,11 @@ pub fn py_beat_track(
 ) -> PyResult<(f32, Vec<usize>)> {
     let yv = y.as_ref().map(|a| a.as_array());
     let ev = onset_envelope.as_ref().map(|a| a.as_array());
-    rs::beat_track_with_bpm_range(
-        yv, ev, sr, hop_length, start_bpm, tightness, trim, bpm_min, bpm_max,
-    )
+    py.detach(|| {
+        rs::beat_track_with_bpm_range(
+            yv, ev, sr, hop_length, start_bpm, tightness, trim, bpm_min, bpm_max,
+        )
+    })
     .into_pyresult()
 }
 

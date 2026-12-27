@@ -35,6 +35,10 @@ fn check_pitch_classes(hpcp: ArrayView2<Float>) -> PyResult<()> {
     Ok(())
 }
 
+/// Harmonic Pitch Class Profile from a power spectrogram.
+///
+/// Releases the GIL while running. Do not modify `power_spec` or `freqs` from
+/// another thread until the call returns.
 #[pyfunction]
 #[pyo3(name = "hpcp", signature = (power_spec, freqs, *, n_harmonics=4, min_freq=40.0, max_freq=5000.0, peak_threshold=0.0, max_peaks=50))]
 pub fn py_hpcp<'py>(
@@ -47,16 +51,20 @@ pub fn py_hpcp<'py>(
     peak_threshold: Float,
     max_peaks: usize,
 ) -> PyResult<Bound<'py, PyArray2<Float>>> {
-    check_power(power_spec.as_array(), freqs.as_array())?;
-    let result = rs::hpcp(
-        power_spec.as_array(),
-        freqs.as_array(),
-        n_harmonics,
-        min_freq,
-        max_freq,
-        peak_threshold,
-        max_peaks,
-    );
+    let power_view = power_spec.as_array();
+    let freqs_view = freqs.as_array();
+    check_power(power_view, freqs_view)?;
+    let result = py.detach(|| {
+        rs::hpcp(
+            power_view,
+            freqs_view,
+            n_harmonics,
+            min_freq,
+            max_freq,
+            peak_threshold,
+            max_peaks,
+        )
+    });
     Ok(PyArray2::from_owned_array(py, result))
 }
 
@@ -97,22 +105,23 @@ pub fn py_chord_descriptors<'py>(
     Ok(d)
 }
 
+/// Mean spectral dissonance across sounding frames of a power spectrogram.
+///
+/// Releases the GIL while running. Do not modify `power_spec` or `freqs` from
+/// another thread until the call returns.
 #[pyfunction]
 #[pyo3(name = "dissonance", signature = (power_spec, freqs, *, peak_threshold=0.0, max_peaks=50))]
 pub fn py_dissonance<'py>(
-    _py: Python<'py>,
+    py: Python<'py>,
     power_spec: ArrayIn2<'py, Float>,
     freqs: ArrayIn1<'py, Float>,
     peak_threshold: Float,
     max_peaks: usize,
 ) -> PyResult<Float> {
-    check_power(power_spec.as_array(), freqs.as_array())?;
-    Ok(rs::dissonance(
-        power_spec.as_array(),
-        freqs.as_array(),
-        peak_threshold,
-        max_peaks,
-    ))
+    let power_view = power_spec.as_array();
+    let freqs_view = freqs.as_array();
+    check_power(power_view, freqs_view)?;
+    Ok(py.detach(|| rs::dissonance(power_view, freqs_view, peak_threshold, max_peaks)))
 }
 
 #[pyfunction]

@@ -5,9 +5,15 @@ use pyo3::prelude::*;
 use crate::error::IntoPyResult;
 use sonara::onset as rs;
 
+/// Detect onset events from a waveform or precomputed onset strength envelope.
+///
+/// Releases the GIL while running. Do not modify `y` or `onset_envelope` from
+/// another thread until the call returns.
 #[pyfunction]
 #[pyo3(name = "onset_detect", signature = (*, y=None, onset_envelope=None, sr=22050, hop_length=512, backtrack=false, delta=0.07, wait=0))]
+#[allow(clippy::too_many_arguments)]
 pub fn py_onset_detect(
+    py: Python<'_>,
     y: Option<ArrayIn1<'_, f32>>,
     onset_envelope: Option<ArrayIn1<'_, f32>>,
     sr: u32,
@@ -18,9 +24,14 @@ pub fn py_onset_detect(
 ) -> PyResult<Vec<usize>> {
     let yv = y.as_ref().map(|a| a.as_array());
     let ev = onset_envelope.as_ref().map(|a| a.as_array());
-    rs::onset_detect(yv, ev, sr, hop_length, backtrack, delta, wait).into_pyresult()
+    py.detach(|| rs::onset_detect(yv, ev, sr, hop_length, backtrack, delta, wait))
+        .into_pyresult()
 }
 
+/// Spectral-flux onset strength envelope.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "onset_strength", signature = (y, *, sr=22050, hop_length=512))]
 pub fn py_onset_strength<'py>(
@@ -29,10 +40,17 @@ pub fn py_onset_strength<'py>(
     sr: u32,
     hop_length: usize,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
-    let result = rs::onset_strength(y.as_array(), sr, hop_length).into_pyresult()?;
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| rs::onset_strength(y_view, sr, hop_length))
+        .into_pyresult()?;
     Ok(result.into_pyarray(py))
 }
 
+/// Onset strength envelope using a selected detection method.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "onset_strength_method", signature = (y, *, sr=22050, hop_length=512, method="spectral_flux"))]
 pub fn py_onset_strength_method<'py>(
@@ -48,7 +66,10 @@ pub fn py_onset_strength_method<'py>(
             method
         ))
     })?;
-    let result = rs::onset_strength_method(y.as_array(), sr, hop_length, m).into_pyresult()?;
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| rs::onset_strength_method(y_view, sr, hop_length, m))
+        .into_pyresult()?;
     Ok(result.into_pyarray(py))
 }
 

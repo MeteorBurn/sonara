@@ -15,10 +15,16 @@ AudioArray = NDArray[np.float32]
 SpectrogramArray = NDArray[np.float32]
 ComplexArray = NDArray[np.complex64]
 # Array arguments take any numeric array or sequence; sonara casts it to float32
-# (complex64), borrowing a float32 array without a copy. analyze_signal
-# refuses integer samples with TypeError: audio is floating point in [-1, 1].
-# It takes mono (1-D) or channels (2-D, shaped (channels, samples)); a 2-D
-# array with more channels than samples raises ValueError.
+# (complex64), borrowing a float32 array without a copy. Heavy functions release
+# the GIL while running (including stft, istft, griffinlim, phase_vocoder, pcen,
+# cqt/vqt/icqt/griffinlim_cqt, yin, pyin, piptrack, estimate_tuning, resample,
+# autocorrelate, lpc, melspectrogram, mfcc, chroma_stft, spectral_centroid, rms,
+# onset_*, beat_track, metrogram, tempo, hpcp, dissonance, melody_separate, and
+# analyze_signal): do not modify borrowed input arrays from another Python thread
+# until the call returns. analyze_signal refuses integer samples with TypeError:
+# audio is floating point in [-1, 1]. It takes mono (1-D) or channels (2-D,
+# shaped (channels, samples)); a 2-D array with more channels than samples
+# raises ValueError.
 AudioInput = ArrayLike
 SpectrogramInput = ArrayLike
 ComplexInput = ArrayLike

@@ -7,6 +7,10 @@ use crate::error::IntoPyResult;
 use sonara::core::spectrum as rs;
 use sonara::types::*;
 
+/// Short-time Fourier Transform.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "stft", signature = (y, *, n_fft=2048, hop_length=None, win_length=None, window="hann", center=true, pad_mode="constant"))]
 pub fn py_stft<'py>(
@@ -21,19 +25,17 @@ pub fn py_stft<'py>(
 ) -> PyResult<Bound<'py, PyArray2<Complex32>>> {
     let win = WindowSpec::Named(window.to_string());
     let pm = PadMode::from_str(pad_mode).into_pyresult()?;
-    let result = rs::stft(
-        y.as_array(),
-        n_fft,
-        hop_length,
-        win_length,
-        &win,
-        center,
-        pm,
-    )
-    .into_pyresult()?;
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| rs::stft(y_view, n_fft, hop_length, win_length, &win, center, pm))
+        .into_pyresult()?;
     Ok(result.into_pyarray(py))
 }
 
+/// Inverse Short-time Fourier Transform.
+///
+/// Releases the GIL while running. Do not modify `stft_matrix` from another
+/// thread until the call returns.
 #[pyfunction]
 #[pyo3(name = "istft", signature = (stft_matrix, *, hop_length=None, win_length=None, window="hann", center=true, length=None))]
 pub fn py_istft<'py>(
@@ -46,15 +48,10 @@ pub fn py_istft<'py>(
     length: Option<usize>,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
     let win = WindowSpec::Named(window.to_string());
-    let result = rs::istft(
-        stft_matrix.as_array(),
-        hop_length,
-        win_length,
-        &win,
-        center,
-        length,
-    )
-    .into_pyresult()?;
+    let stft_view = stft_matrix.as_array();
+    let result = py
+        .detach(|| rs::istft(stft_view, hop_length, win_length, &win, center, length))
+        .into_pyresult()?;
     Ok(result.into_pyarray(py))
 }
 
@@ -84,6 +81,10 @@ pub fn py_amplitude_to_db<'py>(
     rs::amplitude_to_db(s.as_array(), ref_amplitude, amin, top).into_pyarray(py)
 }
 
+/// Griffin-Lim phase reconstruction from a magnitude spectrogram.
+///
+/// Releases the GIL while running. Do not modify `s_mag` from another thread
+/// until the call returns.
 #[pyfunction]
 #[pyo3(name = "griffinlim", signature = (s_mag, *, n_iter=32, hop_length=None, win_length=None, window="hann"))]
 pub fn py_griffinlim<'py>(
@@ -95,8 +96,10 @@ pub fn py_griffinlim<'py>(
     window: &str,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
     let win = WindowSpec::Named(window.to_string());
-    let result =
-        rs::griffinlim(s_mag.as_array(), n_iter, hop_length, win_length, &win).into_pyresult()?;
+    let s_view = s_mag.as_array();
+    let result = py
+        .detach(|| rs::griffinlim(s_view, n_iter, hop_length, win_length, &win))
+        .into_pyresult()?;
     Ok(result.into_pyarray(py))
 }
 
@@ -131,6 +134,10 @@ pub fn py_magphase<'py>(
     (mag.into_pyarray(py), phase.into_pyarray(py))
 }
 
+/// Phase vocoder time-stretching of an STFT matrix.
+///
+/// Releases the GIL while running. Do not modify `d` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "phase_vocoder", signature = (d, *, rate, hop_length=None))]
 pub fn py_phase_vocoder<'py>(
@@ -139,11 +146,17 @@ pub fn py_phase_vocoder<'py>(
     rate: f32,
     hop_length: Option<usize>,
 ) -> PyResult<Bound<'py, PyArray2<Complex32>>> {
-    rs::phase_vocoder(d.as_array(), rate, hop_length)
-        .map(|r| r.into_pyarray(py))
-        .into_pyresult()
+    let d_view = d.as_array();
+    let result = py
+        .detach(|| rs::phase_vocoder(d_view, rate, hop_length))
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
+/// Per-Channel Energy Normalization (PCEN).
+///
+/// Releases the GIL while running. Do not modify `s` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "pcen", signature = (s, *, sr=22050.0, hop_length=512, gain=0.98, bias=2.0, power=0.5, time_constant=0.4, eps=1e-6))]
 pub fn py_pcen<'py>(
@@ -157,18 +170,11 @@ pub fn py_pcen<'py>(
     time_constant: f32,
     eps: f32,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    rs::pcen(
-        s.as_array(),
-        sr,
-        hop_length,
-        gain,
-        bias,
-        power,
-        time_constant,
-        eps,
-    )
-    .map(|r| r.into_pyarray(py))
-    .into_pyresult()
+    let s_view = s.as_array();
+    let result = py
+        .detach(|| rs::pcen(s_view, sr, hop_length, gain, bias, power, time_constant, eps))
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
 #[pyfunction]
@@ -185,6 +191,10 @@ pub fn py_perceptual_weighting<'py>(
 }
 
 // CQT functions
+/// Constant-Q Transform.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "cqt", signature = (y, *, sr=22050, hop_length=512, fmin=None, n_bins=84, bins_per_octave=12, filter_scale=1.0))]
 pub fn py_cqt<'py>(
@@ -197,19 +207,27 @@ pub fn py_cqt<'py>(
     bins_per_octave: usize,
     filter_scale: f32,
 ) -> PyResult<Bound<'py, PyArray2<Complex32>>> {
-    sonara::core::constantq::cqt(
-        y.as_array(),
-        sr,
-        hop_length,
-        fmin,
-        n_bins,
-        bins_per_octave,
-        filter_scale,
-    )
-    .map(|r| r.into_pyarray(py))
-    .into_pyresult()
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| {
+            sonara::core::constantq::cqt(
+                y_view,
+                sr,
+                hop_length,
+                fmin,
+                n_bins,
+                bins_per_octave,
+                filter_scale,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
+/// Variable-Q Transform.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "vqt", signature = (y, *, sr=22050, hop_length=512, fmin=None, n_bins=84, bins_per_octave=12, filter_scale=1.0, gamma=0.0))]
 pub fn py_vqt<'py>(
@@ -223,20 +241,28 @@ pub fn py_vqt<'py>(
     filter_scale: f32,
     gamma: f32,
 ) -> PyResult<Bound<'py, PyArray2<Complex32>>> {
-    sonara::core::constantq::vqt(
-        y.as_array(),
-        sr,
-        hop_length,
-        fmin,
-        n_bins,
-        bins_per_octave,
-        filter_scale,
-        gamma,
-    )
-    .map(|r| r.into_pyarray(py))
-    .into_pyresult()
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| {
+            sonara::core::constantq::vqt(
+                y_view,
+                sr,
+                hop_length,
+                fmin,
+                n_bins,
+                bins_per_octave,
+                filter_scale,
+                gamma,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
+/// Hybrid Constant-Q Transform.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "hybrid_cqt", signature = (y, *, sr=22050, hop_length=512, fmin=None, n_bins=84, bins_per_octave=12, filter_scale=1.0))]
 pub fn py_hybrid_cqt<'py>(
@@ -249,19 +275,27 @@ pub fn py_hybrid_cqt<'py>(
     bins_per_octave: usize,
     filter_scale: f32,
 ) -> PyResult<Bound<'py, PyArray2<Complex32>>> {
-    sonara::core::constantq::hybrid_cqt(
-        y.as_array(),
-        sr,
-        hop_length,
-        fmin,
-        n_bins,
-        bins_per_octave,
-        filter_scale,
-    )
-    .map(|r| r.into_pyarray(py))
-    .into_pyresult()
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| {
+            sonara::core::constantq::hybrid_cqt(
+                y_view,
+                sr,
+                hop_length,
+                fmin,
+                n_bins,
+                bins_per_octave,
+                filter_scale,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
+/// Pseudo Constant-Q Transform magnitude.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "pseudo_cqt", signature = (y, *, sr=22050, hop_length=512, fmin=None, n_bins=84, bins_per_octave=12, filter_scale=1.0))]
 pub fn py_pseudo_cqt<'py>(
@@ -274,19 +308,27 @@ pub fn py_pseudo_cqt<'py>(
     bins_per_octave: usize,
     filter_scale: f32,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    sonara::core::constantq::pseudo_cqt(
-        y.as_array(),
-        sr,
-        hop_length,
-        fmin,
-        n_bins,
-        bins_per_octave,
-        filter_scale,
-    )
-    .map(|r| r.into_pyarray(py))
-    .into_pyresult()
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| {
+            sonara::core::constantq::pseudo_cqt(
+                y_view,
+                sr,
+                hop_length,
+                fmin,
+                n_bins,
+                bins_per_octave,
+                filter_scale,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
+/// Inverse Constant-Q Transform.
+///
+/// Releases the GIL while running. Do not modify `cq` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "icqt", signature = (cq, *, sr=22050, hop_length=512, fmin=None, bins_per_octave=12, filter_scale=1.0))]
 pub fn py_icqt<'py>(
@@ -298,18 +340,26 @@ pub fn py_icqt<'py>(
     bins_per_octave: usize,
     filter_scale: f32,
 ) -> PyResult<Bound<'py, numpy::PyArray1<f32>>> {
-    sonara::core::constantq::icqt(
-        cq.as_array(),
-        sr,
-        hop_length,
-        fmin,
-        bins_per_octave,
-        filter_scale,
-    )
-    .map(|r| r.into_pyarray(py))
-    .into_pyresult()
+    let cq_view = cq.as_array();
+    let result = py
+        .detach(|| {
+            sonara::core::constantq::icqt(
+                cq_view,
+                sr,
+                hop_length,
+                fmin,
+                bins_per_octave,
+                filter_scale,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
+/// Griffin-Lim phase reconstruction from a CQT magnitude spectrogram.
+///
+/// Releases the GIL while running. Do not modify `cq_mag` from another thread
+/// until the call returns.
 #[pyfunction]
 #[pyo3(name = "griffinlim_cqt", signature = (cq_mag, *, sr=22050, hop_length=512, fmin=None, bins_per_octave=12, n_iter=32))]
 pub fn py_griffinlim_cqt<'py>(
@@ -321,19 +371,27 @@ pub fn py_griffinlim_cqt<'py>(
     bins_per_octave: usize,
     n_iter: usize,
 ) -> PyResult<Bound<'py, numpy::PyArray1<f32>>> {
-    sonara::core::constantq::griffinlim_cqt(
-        cq_mag.as_array(),
-        sr,
-        hop_length,
-        fmin,
-        bins_per_octave,
-        n_iter,
-    )
-    .map(|r| r.into_pyarray(py))
-    .into_pyresult()
+    let cq_view = cq_mag.as_array();
+    let result = py
+        .detach(|| {
+            sonara::core::constantq::griffinlim_cqt(
+                cq_view,
+                sr,
+                hop_length,
+                fmin,
+                bins_per_octave,
+                n_iter,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
 // Pitch functions
+/// Fundamental frequency estimation using the YIN algorithm.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "yin", signature = (y, *, fmin, fmax, sr=22050, frame_length=2048, hop_length=None, trough_threshold=0.1))]
 pub fn py_yin<'py>(
@@ -346,19 +404,27 @@ pub fn py_yin<'py>(
     hop_length: Option<usize>,
     trough_threshold: f32,
 ) -> PyResult<Bound<'py, numpy::PyArray1<f32>>> {
-    sonara::core::pitch::yin(
-        y.as_array(),
-        fmin,
-        fmax,
-        sr,
-        frame_length,
-        hop_length,
-        trough_threshold,
-    )
-    .map(|r| r.into_pyarray(py))
-    .into_pyresult()
+    let y_view = y.as_array();
+    let result = py
+        .detach(|| {
+            sonara::core::pitch::yin(
+                y_view,
+                fmin,
+                fmax,
+                sr,
+                frame_length,
+                hop_length,
+                trough_threshold,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
 }
 
+/// Probabilistic YIN (pYIN) fundamental frequency estimation.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "pyin", signature = (y, *, fmin, fmax, sr=22050, frame_length=2048, hop_length=None))]
 pub fn py_pyin<'py>(
@@ -374,9 +440,10 @@ pub fn py_pyin<'py>(
     Bound<'py, numpy::PyArray1<bool>>,
     Bound<'py, numpy::PyArray1<f32>>,
 )> {
-    let (f0, voiced, prob) =
-        sonara::core::pitch::pyin(y.as_array(), fmin, fmax, sr, frame_length, hop_length)
-            .into_pyresult()?;
+    let y_view = y.as_array();
+    let (f0, voiced, prob) = py
+        .detach(|| sonara::core::pitch::pyin(y_view, fmin, fmax, sr, frame_length, hop_length))
+        .into_pyresult()?;
     Ok((
         f0.into_pyarray(py),
         voiced.into_pyarray(py),
@@ -384,22 +451,24 @@ pub fn py_pyin<'py>(
     ))
 }
 
+/// Estimate tuning offset (in fractions of a bin) from a signal.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "estimate_tuning", signature = (*, y=None, sr=22050, n_fft=None, resolution=None, bins_per_octave=None))]
 pub fn py_estimate_tuning(
+    py: Python<'_>,
     y: Option<ArrayIn1<'_, f32>>,
     sr: u32,
     n_fft: Option<usize>,
     resolution: Option<f32>,
     bins_per_octave: Option<usize>,
 ) -> PyResult<f32> {
-    sonara::core::pitch::estimate_tuning(
-        y.as_ref().map(|a| a.as_array()),
-        sr,
-        n_fft,
-        resolution,
-        bins_per_octave,
-    )
+    let y_view = y.as_ref().map(|a| a.as_array());
+    py.detach(|| {
+        sonara::core::pitch::estimate_tuning(y_view, sr, n_fft, resolution, bins_per_octave)
+    })
     .into_pyresult()
 }
 
@@ -413,6 +482,10 @@ pub fn py_pitch_tuning(
     sonara::core::pitch::pitch_tuning(&pitches, resolution, bins_per_octave).into_pyresult()
 }
 
+/// Pitch tracking on thresholded parabolically interpolated STFT.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "piptrack", signature = (y, *, sr=22050, n_fft=2048, hop_length=None))]
 pub fn py_piptrack<'py>(
@@ -422,8 +495,10 @@ pub fn py_piptrack<'py>(
     n_fft: usize,
     hop_length: Option<usize>,
 ) -> PyResult<(Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<f32>>)> {
-    let (p, m) =
-        sonara::core::pitch::piptrack(y.as_array(), sr, n_fft, hop_length).into_pyresult()?;
+    let y_view = y.as_array();
+    let (p, m) = py
+        .detach(|| sonara::core::pitch::piptrack(y_view, sr, n_fft, hop_length))
+        .into_pyresult()?;
     Ok((p.into_pyarray(py), m.into_pyarray(py)))
 }
 

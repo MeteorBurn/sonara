@@ -56,6 +56,10 @@ pub fn py_split_with_constraints(
     .into_pyresult()
 }
 
+/// Separate predominant melody from accompaniment using pYIN + harmonic masking.
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
 #[pyfunction]
 #[pyo3(name = "melody_separate", signature = (
     y, *, sr=22050, fmin=65.0, fmax=2100.0, n_harmonics=10, n_fft=2048, hop_length=512
@@ -70,9 +74,10 @@ pub fn py_melody_separate<'py>(
     n_fft: usize,
     hop_length: usize,
 ) -> PyResult<(Bound<'py, PyArray1<f32>>, Bound<'py, PyArray1<f32>>)> {
-    let (melody, accomp) =
-        rs::melody_separate(y.as_array(), sr, fmin, fmax, n_harmonics, n_fft, hop_length)
-            .into_pyresult()?;
+    let y_view = y.as_array();
+    let (melody, accomp) = py
+        .detach(|| rs::melody_separate(y_view, sr, fmin, fmax, n_harmonics, n_fft, hop_length))
+        .into_pyresult()?;
     Ok((melody.into_pyarray(py), accomp.into_pyarray(py)))
 }
 
