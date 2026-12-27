@@ -377,8 +377,7 @@ pub fn py_augment_analysis<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let record = analysis_from_dict(cached)?;
     // The mode is irrelevant here (augment's audio fallback requests an
-    // explicit feature list, which overrides any mode), and so is the grid mode
-    // (the fallback takes the record's).
+    // explicit feature list, which overrides any mode).
     let config = parse_config("compact", None, bpm_min, bpm_max)?;
     let names = features.unwrap_or_default();
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
