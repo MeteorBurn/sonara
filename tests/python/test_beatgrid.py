@@ -151,49 +151,19 @@ def _check_downbeat_count():
 
 test("len(downbeats) ~= len(beats)/4", _check_downbeat_count)
 
-# ============================================================
-# Grids of another algorithm
-# ============================================================
-print("\n--- grid_mode ---")
+
+def _check_no_grid_mode():
+    assert not hasattr(sonara, "GRID_MODES")
+    assert "grid_mode" not in r["provenance"]
+    try:
+        sonara.analyze_signal(y, sr=sr, grid_mode="sonara")
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("grid_mode keyword was unexpectedly accepted")
 
 
-def _check_grid_modes():
-    own = sonara.analyze_signal(y, sr=sr, features=["beatgrid"])
-    assert own["provenance"]["grid_mode"] == "sonara"
-    # 24 s give every analyser something to work on.
-    long = np.tile(y, 3)
-    assert sonara.GRID_MODES[0] == "sonara" and "high_precision" in sonara.GRID_MODES
-    for mode in sonara.GRID_MODES[1:]:
-        r = sonara.analyze_signal(long, sr=sr, features=["beatgrid"], grid_mode=mode)
-        assert r["provenance"]["grid_mode"] == mode
-        assert abs(r["bpm"] - bpm) < 1.5, f"{mode}: {r['bpm']} BPM"
-        assert len(r["beat_times_sec"]) == len(r["beats"]) > 40, mode
-
-
-def _check_unknown_grid_mode():
-    for analyze in (lambda **kw: sonara.analyze_signal(y, sr=sr, **kw),
-                    lambda **kw: sonara.analyze_batch([], **kw)):
-        try:
-            analyze(grid_mode="rekordbox")
-        except ValueError as error:
-            assert "high_precision" in str(error)
-        else:
-            raise AssertionError("an unknown grid mode was accepted")
-
-
-def _check_stored_grid_mode():
-    record = dict(sonara.analyze_signal(y, sr=sr, features=["beatgrid"], grid_mode="normal"))
-    again = sonara.augment_analysis(record, ["onset_density"])
-    assert again["provenance"]["grid_mode"] == "normal"
-    assert again["beat_times_sec"] == record["beat_times_sec"]
-    # A record from before the setting is SONARA's own.
-    record["provenance"] = {k: v for k, v in record["provenance"].items() if k != "grid_mode"}
-    assert sonara.augment_analysis(record, [])["provenance"]["grid_mode"] == "sonara"
-
-
-test("every grid mode finds the beats", _check_grid_modes)
-test("an unknown grid mode raises ValueError", _check_unknown_grid_mode)
-test("a stored record keeps its grid mode", _check_stored_grid_mode)
+test("grid_mode and GRID_MODES are removed from API and provenance", _check_no_grid_mode)
 
 # ============================================================
 # Summary

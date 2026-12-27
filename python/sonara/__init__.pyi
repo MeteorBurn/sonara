@@ -220,7 +220,6 @@ AnalysisResult = Dict[str, Union[float, int, str, List[int], List[float], List[L
 # the "fingerprint_version" field.
 ANALYSIS_SCHEMA_VERSION: int
 FINGERPRINT_VERSION: int
-GRID_MODES: Tuple[str, ...]  # what `grid_mode` takes, the default first
 
 class TrackAnalysis(Dict[str, Any]):
     """dict subclass returned by analyze_file / analyze_signal / analyze_batch / augment_analysis."""
@@ -270,9 +269,6 @@ class TrackAnalysis(Dict[str, Any]):
 #                                      # A changed range invalidates stored "bpm"
 #                                      # (out-of-range raw tempos fold into it);
 #                                      # "bpm_raw" stays comparable.
-#     "grid_mode":          str        # algorithm behind "bpm" and "beats": "sonara",
-#                                      # "normal", "dynamic", "high_precision",
-#                                      # "high_precision_dynamic", "high_precision_auto"
 #   }
 #
 # When chords are computed (playlist/full modes or features=["chords"]), the
@@ -281,16 +277,16 @@ class TrackAnalysis(Dict[str, Any]):
 #                             #  "end_sec": float} — merged runs of
 #                             # chord_sequence; contiguous, covering the track;
 #                             # label "N" = no chord detected in that span
-def analyze_file(path: PathArg, *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, grid_mode: str = "sonara") -> TrackAnalysis: ...
+def analyze_file(path: PathArg, *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None) -> TrackAnalysis: ...
 # analyze_signal: `sr` is the rate of `y`, `target_sr` the rate the analysis
 # runs at (None = `sr`). The channel features are measured on `y` at `sr`.
-def analyze_signal(y: AudioInput, *, sr: int = 22050, target_sr: Optional[int] = None, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, grid_mode: str = "sonara") -> TrackAnalysis: ...
-def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, grid_mode: str = "sonara", progress: Optional[Callable[[int, int], None]] = None) -> List[TrackAnalysis]: ...
+def analyze_signal(y: AudioInput, *, sr: int = 22050, target_sr: Optional[int] = None, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None) -> TrackAnalysis: ...
+def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "compact", features: Optional[List[str]] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None, progress: Optional[Callable[[int, int], None]] = None) -> List[TrackAnalysis]: ...
 # analyze_batch never raises on a per-file decode/IO error. Each input path yields
 # exactly one entry in input order, and every entry carries its input `path`.
 # A failed file's entry has `path`, `error`, and `error_kind` (e.g. "decode",
 # "io", "unsupported_format") instead of feature fields.
-# A bad whole-call setting (mode, grid_mode, feature name, bpm range) raises
+# A bad whole-call setting (mode, feature name, bpm range) raises
 # ValueError before any file is read.
 # `progress`, if given, is called in the calling thread as progress(done, total) after each
 # completed file — `done` counts 1, 2, 3 up to `total == len(paths)` in COMPLETION order. Its

@@ -129,10 +129,6 @@ _Avoid_: fold range, BPM range
 The positions of a track's beats and of the bars they form.
 _Avoid_: beat map
 
-**Grid mode**:
-The choice of the algorithm that places the beats and gives the tempo.
-_Avoid_: grid preset
-
 **Four-bar block**:
 Four bars that belong together in the music, starting on a downbeat.
 _Avoid_: phrase

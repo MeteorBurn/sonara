@@ -16,7 +16,6 @@ pub mod loudness_ext;
 pub mod native_dynamics;
 pub mod onset;
 pub mod perceptual;
-mod rekordbox;
 pub mod segment;
 pub mod sequence;
 pub mod similarity;

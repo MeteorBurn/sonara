@@ -207,40 +207,17 @@ pub(crate) fn analyze_signal_inner(
             config.bpm_max,
             Some(beat_env_padded.view()),
         )?;
-    let (mut bpm, mut bpm_raw) = (tempo_estimate.tempo, tempo_estimate.tempo_raw);
+    let (bpm, bpm_raw) = (tempo_estimate.tempo, tempo_estimate.tempo_raw);
     let bpm_candidates = tempo_estimate.candidates;
 
     // The beats of an ending are carried on by the grid, not heard: the meter, the
     // bar phase and the tempo confidence read the first `n_tracked`.
-    let mut n_tracked = beats.len();
+    let n_tracked = beats.len();
     let (leading_silence, trailing_silence) =
         silence_offsets(rms_frames.as_slice().unwrap(), sr, hop_length, -60.0);
     let silent_frames = (trailing_silence * sr_f / hop_length as Float).round() as usize;
     // On a silent track of many hours the `f32` rounding can exceed `n_frames`.
     beat_positions.carry_grid_to(n_frames.saturating_sub(silent_frames), &mut beats);
-
-    // Another algorithm's grid takes the place of the tracked beats and their tempo;
-    // `grid_stability`, which asks how evenly the music keeps time, keeps the tracked ones.
-    // Where that algorithm finds no beats there are none; only the tempo is then the tracker's.
-    let mut bar_numbers = None;
-    if let Some(grid) = measured.grid {
-        let heard_until = n_tracked.checked_sub(1).map(|last| beats[last]);
-        if !grid.beats.is_empty() {
-            (bpm, bpm_raw) = (grid.bpm, grid.bpm_raw);
-        }
-        let frame_rate = f64::from(sr) / hop_length as f64;
-        let on_grid = grid.beats.iter().map(|b| (b.time * frame_rate, b.number));
-        let (reported, numbers): (Vec<f64>, Vec<u8>) =
-            on_grid.filter(|(t, _)| (t.round() as usize) < n_frames).unzip();
-        beats = reported.iter().map(|t| t.round() as usize).collect();
-        n_tracked = heard_until.map_or(0, |end| beats.partition_point(|&b| b <= end));
-        if n_tracked == 0 {
-            n_tracked = beats.len();
-        }
-        beat_positions.reported = reported;
-        beat_positions.grid_period = Some(60.0 * frame_rate / f64::from(bpm));
-        bar_numbers = Some(numbers);
-    }
 
     let onset_frames = crate::onset::onset_detect(
         None,
@@ -503,9 +480,6 @@ pub(crate) fn analyze_signal_inner(
         _ => crate::beatgrid::DEFAULT_BEATS_PER_BAR,
     };
 
-    // A grid with its own count of four keeps it, unless the meter is triple.
-    let bar_numbers = bar_numbers.filter(|_| beats_per_bar == crate::beatgrid::DEFAULT_BEATS_PER_BAR);
-
     let frames_per_beat = 60.0 * sr as f64 / hop_length as f64 / bpm as f64;
     let bar_starts = phrase_mel.as_ref().map(|log_mel| {
         let chroma = Array2::from_shape_fn((chroma_frames.len(), n_frames), |(r, c)| {
@@ -513,15 +487,6 @@ pub(crate) fn analyze_signal_inner(
         });
         // Too few beats for a phrase period: the kick decides.
         let tracked = &beats[..n_tracked];
-        if let Some(numbers) = &bar_numbers {
-            return crate::beatgrid::four_bar_blocks(
-                tracked,
-                numbers,
-                log_mel.view(),
-                chroma.view(),
-                sr,
-            );
-        }
         crate::beatgrid::detect_downbeats_phrase(
             tracked,
             &crate::beatgrid::beat_numbers(tracked, frames_per_beat),
@@ -645,9 +610,6 @@ pub(crate) fn analyze_signal_inner(
             if beats.len() > n_tracked {
                 starts.carry_over(&beats, beats_per_bar);
             }
-            if let Some(numbers) = &bar_numbers {
-                starts.downbeats = crate::beatgrid::first_beats(&beats, numbers);
-            }
             (Some(starts.downbeats), starts.four_bar_starts)
         }
         None => (None, None),
@@ -724,7 +686,6 @@ pub(crate) fn analyze_signal_inner(
             requested_features: config.requested_feature_names(),
             bpm_min: config.bpm_min,
             bpm_max: config.bpm_max,
-            grid_mode: config.grid_mode,
         },
         duration_sec,
         bpm,

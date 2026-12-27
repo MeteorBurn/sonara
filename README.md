@@ -4,9 +4,8 @@ Sonara is a music analysis library written in Rust, with Python bindings. It dec
 returns the track's tempo, beats, key, chords, loudness, spectrum, sections and other descriptors as
 one record. It also compares tracks by sound and recognizes copies of the same recording.
 
-Every value is computed from the signal with fixed formulas. There is no training step and nothing to
-download. The one neural network in the library, madmom's downbeat network, runs only with the
-`high_precision` values of `grid_mode`, the setting that selects the beat-tracking algorithm.
+Every value is computed from the signal with fixed formulas. There is no training step, no
+bundled neural network, and nothing to download.
 
 This repository is an independent fork of [kkollsga/sonara](https://github.com/kkollsga/sonara) with
 its own API and results. The `sonara` packages on PyPI and crates.io are not built from it.
@@ -27,11 +26,12 @@ Wheels of published versions are on the
 documentation.
 
 To work on the code, build the bindings into a virtual environment named `.venv` in the repository
-root; after a change in Rust, build again:
+root; after a change in Rust, rebuild with `python scripts/build_bindings.py` (which runs
+`maturin develop --release --locked` only when Rust sources changed):
 
 ```bash
 python -m pip install "maturin>=1.9,<2" "numpy>=1.23,<3"
-maturin develop --release --locked
+python scripts/build_bindings.py
 ```
 
 The core crate needs neither Python nor maturin: `cargo check -p sonara`.
@@ -91,8 +91,8 @@ print(sonara.fingerprint_match(a, b))  # near 1 for copies of one recording
   silent track, for example, reads 120 BPM.
 - **Stored records** carry the version of the analysis that made them. Compare it before you mix old and
   new results.
-- **Descriptors measure sound, not opinion.** There is no genre, mood or danceability.
-  Scores without a published formula are left out.
+- **Descriptors measure sound, not opinion.** Subjective scores without a verified definition
+  (genre, mood, danceability) are left out.
 
 ## Documentation
 
@@ -102,7 +102,5 @@ print(sonara.fingerprint_match(a, b))  # near 1 for copies of one recording
 
 ## License
 
-`MIT AND CC-BY-NC-SA-4.0`. The code is under the [MIT license](LICENSE). The weights of madmom's
-downbeat network are under [CC BY-NC-SA 4.0](sonara/models/madmom/LICENSE) and are compiled into every
-build. **A build of Sonara therefore may not be used commercially** without permission from the holders
-of the rights to those weights. [THIRD-PARTY.md](THIRD-PARTY.md) lists all ported code and data.
+[MIT](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists all ported third-party code and vendored
+dependencies.

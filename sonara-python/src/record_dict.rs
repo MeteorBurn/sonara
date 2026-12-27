@@ -27,7 +27,6 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
     if let Some(v) = r.provenance.bpm_max {
         prov.set_item("bpm_max", v)?;
     }
-    prov.set_item("grid_mode", r.provenance.grid_mode.as_str())?;
     d.set_item("provenance", prov)?;
     d.set_item("duration_sec", r.duration_sec)?;
     d.set_item("bpm", r.bpm)?;
@@ -489,11 +488,6 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         ),
         bpm_min: opt_named!(prov, "bpm_min", "provenance.bpm_min", f32, "a float"),
         bpm_max: opt_named!(prov, "bpm_max", "provenance.bpm_max", f32, "a float"),
-        // Absent in records older than the setting: those are SONARA's own grid.
-        grid_mode: match opt_named!(prov, "grid_mode", "provenance.grid_mode", String, "a string") {
-            Some(name) => name.parse().map_err(|_| bad_field("provenance.grid_mode", "a grid mode"))?,
-            None => rs::GridMode::default(),
-        },
     };
 
     // --- structured sub-objects ---

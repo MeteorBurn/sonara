@@ -1,12 +1,12 @@
 """One command for the delivery gate: every mandatory check, one verdict.
 
-    .\\.venv\\Scripts\\python.exe scripts/run_gate.py
+    .\\.venv\\Scripts\\python.exe scripts/run_gate.py [--no-tracks]
 
 Runs, from the repo root and with the interpreter that launched it: clippy,
-the core tests, the bindings build, the Python suites and, where it exists,
-the local check of real tracks, whose report it prints. Prints one
-line per step and a verdict; on the first failure it prints the tail of that
-step's output and exits 1.
+the core tests, the bindings build, the Python suites and, where it exists
+(unless `--no-tracks` is passed), the local check of real tracks, whose report
+it prints. Prints one line per step and a verdict; on the first failure it
+prints the tail of that step's output and exits 1.
 """
 
 import subprocess
@@ -19,20 +19,21 @@ ROOT = Path(__file__).resolve().parent.parent
 TRACKS = ROOT / "scripts" / "check_tracks.py"
 
 
-def steps():
+def steps(include_tracks=True):
     python = sys.executable
     return [
         ("clippy", [python, "scripts/check_clippy.py"]),
         ("core tests", ["cargo", "test", "-p", "sonara"]),
         ("bindings build", [python, "scripts/build_bindings.py"]),
         ("python suites", [python, "scripts/run_python_tests.py"]),
-        *([("real tracks", [python, str(TRACKS)])] if TRACKS.exists() else []),
+        *([("real tracks", [python, str(TRACKS)])] if include_tracks and TRACKS.exists() else []),
     ]
 
 
 def main():
+    include_tracks = "--no-tracks" not in sys.argv[1:]
     started = time.monotonic()
-    for name, command in steps():
+    for name, command in steps(include_tracks=include_tracks):
         t = time.monotonic()
         run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
         print(f"{'ok  ' if run.returncode == 0 else 'FAIL'}  {name}  ({time.monotonic() - t:.0f} s)", flush=True)

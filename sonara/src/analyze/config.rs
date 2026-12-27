@@ -9,73 +9,6 @@ use super::registry::{
 use crate::error::{Result, SonaraError};
 use crate::types::Float;
 
-/// The grid preset: which algorithm lays `bpm`, `beats` and everything counted on them, as
-/// [`AnalysisMode`] picks the descriptors.
-///
-/// All but [`Sonara`](Self::Sonara) reproduce the analysis of Rekordbox 7. They hear the
-/// input's own channels, so give them the file, or the signal at its own rate. Their bars have four
-/// beats; where the meter is found to be triple, the bars come from SONARA's own method on
-/// their beats. High precision runs madmom's downbeat network, whose weights may not be
-/// used commercially (`sonara/models/madmom`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum GridMode {
-    /// SONARA's own beat tracker.
-    #[default]
-    Sonara,
-    /// Band envelopes and drum patterns, one tempo for the track.
-    Normal,
-    /// The same, following a tempo that changes.
-    Dynamic,
-    /// With madmom's downbeat network, one tempo for the track.
-    HighPrecision,
-    /// High precision, following a tempo that changes.
-    HighPrecisionDynamic,
-    /// High precision, choosing between the two by whether the tempo is found to change.
-    HighPrecisionAuto,
-}
-
-impl GridMode {
-    /// Every mode, the default first.
-    pub const ALL: &'static [GridMode] = &[
-        GridMode::Sonara,
-        GridMode::Normal,
-        GridMode::Dynamic,
-        GridMode::HighPrecision,
-        GridMode::HighPrecisionDynamic,
-        GridMode::HighPrecisionAuto,
-    ];
-
-    /// The mode's name in the Python API and in stored results.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            GridMode::Sonara => "sonara",
-            GridMode::Normal => "normal",
-            GridMode::Dynamic => "dynamic",
-            GridMode::HighPrecision => "high_precision",
-            GridMode::HighPrecisionDynamic => "high_precision_dynamic",
-            GridMode::HighPrecisionAuto => "high_precision_auto",
-        }
-    }
-}
-
-impl std::str::FromStr for GridMode {
-    type Err = SonaraError;
-
-    fn from_str(name: &str) -> Result<Self> {
-        Self::ALL.iter().copied().find(|mode| mode.as_str() == name).ok_or_else(|| {
-            let names: Vec<&str> = Self::ALL.iter().map(|mode| mode.as_str()).collect();
-            SonaraError::InvalidParameter {
-                param: "grid_mode",
-                reason: format!(
-                    "unknown grid mode '{name}'; valid modes: {}",
-                    names.join(", ")
-                ),
-            }
-        })
-    }
-}
-
 /// Configuration for a single analysis run.
 #[derive(Debug, Clone)]
 pub struct AnalysisConfig {
@@ -131,8 +64,6 @@ pub struct AnalysisConfig {
     pub bpm_min: Option<Float>,
     /// Optional upper bound for octave-folding tempo normalization.
     pub bpm_max: Option<Float>,
-    /// The algorithm behind `bpm` and `beats`; SONARA's own by default.
-    pub grid_mode: GridMode,
 }
 
 impl Default for AnalysisConfig {
@@ -142,7 +73,6 @@ impl Default for AnalysisConfig {
             features: None,
             bpm_min: None,
             bpm_max: None,
-            grid_mode: GridMode::Sonara,
         }
     }
 }
@@ -157,11 +87,6 @@ impl AnalysisConfig {
         // Only the range check is wanted here; the tempo is a placeholder.
         crate::beat::align_tempo_to_bpm_range(120.0, self.bpm_min, self.bpm_max)?;
         Ok(())
-    }
-
-    /// The BPM range, when both of its ends are set.
-    pub(crate) fn bpm_range(&self) -> Option<(Float, Float)> {
-        self.bpm_min.zip(self.bpm_max)
     }
 
     pub(crate) fn validate_features(&self) -> Result<()> {
@@ -327,7 +252,6 @@ mod tests {
             features: None,
             bpm_min: Some(79.0),
             bpm_max: Some(192.0),
-            grid_mode: GridMode::Sonara,
         };
         assert_eq!(config.bpm_min, Some(79.0));
         assert_eq!(config.bpm_max, Some(192.0));

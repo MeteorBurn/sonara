@@ -154,15 +154,6 @@ All notable changes to sonara are documented in this file.
 - **Type information.** The package carries `py.typed`, so type checkers use its
   stubs, which now also know `sonara.__version__` and the functions of
   `sonara.feature`.
-- **Grid presets.** `grid_mode` on `analyze_file`, `analyze_signal` and
-  `analyze_batch` (`AnalysisConfig::grid_mode` in Rust) lays `bpm`, `beats` and
-  everything counted on them by another algorithm: `"normal"`, `"dynamic"`,
-  `"high_precision"`, `"high_precision_dynamic"` or `"high_precision_auto"`.
-  They reproduce the analysis of Rekordbox 7, which is not needed. The default,
-  `"sonara"`, changes no value.
-  `sonara.GRID_MODES` lists the modes and `provenance` records the one used.
-  Ported from recordbox (MIT); the high precision modes contain madmom's downbeat networks, licensed CC BY-NC-SA 4.0,
-  so builds of the library may not be used commercially (`THIRD-PARTY.md`).
 - `beat_times_sec` in `beatgrid`: the time of every beat in seconds, not
   rounded to frames.
 - `four_bar_starts` in `beatgrid`: the downbeats that start a 4-bar block, from

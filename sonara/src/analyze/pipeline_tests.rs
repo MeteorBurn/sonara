@@ -63,48 +63,6 @@ fn beat_grid_follows_the_detected_meter() {
         assert_eq!(r.time_signature.as_deref(), Some("3/4"));
         assert_eq!(r.downbeats, alone.downbeats);
     }
-    // The other grids count in fours, but not against a triple meter.
-    let config = AnalysisConfig { grid_mode: GridMode::Normal, ..feature_config(&["beatgrid"]) };
-    let other = analyze_signal(y.view(), 22050, &config).unwrap();
-    let bars = other.downbeats.as_ref().unwrap();
-    assert!(bars.len() >= 2);
-    for bar in bars.windows(2) {
-        assert_eq!(other.beats.iter().filter(|b| (bar[0]..bar[1]).contains(*b)).count(), 3);
-    }
-}
-
-#[test]
-fn another_grid_replaces_the_beats_but_not_the_psychoacoustics() {
-    let y = four_on_the_floor(22050, 128.0, 16);
-    let features = feature_config(&["beatgrid", "psychoacoustics"]);
-    let own = analyze_signal(y.view(), 22050, &features).unwrap();
-    let config = AnalysisConfig { grid_mode: GridMode::Normal, ..features };
-    let r = analyze_signal(y.view(), 22050, &config).unwrap();
-    assert_eq!(r.provenance.grid_mode, GridMode::Normal);
-    let times = r.beat_times_sec.as_ref().unwrap();
-    assert_ne!(Some(times), own.beat_times_sec.as_ref());
-    let frames: Vec<usize> = times.iter().map(|t| (t * 22050.0 / 512.0).round() as usize).collect();
-    assert_eq!(frames, r.beats);
-    // Every fourth beat starts a bar.
-    let place = |b: &usize| r.beats.binary_search(b).unwrap();
-    let bars: Vec<usize> = r.downbeats.as_ref().unwrap().iter().map(place).collect();
-    assert!(bars.len() >= 8 && bars.windows(2).all(|pair| pair[1] - pair[0] == 4));
-    assert!(r.sharpness.is_some() && r.roughness.is_some());
-    assert_eq!(r.sharpness, own.sharpness);
-    assert_eq!(r.roughness, own.roughness);
-}
-
-#[test]
-fn a_grid_without_beats_is_not_replaced_by_tracked_ones() {
-    // Two seconds of a click train: enough for the tracker, not for the other analysis.
-    let y = four_on_the_floor(22050, 128.0, 1);
-    let config = AnalysisConfig { grid_mode: GridMode::HighPrecision, ..feature_config(&["beatgrid"]) };
-    let own = analyze_signal(y.view(), 22050, &feature_config(&["beatgrid"])).unwrap();
-    let r = analyze_signal(y.view(), 22050, &config).unwrap();
-    assert!(!own.beats.is_empty() && r.beats.is_empty());
-    assert_eq!(r.beat_times_sec.as_deref(), Some(&[][..]));
-    assert_eq!(r.downbeats.as_deref(), Some(&[][..]));
-    assert_eq!(r.bpm, own.bpm);
 }
 
 fn bar_level_fields(r: &TrackAnalysis) -> [Option<Vec<Float>>; 4] {
@@ -123,30 +81,20 @@ fn drums_then_tone(bars: usize) -> Array1<Float> {
 
 #[test]
 fn bar_levels_line_up_with_the_reported_downbeats() {
-    for &grid_mode in GridMode::ALL {
-        let own_grid = grid_mode == GridMode::Sonara;
-        let y = if own_grid { drums_then_tone(48) } else { four_on_the_floor(SR, 128.0, 8) };
-        let run = |names: &[&str]| {
-            let config = AnalysisConfig { grid_mode, ..feature_config(names) };
-            analyze_signal(y.view(), SR, &config).unwrap()
-        };
-        let with_grid = run(&["beatgrid", "bar_levels"]);
-        let bars = with_grid.downbeats.as_ref().unwrap();
-        // The bars carried past the 48 of the drums are reported, so they have levels too.
-        assert!(bars.len() >= if own_grid { 52 } else { 4 }, "{grid_mode:?}: {bars:?}");
-        let levels = bar_level_fields(&with_grid);
-        for level in &levels {
-            assert_eq!(level.as_ref().unwrap().len(), bars.len(), "{grid_mode:?}");
-        }
-        // The other modes take the path of `Normal` from here on, and a run of them is slow.
-        if !matches!(grid_mode, GridMode::Sonara | GridMode::Normal) {
-            continue;
-        }
-        let alone = run(&["bar_levels"]);
-        assert_eq!(bar_level_fields(&alone), levels, "{grid_mode:?}");
-        assert!(alone.downbeats.is_none() && alone.four_bar_starts.is_none());
-        assert!(alone.beat_times_sec.is_none() && alone.hpss_percussive_ratio.is_none());
+    let y = drums_then_tone(48);
+    let run = |names: &[&str]| analyze_signal(y.view(), SR, &feature_config(names)).unwrap();
+    let with_grid = run(&["beatgrid", "bar_levels"]);
+    let bars = with_grid.downbeats.as_ref().unwrap();
+    // The bars carried past the 48 of the drums are reported, so they have levels too.
+    assert!(bars.len() >= 52, "{bars:?}");
+    let levels = bar_level_fields(&with_grid);
+    for level in &levels {
+        assert_eq!(level.as_ref().unwrap().len(), bars.len());
     }
+    let alone = run(&["bar_levels"]);
+    assert_eq!(bar_level_fields(&alone), levels);
+    assert!(alone.downbeats.is_none() && alone.four_bar_starts.is_none());
+    assert!(alone.beat_times_sec.is_none() && alone.hpss_percussive_ratio.is_none());
 }
 
 #[test]
@@ -579,24 +527,14 @@ fn segments_follow_the_bar_grid_whatever_is_requested() {
     let all = analyze_signal(y.view(), SR, &full()).unwrap();
     assert_eq!(structure(&alone), structure(&all));
 
-    // A grid with its own bar numbers takes another path to the bars.
-    let normal = |names: &[&str]| {
-        let config = AnalysisConfig { grid_mode: GridMode::Normal, ..feature_config(names) };
-        analyze_signal(y.view(), SR, &config).unwrap()
-    };
-    let normal_grid = normal(&["structure", "beatgrid"]);
-    assert_eq!(structure(&normal(&["structure"])), structure(&normal_grid));
-
-    for r in [all, normal_grid] {
-        let (segments, bars) = (r.segments.unwrap(), r.downbeats.unwrap());
-        assert!(segments.len() >= 3, "{segments:?}");
-        let fps = SR as Float / HOP_LENGTH as Float;
-        for seg in &segments[1..] {
-            assert!(
-                bars.contains(&((seg.start_sec * fps).round() as usize)),
-                "{seg:?} does not start on a bar of {bars:?}"
-            );
-        }
+    let (segments, bars) = (all.segments.unwrap(), all.downbeats.unwrap());
+    assert!(segments.len() >= 3, "{segments:?}");
+    let fps = SR as Float / HOP_LENGTH as Float;
+    for seg in &segments[1..] {
+        assert!(
+            bars.contains(&((seg.start_sec * fps).round() as usize)),
+            "{seg:?} does not start on a bar of {bars:?}"
+        );
     }
 }
 

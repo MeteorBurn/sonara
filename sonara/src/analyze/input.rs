@@ -50,8 +50,6 @@ pub(crate) struct ChannelMeasures {
     pub(crate) mono_lufs: Option<Float>,
     /// The sharpness (acum) and the roughness (asper).
     pub(crate) sharpness_roughness: Option<(Float, Float)>,
-    /// The beat grid of a [`GridMode`](super::config::GridMode) other than SONARA's own.
-    pub(crate) grid: Option<crate::rekordbox::Grid>,
 }
 
 /// Validate `channels` (n_channels, n_samples) at `sr` and measure what the
@@ -127,7 +125,6 @@ pub(crate) fn measure_channels(
         stereo,
         mono_lufs,
         sharpness_roughness,
-        grid: crate::rekordbox::beat_grid(channels, sr, config.grid_mode, config.bpm_range())?,
     };
     Ok((measured, mono))
 }
@@ -147,8 +144,7 @@ fn analyze_file_unguarded(path: &Path, sr: u32, config: &AnalysisConfig) -> Resu
     // The decoder's interleaved frames, seen as (n_channels, n_samples): the
     // channels are measured in place. A mono mix made by the measures lives beside
     // this buffer until they end; without one the frames are mixed inside the
-    // buffer, so the file is held once. Another grid mode holds a second copy for
-    // a while when the file is not stereo at 44.1 or 48 kHz.
+    // buffer, so the file is held once.
     let frames = (samples.len() / n_channels, n_channels);
     let (measured, mono) = measure_channels(
         ArrayView2::from_shape(frames, &samples[..frames.0 * frames.1])

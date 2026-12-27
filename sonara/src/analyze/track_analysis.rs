@@ -1,6 +1,5 @@
 //! The analysis result: every field of `TrackAnalysis`, how it was produced and the schema version.
 
-use super::config::GridMode;
 use super::registry::AnalysisMode;
 use crate::core::audio::TrackTags;
 use crate::structure::SegmentEvent;
@@ -123,9 +122,6 @@ pub struct AnalysisProvenance {
     /// The octave-folding upper tempo bound (`AnalysisConfig::bpm_max`) in
     /// effect at analysis time; see [`bpm_min`](Self::bpm_min).
     pub bpm_max: Option<Float>,
-    /// The algorithm behind `bpm` and `beats`. Records of different grid modes differ in
-    /// everything counted on the beats, the embedding included.
-    pub grid_mode: GridMode,
 }
 
 /// Complete analysis result for a single track.

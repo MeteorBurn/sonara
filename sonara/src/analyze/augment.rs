@@ -545,8 +545,6 @@ fn augment_analysis_unguarded(
             // this schema names its range, `None` being an analysis without one.
             bpm_min: cached.provenance.bpm_min,
             bpm_max: cached.provenance.bpm_max,
-            // The record's other beat fields were counted on this grid.
-            grid_mode: cached.provenance.grid_mode,
         };
         // The record's sample rate, NOT a caller default: frame-index fields
         // and frame-derived values must stay in the record's rate domain.
@@ -941,14 +939,6 @@ mod tests {
         assert_eq!(aug.beats, direct.beats);
         assert_eq!(aug.embedding, direct.embedding);
         assert_eq!(aug.provenance.bpm_min, None);
-
-        // So does the grid mode.
-        let normal = AnalysisConfig { grid_mode: GridMode::Normal, ..Default::default() };
-        let record = analyze_file(&path, 22050, &normal).unwrap();
-        let aug = augment_analysis(&record, &["beatgrid"], Some(&path), &AnalysisConfig::default());
-        let with_grid = AnalysisConfig { features: Some(HashSet::from(["beatgrid".into()])), ..normal };
-        let direct = analyze_file(&path, 22050, &with_grid).unwrap();
-        assert_eq!(aug.unwrap().beat_times_sec, direct.beat_times_sec);
         std::fs::remove_file(path).unwrap();
     }
 
