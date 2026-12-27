@@ -26,6 +26,7 @@ STANDARD_TESTS = (
     "test_misc_features",
     "test_augment",
     "test_bindings",
+    "test_toolbox_arguments",
 )
 CONTRACT_FILES = ("CONTRIBUTING.md",)
 RUNNER_PATH = "scripts/run_python_tests.py"

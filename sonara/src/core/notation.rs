@@ -338,7 +338,7 @@ pub fn fifths_to_note(fifths: i32) -> String {
 ///
 /// Simplified version — returns a string representation.
 pub fn interval_to_fjs(interval: Float) -> String {
-    if interval <= 0.0 {
+    if !(interval > 0.0 && interval.is_finite()) {
         return String::new();
     }
 

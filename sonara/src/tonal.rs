@@ -132,6 +132,11 @@ fn detect_spectral_peaks(
 /// - `max_peaks`: Max peaks per frame (default: 50)
 ///
 /// Returns: Array2<Float> shape (12, n_frames), L1-normalized per frame.
+///
+/// # Panics
+///
+/// May panic when `power_spec` holds a negative or non-finite value, or `freqs` has fewer values
+/// than it has rows.
 pub fn hpcp(
     power_spec: ArrayView2<Float>,
     freqs: ArrayView1<Float>,
@@ -145,6 +150,7 @@ pub fn hpcp(
     let n_bins = power_spec.nrows();
     let mut result = Array2::<Float>::zeros((12, n_frames));
 
+    let freqs = freqs.as_standard_layout();
     let freqs_slice = freqs.as_slice().unwrap();
 
     // Harmonic weights: 1.0 for fundamental, decreasing for higher harmonics
@@ -318,6 +324,7 @@ pub(crate) fn chord_boundaries(beats: &[usize], n_frames: usize) -> Vec<usize> {
     boundaries
 }
 
+/// Detect one chord per stretch between beats. `hpcp` needs 12 rows.
 pub fn chords_from_beats(hpcp: ArrayView2<Float>, beats: &[usize]) -> Vec<String> {
     let n_frames = hpcp.ncols();
 
@@ -359,7 +366,7 @@ pub fn chords_from_beats(hpcp: ArrayView2<Float>, beats: &[usize]) -> Vec<String
 /// Detect chords from an HPCP using fixed-length segments.
 ///
 /// Falls back to this when beat information is unavailable.
-/// Uses segments of `segment_frames` frames (default ~0.5s).
+/// Uses segments of `segment_frames` frames (default ~0.5s). `hpcp` needs 12 rows.
 pub fn chords_from_frames(hpcp: ArrayView2<Float>, segment_frames: usize) -> Vec<String> {
     let n_frames = hpcp.ncols();
     if n_frames == 0 {
@@ -524,6 +531,10 @@ pub(crate) fn mean_dissonance(frames: &[Float], sounding: &[usize]) -> Float {
 /// - `max_peaks`: Maximum number of peaks per frame
 ///
 /// Returns a value in [0, 1], higher is rougher.
+///
+/// # Panics
+///
+/// May panic for the same arguments as [`hpcp`].
 pub fn dissonance(
     power_spec: ArrayView2<Float>,
     freqs: ArrayView1<Float>,
@@ -536,6 +547,7 @@ pub fn dissonance(
         return 0.0;
     }
 
+    let freqs = freqs.as_standard_layout();
     let freqs_slice = freqs.as_slice().unwrap();
     let mut frames = vec![0.0; n_frames];
 
@@ -588,6 +600,7 @@ pub fn hpcp_and_dissonance(
     let mut hpcp_result = Array2::<Float>::zeros((12, n_frames));
     let mut frames = vec![0.0; n_frames];
 
+    let freqs = freqs.as_standard_layout();
     let freqs_slice = freqs.as_slice().unwrap();
 
     let harmonic_weights: Vec<Float> = (0..n_harmonics).map(|h| 1.0 / (h as Float + 1.0)).collect();

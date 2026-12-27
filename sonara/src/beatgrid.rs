@@ -298,12 +298,16 @@ const STEADY_GRID_MIN_AGREEMENT: f64 = 0.5;
 /// gap in the numbers instead. Every quarter of the track has to hold the grid:
 /// with a live tempo, or one that changes part of the way through, the beats are
 /// numbered in order, and so are beats on another tempo level than the grid. The
-/// beats of a track at a constant integer tempo already lie on one grid.
+/// beats of a track at a constant integer tempo already lie on one grid. Beats that
+/// do not ascend are numbered in order too.
 pub fn beat_numbers(beats: &[usize], frames_per_beat: f64) -> Vec<usize> {
     let in_order = || (0..beats.len()).collect();
     let [first, .., last] = beats else {
         return in_order();
     };
+    if !beats.is_sorted() {
+        return in_order();
+    }
     let mean_interval = (last - first) as f64 / (beats.len() - 1) as f64 / frames_per_beat;
     if !(0.5..1.5).contains(&mean_interval) {
         return in_order();
@@ -921,5 +925,7 @@ mod tests {
         }
         assert!(beat_numbers(&[], 20.0).is_empty());
         assert_eq!(beat_numbers(&[3], 20.0), [0]);
+        // two beats swapped
+        assert_eq!(beat_numbers(&[0, 20, 60, 40, 80, 100], 20.0), in_order(6));
     }
 }

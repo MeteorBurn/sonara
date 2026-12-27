@@ -245,6 +245,17 @@ pub fn stft_power(
     Ok(spec)
 }
 
+/// An STFT matrix has at least the rows of 0 Hz and of half the sample rate, and one frame.
+fn check_stft_shape(param: &'static str, d: ArrayView2<ComplexFloat>) -> Result<()> {
+    if d.nrows() < 2 || d.ncols() == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param,
+            reason: format!("need 2 rows and 1 frame or more, got shape {:?}", d.dim()),
+        });
+    }
+    Ok(())
+}
+
 /// Inverse Short-time Fourier Transform.
 ///
 /// Reconstructs a time-domain signal from an STFT matrix.
@@ -264,12 +275,19 @@ pub fn istft(
     center: bool,
     length: Option<usize>,
 ) -> Result<AudioBuffer> {
+    check_stft_shape("stft_matrix", stft_matrix)?;
     let n_bins = stft_matrix.nrows();
     let n_frames = stft_matrix.ncols();
     let n_fft = 2 * (n_bins - 1);
 
     let win_length = win_length.unwrap_or(n_fft);
     let hop_length = hop_length.unwrap_or(win_length / 4);
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
 
     // Get window
     let ifft_window = windows::get_window(window, win_length, true)?;
@@ -473,6 +491,13 @@ pub fn phase_vocoder(
     rate: Float,
     hop_length: Option<usize>,
 ) -> Result<Array2<ComplexFloat>> {
+    check_stft_shape("d", d)?;
+    if !(rate > 0.0 && rate.is_finite()) {
+        return Err(SonaraError::InvalidParameter {
+            param: "rate",
+            reason: format!("must be a number > 0, got {rate}"),
+        });
+    }
     let n_bins = d.nrows();
     let n_fft = 2 * (n_bins - 1);
     let hop = hop_length.unwrap_or(n_fft / 4);
@@ -495,7 +520,7 @@ pub fn phase_vocoder(
         let frame_idx = time_pos.floor() as usize;
         let frac = time_pos - frame_idx as Float;
 
-        if frame_idx + 1 < n_frames {
+        if frame_idx < n_frames - 1 {
             // Interpolate magnitude
             for i in 0..n_bins {
                 let mag0 = d[(i, frame_idx)].norm();

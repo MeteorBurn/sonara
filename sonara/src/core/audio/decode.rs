@@ -24,7 +24,7 @@ use crate::types::Float;
 /// - `mono`: Convert to mono if true. False is an error for a file with more
 ///   than one channel: multi-channel output is not supported.
 /// - `offset`: Start reading after this many seconds.
-/// - `duration`: Only read this many seconds (0 = all).
+/// - `duration`: Only read this many seconds, at most to the end of the file (0 = all).
 pub fn load(
     path: &Path,
     sr: u32,
@@ -51,6 +51,14 @@ pub fn load_with_tags(
     duration: Float,
     want_tags: bool,
 ) -> Result<(Array1<Float>, u32, Option<TrackTags>)> {
+    for (param, seconds) in [("offset", offset), ("duration", duration)] {
+        if seconds.is_nan() || seconds < 0.0 {
+            return Err(SonaraError::InvalidParameter {
+                param,
+                reason: format!("must be 0 or more seconds, got {seconds}"),
+            });
+        }
+    }
     let (mut samples, native_sr, n_channels, tags) = decode_interleaved(path, want_tags)?;
     // Multi-channel output is not implemented: refuse it rather than return
     // one channel as if it were the whole file.
@@ -70,7 +78,7 @@ pub fn load_with_tags(
 
     let end_sample = if duration > 0.0 {
         let dur_samples = (duration * native_sr as Float) as usize;
-        (offset_samples + dur_samples).min(total_samples)
+        offset_samples.saturating_add(dur_samples).min(total_samples)
     } else {
         total_samples
     };

@@ -351,6 +351,15 @@ All notable changes to sonara are documented in this file.
   padded with zeros instead.
 - `get_duration` and `get_samplerate` read every WAV file that `load` reads.
 - `note_to_midi` reads `♯` and `♭`.
+- **Wrong arguments of toolbox functions are ordinary errors.** `load`, `pyin`,
+  `phase_vocoder`, `istft`, `cqt`, `vqt`, `icqt`, `hpcp`, `dissonance`,
+  `chords_from_beats`, `chords_from_frames` and `stream_with_resample` raise
+  `ValueError` where they ended in a `PanicException`, never returned, or gave a
+  result without a meaning. `pyin`, and with it `melody_separate`, refuses an
+  `fmax` above half the sample rate, `load` a negative `offset` or `duration`.
+- `load` reads to the end of the file for an `offset` with an infinite or very
+  large `duration`. `interval_to_fjs`, `hz_to_fjs` and `pythagorean_intervals`
+  always return.
 
 ## [0.3.7-bpm-precision-20261005] - 2026-10-05
 

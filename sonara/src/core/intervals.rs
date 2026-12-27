@@ -35,26 +35,22 @@ pub fn interval_frequencies(
 ///
 /// Returns ratios for one octave, built from the circle of fifths.
 pub fn pythagorean_intervals(bins_per_octave: usize) -> Array1<Float> {
-    let mut intervals: Vec<Float> = Vec::with_capacity(bins_per_octave);
-
-    for i in 0..bins_per_octave {
-        // Position on circle of fifths
-        let fifths = if i <= bins_per_octave / 2 {
-            i as i32
-        } else {
-            i as i32 - bins_per_octave as i32
-        };
-
-        // Ratio: (3/2)^fifths, folded to [1, 2)
-        let mut ratio = (3.0 / 2.0_f32).powi(fifths);
-        while ratio >= 2.0 {
-            ratio /= 2.0;
-        }
-        while ratio < 1.0 {
-            ratio *= 2.0;
-        }
-        intervals.push(ratio);
-    }
+    // One fifth up or down at a time, folded to [1, 2) after each step: a far
+    // power of 3/2 would leave the range of the number type.
+    let up = |ratio: &f64| {
+        let next = ratio * 1.5;
+        Some(if next >= 2.0 { next / 2.0 } else { next })
+    };
+    let down = |ratio: &f64| {
+        let next = ratio / 1.5;
+        Some(if next < 1.0 { next * 2.0 } else { next })
+    };
+    let n_down = bins_per_octave.saturating_sub(1) / 2;
+    let mut intervals: Vec<Float> = std::iter::successors(Some(1.0), up)
+        .take(bins_per_octave - n_down)
+        .chain(std::iter::successors(Some(1.0), down).skip(1).take(n_down))
+        .map(|ratio| ratio as Float)
+        .collect();
 
     // Sort by ratio
     intervals.sort_by(|a, b| a.partial_cmp(b).unwrap());

@@ -493,10 +493,10 @@ pub fn note_to_svara_c(note: &str, sa: &str, abbr: bool) -> crate::Result<String
 
 /// Convert Hz to FJS (Functional Just System) notation.
 pub fn hz_to_fjs(freq: Float, ref_freq: Float) -> String {
-    if freq <= 0.0 || ref_freq <= 0.0 {
+    let ratio = freq / ref_freq;
+    if freq <= 0.0 || !(ratio > 0.0 && ratio.is_finite()) {
         return String::new();
     }
-    let ratio = freq / ref_freq;
     // Fold to [1, 2)
     let mut r = ratio;
     while r >= 2.0 {

@@ -8,6 +8,17 @@ use super::decode::load;
 use crate::error::{Result, SonaraError};
 use crate::types::{AudioBuffer, Float};
 
+/// Samples from the start of one block to the start of the next.
+fn block_step(block_length: usize, hop_length: usize) -> Result<usize> {
+    match block_length.saturating_mul(hop_length) {
+        0 => Err(SonaraError::InvalidParameter {
+            param: if hop_length == 0 { "hop_length" } else { "block_length" },
+            reason: "must be > 0".into(),
+        }),
+        step => Ok(step),
+    }
+}
+
 /// Stream audio from a file in fixed-length blocks.
 ///
 /// Returns a Vec of audio blocks. Each block is an AudioBuffer of `block_length` samples.
@@ -21,15 +32,7 @@ pub fn stream(
     mono: bool,
 ) -> Result<Vec<AudioBuffer>> {
     let (y, _) = load(path, sr, mono, 0.0, 0.0)?;
-    let step = block_length * hop_length;
-    let mut blocks = Vec::new();
-    let mut pos = 0;
-    while pos < y.len() {
-        let end = (pos + step + frame_length).min(y.len());
-        blocks.push(y.slice(ndarray::s![pos..end]).to_owned());
-        pos += step;
-    }
-    Ok(blocks)
+    stream_from_signal(y.view(), block_length, frame_length, hop_length)
 }
 
 /// Stateful stream resampler for chunk-by-chunk processing.
@@ -160,6 +163,8 @@ pub fn stream_with_resample(
     target_sr: u32,
     mono: bool,
 ) -> Result<Vec<AudioBuffer>> {
+    let step = block_step(block_length, hop_length)?;
+
     // Load at native rate (sr=0 means preserve native)
     let (y_native, native_sr) = load(path, 0, mono, 0.0, 0.0)?;
 
@@ -170,7 +175,6 @@ pub fn stream_with_resample(
 
     // Create stateful resampler
     let mut resampler = StreamResampler::new(native_sr, target_sr, 1024)?;
-    let step = block_length * hop_length;
 
     // Resample in chunks of `step` samples (native rate)
     let native_step = (step as f64 * native_sr as f64 / target_sr as f64).ceil() as usize;
@@ -178,7 +182,7 @@ pub fn stream_with_resample(
     let mut pos = 0;
 
     while pos < y_native.len() {
-        let end = (pos + native_step).min(y_native.len());
+        let end = pos.saturating_add(native_step).min(y_native.len());
         let chunk = &y_native.as_slice().unwrap()[pos..end];
         let out = resampler.process_chunk(chunk)?;
         resampled.extend_from_slice(&out);
@@ -200,13 +204,28 @@ fn stream_from_signal(
     frame_length: usize,
     hop_length: usize,
 ) -> Result<Vec<AudioBuffer>> {
-    let step = block_length * hop_length;
+    let step = block_step(block_length, hop_length)?;
     let mut blocks = Vec::new();
     let mut pos = 0;
     while pos < y.len() {
-        let end = (pos + step + frame_length).min(y.len());
+        let end = pos.saturating_add(step).saturating_add(frame_length).min(y.len());
         blocks.push(y.slice(ndarray::s![pos..end]).to_owned());
-        pos += step;
+        pos = pos.saturating_add(step);
     }
     Ok(blocks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_of_zero_is_an_error() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/tagged.flac");
+        for (block, hop) in [(0, 512), (256, 0)] {
+            assert!(stream(&path, block, 2048, hop, 22050, true).is_err());
+            assert!(stream_with_resample(&path, block, 2048, hop, 8000, true).is_err());
+        }
+        assert_eq!(stream(&path, usize::MAX, 2048, 512, 22050, true).unwrap().len(), 1);
+    }
 }

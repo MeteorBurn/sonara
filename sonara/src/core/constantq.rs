@@ -74,12 +74,7 @@ pub fn vqt(
     let sr_f = sr as Float;
     let fmin = fmin.unwrap_or(32.7032); // C1
 
-    if n_bins == 0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "n_bins",
-            reason: "must be > 0".into(),
-        });
-    }
+    check_rows(n_bins, fmin, bins_per_octave)?;
 
     // Generate target frequencies
     let freqs = convert::cqt_frequencies(n_bins, fmin, bins_per_octave);
@@ -232,8 +227,15 @@ pub fn icqt(
 ) -> Result<AudioBuffer> {
     let n_bins = cq.nrows();
     let n_frames = cq.ncols();
+    if cq.is_empty() {
+        return Err(SonaraError::InvalidParameter {
+            param: "cq",
+            reason: format!("must not be empty, got shape {:?}", cq.dim()),
+        });
+    }
     let fmin = fmin.unwrap_or(32.7032);
     let sr_f = sr as Float;
+    check_rows(n_bins, fmin, bins_per_octave)?;
 
     let freqs = convert::cqt_frequencies(n_bins, fmin, bins_per_octave);
 
@@ -404,6 +406,20 @@ fn cqt_response(
     }
 
     Ok(output)
+}
+
+/// Refuse rows that have no frequencies: without a first one, or without a step between them.
+fn check_rows(n_bins: usize, fmin: Float, bins_per_octave: usize) -> Result<()> {
+    let (param, reason) = if n_bins == 0 {
+        ("n_bins", "must be > 0".into())
+    } else if bins_per_octave == 0 {
+        ("bins_per_octave", "must be > 0".into())
+    } else if !fmin.is_finite() || fmin <= 0.0 {
+        ("fmin", format!("must be a frequency > 0, got {fmin}"))
+    } else {
+        return Ok(());
+    };
+    Err(SonaraError::InvalidParameter { param, reason })
 }
 
 /// Build a CQ filterbank in the frequency domain.

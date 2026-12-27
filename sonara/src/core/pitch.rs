@@ -119,6 +119,16 @@ pub fn pyin(
     let hop = hop_length.unwrap_or(frame_length / 4);
     let sr_f = sr as Float;
 
+    // Above half the sample rate there is no pitch to find.
+    if !(0.0 < fmin && fmin < fmax && fmax <= sr_f / 2.0 && (fmax / fmin).is_finite()) {
+        return Err(SonaraError::InvalidParameter {
+            param: "fmin, fmax",
+            reason: format!(
+                "need 0 < fmin < fmax <= sr / 2, got fmin={fmin}, fmax={fmax}, sr={sr}"
+            ),
+        });
+    }
+
     // pYIN parameters
     let n_thresholds: usize = 100;
     let beta_a: Float = 2.0;

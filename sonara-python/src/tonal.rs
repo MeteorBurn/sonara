@@ -1,9 +1,39 @@
 use crate::array::{ArrayIn1, ArrayIn2};
+use numpy::ndarray::{ArrayView1, ArrayView2};
 use numpy::PyArray2;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use sonara::tonal as rs;
 use sonara::types::Float;
+
+/// The core reads one frequency per row and takes roots of the power, so both are checked here.
+fn check_power(power_spec: ArrayView2<Float>, freqs: ArrayView1<Float>) -> PyResult<()> {
+    if freqs.len() != power_spec.nrows() {
+        return Err(PyValueError::new_err(format!(
+            "freqs has {} values, power_spec has {} rows; one frequency per row is needed",
+            freqs.len(),
+            power_spec.nrows()
+        )));
+    }
+    if power_spec.iter().any(|&p| !(p >= 0.0 && p.is_finite())) {
+        return Err(PyValueError::new_err(
+            "power_spec must hold power, finite and not negative; decibels are not power",
+        ));
+    }
+    Ok(())
+}
+
+/// A chord is read from twelve pitch classes.
+fn check_pitch_classes(hpcp: ArrayView2<Float>) -> PyResult<()> {
+    if hpcp.nrows() != 12 {
+        return Err(PyValueError::new_err(format!(
+            "hpcp must have 12 rows, one per pitch class, got {}",
+            hpcp.nrows()
+        )));
+    }
+    Ok(())
+}
 
 #[pyfunction]
 #[pyo3(name = "hpcp", signature = (power_spec, freqs, *, n_harmonics=4, min_freq=40.0, max_freq=5000.0, peak_threshold=0.0, max_peaks=50))]
@@ -17,6 +47,7 @@ pub fn py_hpcp<'py>(
     peak_threshold: Float,
     max_peaks: usize,
 ) -> PyResult<Bound<'py, PyArray2<Float>>> {
+    check_power(power_spec.as_array(), freqs.as_array())?;
     let result = rs::hpcp(
         power_spec.as_array(),
         freqs.as_array(),
@@ -36,6 +67,7 @@ pub fn py_chords_from_beats<'py>(
     hpcp: ArrayIn2<'py, Float>,
     beats: Vec<usize>,
 ) -> PyResult<Vec<String>> {
+    check_pitch_classes(hpcp.as_array())?;
     Ok(rs::chords_from_beats(hpcp.as_array(), &beats))
 }
 
@@ -46,6 +78,7 @@ pub fn py_chords_from_frames<'py>(
     hpcp: ArrayIn2<'py, Float>,
     segment_frames: usize,
 ) -> PyResult<Vec<String>> {
+    check_pitch_classes(hpcp.as_array())?;
     Ok(rs::chords_from_frames(hpcp.as_array(), segment_frames))
 }
 
@@ -73,6 +106,7 @@ pub fn py_dissonance<'py>(
     peak_threshold: Float,
     max_peaks: usize,
 ) -> PyResult<Float> {
+    check_power(power_spec.as_array(), freqs.as_array())?;
     Ok(rs::dissonance(
         power_spec.as_array(),
         freqs.as_array(),
@@ -89,7 +123,7 @@ pub fn py_dissonance_from_peaks<'py>(
     peaks_mag: Vec<Float>,
 ) -> PyResult<Float> {
     if peaks_freq.len() != peaks_mag.len() {
-        return Err(pyo3::exceptions::PyValueError::new_err(
+        return Err(PyValueError::new_err(
             "peaks_freq and peaks_mag must have the same length",
         ));
     }
