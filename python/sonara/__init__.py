@@ -62,7 +62,7 @@ def analyze_file(path, *, sr=22050, mode="compact", features=None, bpm_min=None,
     features are computed by ``mode="full"`` or by naming them in ``features``;
     ``compact`` and ``playlist`` leave them out: ``beatgrid``, ``hpss``,
     ``structure``, ``bar_levels``, ``embedding``,
-    ``aggression``, ``fingerprint``, ``loudness``, ``native_dynamics``,
+    ``psychoacoustics``, ``fingerprint``, ``loudness``, ``native_dynamics``,
     ``amplitude_envelope``, ``stereo_field``, ``silence``, ``key_candidates``,
     and the file-only ``tags``.
 

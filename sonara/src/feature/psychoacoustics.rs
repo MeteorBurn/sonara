@@ -1,6 +1,6 @@
-//! The aggression components, harshness and tension: the sharpness (`feature/sharpness.rs`)
-//! and the roughness (`feature/roughness.rs`) of the input's own mono mix, measured once per
-//! input from `measure_channels` (`analyze/input.rs`), whatever the analysis rate.
+//! The psychoacoustic measures: the sharpness (`feature/sharpness.rs`) and the roughness
+//! (`feature/roughness.rs`) of the input's own mono mix, measured once per input from
+//! `measure_channels` (`analyze/input.rs`), whatever the analysis rate.
 
 use ndarray::ArrayView1;
 
@@ -15,10 +15,10 @@ use crate::types::Float;
 /// single track it is an assumption.
 const LISTENING_LEVEL_DB: f64 = 73.0;
 
-/// Harshness and tension: the sharpness in acum and the roughness in asper of the mono mix of
-/// an input at `sr`, played at [`LISTENING_LEVEL_DB`]; `lufs` is the integrated loudness of
-/// `mono`. Both are 0 without one: silence, or less than one 400 ms gating block.
-pub(crate) fn aggression_sharpness_roughness(
+/// The sharpness in acum and the roughness in asper of the mono mix of an input at `sr`,
+/// played at [`LISTENING_LEVEL_DB`]; `lufs` is the integrated loudness of `mono`. Both
+/// are 0 without one: silence, or less than one 400 ms gating block.
+pub(crate) fn sharpness_roughness(
     mono: ArrayView1<Float>,
     lufs: Option<Float>,
     sr: u32,
@@ -42,7 +42,7 @@ mod tests {
     use crate::analyze::test_support::feature_config;
     use crate::native_dynamics::mono_lufs;
 
-    fn aggression_fixture(sample_rate: u32) -> Array1<Float> {
+    fn psychoacoustics_fixture(sample_rate: u32) -> Array1<Float> {
         let duration = 10 * sample_rate as usize;
         Array1::from_iter((0..duration).map(|index| {
             let time = index as Float / sample_rate as Float;
@@ -61,9 +61,9 @@ mod tests {
     fn sharpness_and_roughness_are_sample_rate_robust() {
         let measure = |signal: &Array1<Float>, sample_rate: u32| {
             let lufs = mono_lufs(signal.view(), sample_rate);
-            aggression_sharpness_roughness(signal.view(), lufs, sample_rate).unwrap()
+            sharpness_roughness(signal.view(), lufs, sample_rate).unwrap()
         };
-        let signal = aggression_fixture(22_050);
+        let signal = psychoacoustics_fixture(22_050);
         let (sharpness, roughness) = measure(&signal, 22_050);
         for sample_rate in [32_000, 44_100, 48_000] {
             let resampled = audio::resample(signal.view(), 22_050, sample_rate).unwrap();
@@ -88,7 +88,7 @@ mod tests {
                 amplitude * (2.0 * std::f32::consts::PI * 440.0 * index as Float / 44_100.0).sin()
             });
             let lufs = mono_lufs(tone.view(), 44_100);
-            aggression_sharpness_roughness(tone.view(), lufs, 44_100).unwrap()
+            sharpness_roughness(tone.view(), lufs, 44_100).unwrap()
         };
         assert_eq!(measure(88_200, 0.0), (0.0, 0.0));
         // Below one 400 ms gating block (17 640 samples) the loudness is undefined.
@@ -101,23 +101,23 @@ mod tests {
     }
 
     #[test]
-    fn aggression_changes_no_other_field() {
+    fn psychoacoustics_changes_no_other_field() {
         for sample_rate in [22_050, 48_000] {
-            let signal = aggression_fixture(sample_rate);
+            let signal = psychoacoustics_fixture(sample_rate);
             let analyze = |features: &[&str]| {
                 let config = feature_config(features);
                 crate::analyze::analyze_signal(signal.view(), sample_rate, &config).unwrap()
             };
-            let mut with_aggression = analyze(&["rms", "aggression"]);
-            assert!(with_aggression.aggression_harshness.take().is_some());
-            assert!(with_aggression.aggression_tension.take().is_some());
+            let mut with_psychoacoustics = analyze(&["rms", "psychoacoustics"]);
+            assert!(with_psychoacoustics.sharpness.take().is_some());
+            assert!(with_psychoacoustics.roughness.take().is_some());
             assert_eq!(
-                with_aggression.provenance.requested_features.take().as_deref(),
-                Some(["aggression".to_owned(), "rms".to_owned()].as_slice())
+                with_psychoacoustics.provenance.requested_features.take().as_deref(),
+                Some(["psychoacoustics".to_owned(), "rms".to_owned()].as_slice())
             );
             let mut generic = analyze(&["rms"]);
             generic.provenance.requested_features = None;
-            assert_eq!(with_aggression, generic, "{sample_rate}");
+            assert_eq!(with_psychoacoustics, generic, "{sample_rate}");
         }
     }
 }

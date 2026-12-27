@@ -822,8 +822,8 @@ pub(crate) fn analyze_signal_inner(
         key_camelot,
         // Filled below when the similarity embedding is wanted.
         embedding: None,
-        aggression_harshness: measured.sharpness_roughness.map(|(sharpness, _)| sharpness),
-        aggression_tension: measured.sharpness_roughness.map(|(_, roughness)| roughness),
+        sharpness: measured.sharpness_roughness.map(|(sharpness, _)| sharpness),
+        roughness: measured.sharpness_roughness.map(|(_, roughness)| roughness),
 
         // --- beat grid ---
         grid_offset_sec,

@@ -1,5 +1,5 @@
 //! Roughness in asper: ECMA-418-2:2025 (4th edition), clause 7, free field, without the
-//! optional entropy weighting of 7.1.6. Fills `aggression_tension`.
+//! optional entropy weighting of 7.1.6. Fills `roughness`.
 //!
 //! The steps are ported from `phonometry` 4.1.0 (MIT, Copyright (c) 2026 Jose Manuel Requena
 //! Plens): `quality/_roughness_ecma.py` and `loudness/ecma.py`. The constants and tables are

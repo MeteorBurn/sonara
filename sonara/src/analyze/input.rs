@@ -13,7 +13,7 @@ use super::pipeline::RHYTHM_CAPTURE;
 use super::pipeline::{analyze_signal_inner, FRAME_CHUNK};
 use crate::core::audio;
 use crate::error::{Result, SonaraError};
-use crate::feature::aggression::aggression_sharpness_roughness;
+use crate::feature::psychoacoustics::sharpness_roughness;
 use crate::feature::stereo_field::{stereo_field, StereoField};
 use crate::feature::zero_crossing::validated_zero_crossing_rate;
 use crate::types::Float;
@@ -45,10 +45,10 @@ pub(crate) struct ChannelMeasures {
     pub(crate) loudness: crate::native_dynamics::Ebur128,
     pub(crate) dynamics: Option<crate::native_dynamics::NativeDynamics>,
     pub(crate) stereo: Option<StereoField>,
-    /// Integrated loudness of the mono mix, for `structure` and `aggression`; `None` when
+    /// Integrated loudness of the mono mix, for `structure` and `psychoacoustics`; `None` when
     /// unwanted, silent or shorter than one 400 ms block.
     pub(crate) mono_lufs: Option<Float>,
-    /// The aggression's harshness (acum) and tension (asper).
+    /// The sharpness (acum) and the roughness (asper).
     pub(crate) sharpness_roughness: Option<(Float, Float)>,
     /// The beat grid of a [`GridMode`](super::config::GridMode) other than SONARA's own.
     pub(crate) grid: Option<crate::rekordbox::Grid>,
@@ -102,14 +102,14 @@ pub(crate) fn measure_channels(
                                 .then(|| stereo_field(channels, sr))
                         },
                         || {
-                            let wants_aggression = config.wants("aggression");
-                            if !wants_aggression && !config.wants("structure") {
+                            let wants_psychoacoustics = config.wants("psychoacoustics");
+                            if !wants_psychoacoustics && !config.wants("structure") {
                                 return Ok((None, None, None));
                             }
                             let mono = audio::to_mono(channels);
                             let lufs = crate::native_dynamics::mono_lufs(mono.view(), sr);
-                            wants_aggression
-                                .then(|| aggression_sharpness_roughness(mono.view(), lufs, sr))
+                            wants_psychoacoustics
+                                .then(|| sharpness_roughness(mono.view(), lufs, sr))
                                 .transpose()
                                 .map(|pair| (lufs, pair, Some(mono)))
                         },
@@ -173,7 +173,7 @@ fn analyze_file_unguarded(path: &Path, sr: u32, config: &AnalysisConfig) -> Resu
 /// at the rate `channels_sr`, `sr` is the analysis rate (0 = `channels_sr`).
 ///
 /// The one path every input takes. Loudness, dynamics, the stereo field and the
-/// aggression's harshness and tension are measured on the channels at
+/// sharpness and the roughness are measured on the channels at
 /// `channels_sr`; the channels are then mixed to mono (arithmetic mean) and
 /// resampled to the analysis rate for everything else. A single channel at the
 /// analysis rate is analyzed without a copy.
@@ -406,11 +406,11 @@ mod tests {
     }
 
     #[test]
-    fn test_aggression_ignores_the_bpm_range_fold() {
-        // A folding range moves the tempo and the beats, never the aggression.
+    fn test_psychoacoustics_ignores_the_bpm_range_fold() {
+        // A folding range moves the tempo and the beats, never the psychoacoustics.
         let (y, sr) = audio::load(&fixture("corrupt.mp3"), 22050, true, 0.0, 0.0).unwrap();
-        let free = analyze_signal(y.view(), sr, &feature_config(&["aggression"])).unwrap();
-        let mut folding = feature_config(&["aggression"]);
+        let free = analyze_signal(y.view(), sr, &feature_config(&["psychoacoustics"])).unwrap();
+        let mut folding = feature_config(&["psychoacoustics"]);
         folding.bpm_min = Some(60.0);
         folding.bpm_max = Some(119.0);
         let folded = analyze_signal(y.view(), sr, &folding).unwrap();
@@ -420,24 +420,24 @@ mod tests {
             folded.beats != free.beats,
             "the folded tempo must retrack the beats"
         );
-        assert_eq!(folded.aggression_harshness, free.aggression_harshness);
-        assert_eq!(folded.aggression_tension, free.aggression_tension);
+        assert_eq!(folded.sharpness, free.sharpness);
+        assert_eq!(folded.roughness, free.roughness);
     }
 
     #[test]
-    fn test_aggression_without_dependency_leakage() {
+    fn test_psychoacoustics_without_dependency_leakage() {
         let y = sine(440.0, 22050, 2.0);
-        let aggression_only = AnalysisConfig {
-            features: Some(HashSet::from(["aggression".to_owned()])),
+        let psychoacoustics_only = AnalysisConfig {
+            features: Some(HashSet::from(["psychoacoustics".to_owned()])),
             ..Default::default()
         };
-        assert!(!aggression_only.needs_extended());
-        let result = analyze_signal(y.view(), 22050, &aggression_only).unwrap();
+        assert!(!psychoacoustics_only.needs_extended());
+        let result = analyze_signal(y.view(), 22050, &psychoacoustics_only).unwrap();
         let components = [
-            result.aggression_harshness,
-            result.aggression_tension,
+            result.sharpness,
+            result.roughness,
         ]
-        .map(|value| value.expect("aggression requested"));
+        .map(|value| value.expect("psychoacoustics requested"));
         let [sharpness, roughness] = components;
         // Acum and asper have no upper limit.
         assert!(sharpness > 0.0 && sharpness.is_finite());
@@ -453,7 +453,7 @@ mod tests {
 
         let with_embedding = AnalysisConfig {
             features: Some(HashSet::from([
-                "aggression".to_owned(),
+                "psychoacoustics".to_owned(),
                 "embedding".to_owned(),
             ])),
             ..Default::default()
@@ -462,10 +462,10 @@ mod tests {
         assert_eq!(
             components.map(Float::to_bits),
             [
-                both.aggression_harshness,
-                both.aggression_tension,
+                both.sharpness,
+                both.roughness,
             ]
-            .map(|value| value.expect("aggression requested").to_bits())
+            .map(|value| value.expect("psychoacoustics requested").to_bits())
         );
         assert_eq!(
             both.embedding_version,
@@ -815,7 +815,7 @@ mod tests {
     #[test]
     fn test_native_dynamics_leave_other_fields_bit_identical() {
         let wav = write_native_dynamics_wav("identical", Some(-6.0), 3);
-        let bases = [vec!["rms"], vec!["rms", "tags"], vec!["rms", "aggression"]];
+        let bases = [vec!["rms"], vec!["rms", "tags"], vec!["rms", "psychoacoustics"]];
         for path in [wav.clone(), fixture("tagged.flac")] {
             for base in &bases {
                 // 0 = native rate; 22050 and 16000 resample.

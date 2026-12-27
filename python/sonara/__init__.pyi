@@ -611,9 +611,9 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #   "trailing_silence_sec": float  # seconds of trailing silence (>= 0, <= duration)
 # --- key candidates --- features=["key_candidates"]
 #   "key_candidates": List[Tuple[str, str, float]]  # top-3 (key, camelot, score); [0] == "key"
-# --- aggression --- features=["aggression"]
-#   "aggression_harshness": float    # sharpness in acum (DIN 45692), no upper limit
-#   "aggression_tension": float      # roughness in asper (ECMA-418-2), no upper limit
+# --- psychoacoustics --- features=["psychoacoustics"]
+#   "sharpness": float     # sharpness in acum (DIN 45692), no upper limit
+#   "roughness": float     # roughness in asper (ECMA-418-2), no upper limit
 # --- tags --- features=["tags"]  (analyze_file / analyze_batch only)
 #   "tags": Dict  # container/stream metadata read from the file; each key present
 #                 # only when that tag exists. Keys: "title", "artist", "album",

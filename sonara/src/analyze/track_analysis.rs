@@ -491,16 +491,16 @@ pub struct TrackAnalysis {
     /// Opt-in via `features=["embedding"]` or Full mode.
     pub embedding: Option<Vec<Float>>,
 
-    // -- Aggression components: opt-in via `features=["aggression"]` or Full mode; both
+    // -- Psychoacoustic measures: opt-in via `features=["psychoacoustics"]` or Full mode; both
     //    populate together --
     /// Sharpness in acum (DIN 45692, stationary method) of the mono mix, played at 73 dB
     /// SPL whatever its own loudness. 1 acum is a narrow noise at 1 kHz; higher is sharper, with no
     /// upper limit. 0 for silence and for less than 400 ms.
-    pub aggression_harshness: Option<Float>,
+    pub sharpness: Option<Float>,
     /// Roughness in asper (ECMA-418-2:2025, clause 7) of the mono mix at the same level.
     /// 1 asper is a 1 kHz tone at 60 dB modulated at 70 Hz; no upper limit. 0 for silence
     /// and for less than 400 ms.
-    pub aggression_tension: Option<Float>,
+    pub roughness: Option<Float>,
 
     // --- beat grid ---
     // Opt-in (Full mode or features=["beatgrid"]); `None` in the compact

@@ -1,4 +1,4 @@
-"""Public API checks for Sonara's aggression components."""
+"""Public API checks for Sonara's psychoacoustic measures."""
 
 from pathlib import Path
 import sys
@@ -14,12 +14,12 @@ import sonara
 
 
 REFERENCE_RATE = 22_050
-COMPONENT_KEYS = ("aggression_harshness", "aggression_tension")
+VALUE_KEYS = ("sharpness", "roughness")
 
-# Relative and absolute tolerance between routes. Harshness (acum): DIN 45692, clause 6.
-# Tension (asper): the acceptance limit against the reference implementation.
+# Relative and absolute tolerance between routes. Sharpness (acum): DIN 45692, clause 6.
+# Roughness (asper): the acceptance limit against the reference implementation.
 TOLERANCE = {
-    "aggression_harshness": (0.05, 0.05), "aggression_tension": (0.05, 0.01),
+    "sharpness": (0.05, 0.05), "roughness": (0.05, 0.01),
 }
 
 passed = 0
@@ -32,17 +32,14 @@ def test(name, fn):
     print(f"  PASS  {name}")
 
 
-def components_only():
+def values_only():
     sr = REFERENCE_RATE
     time = np.arange(sr, dtype=np.float32) / sr
     signal = (0.3 * np.sin(2 * np.pi * 220 * time) + 0.2 * np.sin(2 * np.pi * 660 * time)).astype(np.float32)
-    fused = sonara.analyze_signal(signal, sr=sr, features=["aggression"])
+    fused = sonara.analyze_signal(signal, sr=sr, features=["psychoacoustics"])
     # Acum and asper have no upper limit.
-    for key in COMPONENT_KEYS:
+    for key in VALUE_KEYS:
         assert 0.0 <= fused[key] < float("inf"), key
-    assert "aggression_score" not in fused
-    assert "aggression_confidence" not in fused
-    assert "aggression_model_id" not in fused["provenance"]
     assert "embedding" not in fused and "embedding_version" not in fused
     for dependency in (
         "mfcc_mean", "chroma_mean", "spectral_contrast_mean",
@@ -77,11 +74,11 @@ def _upsample(signal, source_rate, target_rate):
 
 def cross_rate_routes():
     fixture = _fixture()
-    reference = sonara.analyze_signal(fixture, sr=REFERENCE_RATE, features=["aggression"])
+    reference = sonara.analyze_signal(fixture, sr=REFERENCE_RATE, features=["psychoacoustics"])
     for sr in (32_000, 44_100, 48_000):
         signal = _upsample(fixture, REFERENCE_RATE, sr)
-        fused = sonara.analyze_signal(signal, sr=sr, features=["aggression"])
-        for key in COMPONENT_KEYS:
+        fused = sonara.analyze_signal(signal, sr=sr, features=["psychoacoustics"])
+        for key in VALUE_KEYS:
             relative, absolute = TOLERANCE[key]
             limit = max(relative * reference[key], absolute)
             assert abs(fused[key] - reference[key]) <= limit, (sr, key, fused[key], reference[key])
@@ -90,10 +87,10 @@ def cross_rate_routes():
     sr = 48_000
     signal = _upsample(fixture, REFERENCE_RATE, sr)
     generic = sonara.analyze_signal(signal, sr=sr, features=["rms"])
-    fused = sonara.analyze_signal(signal, sr=sr, features=["rms", "aggression"])
+    fused = sonara.analyze_signal(signal, sr=sr, features=["rms", "psychoacoustics"])
     for key in ("bpm", "beats", "rms_mean", "spectral_centroid_mean"):
         assert fused[key] == generic[key], key
-    assert fused["provenance"]["requested_features"] == ["aggression", "rms"]
+    assert fused["provenance"]["requested_features"] == ["psychoacoustics", "rms"]
 
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "fixture-48k.wav"
@@ -103,17 +100,17 @@ def cross_rate_routes():
             output.setframerate(sr)
             output.writeframes((np.clip(signal, -1, 1) * 32767).astype("<i2").tobytes())
         file_reference = sonara.analyze_file(
-            str(path), sr=REFERENCE_RATE, features=["aggression"]
+            str(path), sr=REFERENCE_RATE, features=["psychoacoustics"]
         )
         for requested_rate in (0, 32_000, 44_100, 48_000):
             file_result = sonara.analyze_file(
-                str(path), sr=requested_rate, features=["aggression"]
+                str(path), sr=requested_rate, features=["psychoacoustics"]
             )
-            for key in COMPONENT_KEYS:
+            for key in VALUE_KEYS:
                 assert file_result[key] == file_reference[key], (requested_rate, key)
 
 
-test("two components, no score, no dependency leakage", components_only)
+test("two values, no dependency leakage", values_only)
 test("cross-rate signal and file routes", cross_rate_routes)
 
-print(f"\n{passed} aggression API checks passed")
+print(f"\n{passed} psychoacoustics API checks passed")

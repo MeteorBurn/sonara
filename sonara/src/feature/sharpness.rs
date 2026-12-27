@@ -1,5 +1,5 @@
 //! Sharpness in acum: DIN 45692:2009, stationary method, over the specific loudness of
-//! ISO 532-1:2017 (Zwicker), free field. Fills `aggression_harshness`.
+//! ISO 532-1:2017 (Zwicker), free field. Fills `sharpness`.
 //!
 //! The steps and the tables are ported from `phonometry` 4.1.0 (MIT, Copyright (c) 2026
 //! Jose Manuel Requena Plens): `quality/sharpness.py`, `loudness/zwicker.py` and

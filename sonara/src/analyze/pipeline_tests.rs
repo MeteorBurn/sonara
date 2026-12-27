@@ -74,9 +74,9 @@ fn beat_grid_follows_the_detected_meter() {
 }
 
 #[test]
-fn another_grid_replaces_the_beats_but_not_the_aggression() {
+fn another_grid_replaces_the_beats_but_not_the_psychoacoustics() {
     let y = four_on_the_floor(22050, 128.0, 16);
-    let features = feature_config(&["beatgrid", "aggression"]);
+    let features = feature_config(&["beatgrid", "psychoacoustics"]);
     let own = analyze_signal(y.view(), 22050, &features).unwrap();
     let config = AnalysisConfig { grid_mode: GridMode::Normal, ..features };
     let r = analyze_signal(y.view(), 22050, &config).unwrap();
@@ -89,9 +89,9 @@ fn another_grid_replaces_the_beats_but_not_the_aggression() {
     let place = |b: &usize| r.beats.binary_search(b).unwrap();
     let bars: Vec<usize> = r.downbeats.as_ref().unwrap().iter().map(place).collect();
     assert!(bars.len() >= 8 && bars.windows(2).all(|pair| pair[1] - pair[0] == 4));
-    assert!(r.aggression_harshness.is_some() && r.aggression_tension.is_some());
-    assert_eq!(r.aggression_harshness, own.aggression_harshness);
-    assert_eq!(r.aggression_tension, own.aggression_tension);
+    assert!(r.sharpness.is_some() && r.roughness.is_some());
+    assert_eq!(r.sharpness, own.sharpness);
+    assert_eq!(r.roughness, own.roughness);
 }
 
 #[test]
@@ -463,14 +463,14 @@ fn test_full_mode_computes_every_feature() {
         .is_none());
 }
 
-// Full turns aggression on without a feature list.
+// Full turns psychoacoustics on without a feature list.
 #[test]
-fn test_full_mode_computes_aggression_at_any_rate() {
+fn test_full_mode_computes_psychoacoustics_at_any_rate() {
     for sr in [SR, 44100] {
         let y = sine(440.0, sr, 15.0);
         let r = analyze_signal(y.view(), sr, &full()).unwrap();
-        assert!(r.aggression_harshness.is_some(), "{sr}");
-        assert!(r.aggression_tension.is_some(), "{sr}");
+        assert!(r.sharpness.is_some(), "{sr}");
+        assert!(r.roughness.is_some(), "{sr}");
         assert!(r.provenance.requested_features.is_none(), "{sr}");
         assert!(r.tempo_curve.is_some(), "full-only kept");
         assert!(r.embedding.is_some(), "opt-in kept");

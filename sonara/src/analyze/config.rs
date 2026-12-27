@@ -110,7 +110,7 @@ pub struct AnalysisConfig {
     /// `structure` (segments, intro/outro),
     /// `bar_levels` (level of three bands and of the percussive sound in every bar),
     /// `embedding` (similarity vector; auto-pulls the features it is built from),
-    /// `aggression` (harshness and tension components),
+    /// `psychoacoustics` (sharpness and roughness),
     /// `fingerprint` (duplicate-detection fingerprint),
     /// `loudness` (true peak, ReplayGain, loudness curve, momentary and
     /// short-term max, LRA), `native_dynamics` (sample peak and crest factors),

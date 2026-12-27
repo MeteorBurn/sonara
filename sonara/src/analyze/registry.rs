@@ -178,7 +178,7 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     feature("bar_levels", true, true, false, C, &[]),
     feature("embedding", true, true, false, E, EMBEDDING_EVIDENCE),
     // Measured on the input's own channels, like `loudness`.
-    feature("aggression", false, true, false, A, &[]),
+    feature("psychoacoustics", false, true, false, A, &[]),
     feature("fingerprint", false, true, false, A, &[]),
     // Measured on the input's own channels and sample rate, before the mono
     // mix: see `measure_channels`.
@@ -361,7 +361,7 @@ mod tests {
             "structure",
             "bar_levels",
             "embedding",
-            "aggression",
+            "psychoacoustics",
             "fingerprint",
             "loudness",
             "native_dynamics",
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!(class_of("onset_density"), DependencyClass::Scalars);
         assert_eq!(class_of("key_candidates"), DependencyClass::Scalars);
         assert_eq!(class_of("embedding"), DependencyClass::Embedding);
-        assert_eq!(class_of("aggression"), DependencyClass::Audio);
+        assert_eq!(class_of("psychoacoustics"), DependencyClass::Audio);
 
         // The routing flags surface the registry's booleans verbatim; pin one
         // representative of each flag so a registry flip cannot pass silently.

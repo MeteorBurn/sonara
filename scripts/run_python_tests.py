@@ -19,7 +19,7 @@ STANDARD_TESTS = (
     "test_structure",
     "test_bar_levels",
     "test_similarity",
-    "test_aggression",
+    "test_psychoacoustics",
     "test_fingerprint",
     "test_loudness",
     "test_native_dynamics",

@@ -115,12 +115,14 @@ All notable changes to sonara are documented in this file.
   or in `beat.rs` and `tonal.rs`. `sonara/src/core/audio.rs` is
   split the same way into `core/audio/`. Every `sonara::analyze::...` and
   `sonara::core::audio::...` path and every output value is unchanged.
-- **`aggression_harshness` and `aggression_tension` follow published standards.**
-  Harshness is the sharpness in acum of DIN 45692 (over the loudness of ISO 532-1)
-  and tension the roughness in asper of ECMA-418-2:2025, both on the mono mix at the
-  input's own rate. They were fixed formulas clamped to `[0, 1]`; they now have
-  no upper limit, and old values are not comparable. The `aggression` feature
-  takes more processor time.
+- **`aggression` becomes `psychoacoustics` and follows published standards.**
+  `aggression_harshness` is now `sharpness`, the sharpness in acum of DIN 45692 (over
+  the loudness of ISO 532-1), and `aggression_tension` is now `roughness`, the
+  roughness in asper of ECMA-418-2:2025, both on the mono mix at the input's own rate.
+  They were fixed formulas clamped to `[0, 1]`; they now have no upper limit, and old
+  values are not comparable. The old feature name in `features=[...]` is an unknown
+  feature name, and code that reads the old keys finds nothing. The feature takes more
+  processor time.
 - **Three free places in `embedding`.** The vector keeps its 48 places and their
   order, but places 37, 46 and 47 (counted from 0), which held danceability, energy
   and valence, are 0.5 for every track and weigh 0 in both similarity profiles, so
@@ -215,9 +217,8 @@ All notable changes to sonara are documented in this file.
   `AGGRESSION_EMBEDDING_VERSION`, `AGGRESSION_MODEL_ID` and
   `LEGACY_AGGRESSION_MODEL_ID`, the Rust module `sonara::aggression`, and the
   `aggression` Cargo feature with its FerricML and SHA-2 dependencies. The
-  feature name `aggression` remains (`full` mode or `features=["aggression"]`)
-  and returns `aggression_harshness` and `aggression_tension`, measured from the
-  signal and now part of every build.
+  feature `psychoacoustics` returns `sharpness` and `roughness`, measured from the
+  signal and part of every build.
 - The vocal-presence model: the `vocalness_model=` keyword of `analyze_file`,
   `analyze_signal`, `analyze_batch` and `augment_analysis` with its `"bundled"`
   shorthand, `provenance["vocalness_model_id"]`, the Python module

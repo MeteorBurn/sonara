@@ -1,4 +1,3 @@
-pub(crate) mod aggression;
 pub(crate) mod bar_levels;
 pub(crate) mod chroma;
 pub(crate) mod contrast;
@@ -8,6 +7,7 @@ pub(crate) mod hpss;
 pub mod inverse;
 pub(crate) mod mel_bands;
 pub(crate) mod mfcc;
+pub(crate) mod psychoacoustics;
 pub mod rhythm;
 pub(crate) mod rhythm_levels;
 pub(crate) mod roughness;

@@ -359,9 +359,9 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
             out.embedding = fresh.embedding.clone();
             out.embedding_version = fresh.embedding_version;
         }
-        "aggression" => {
-            out.aggression_harshness = fresh.aggression_harshness;
-            out.aggression_tension = fresh.aggression_tension;
+        "psychoacoustics" => {
+            out.sharpness = fresh.sharpness;
+            out.roughness = fresh.roughness;
         }
         "fingerprint" => out.fingerprint = fresh.fingerprint.clone(),
         "loudness" => {
@@ -1025,25 +1025,25 @@ mod tests {
     }
 
     #[test]
-    fn test_augment_aggression_through_audio_fallback() {
+    fn test_augment_psychoacoustics_through_audio_fallback() {
         let path = std::env::temp_dir().join(format!(
-            "sonara-augment-aggression-{}.wav",
+            "sonara-augment-psychoacoustics-{}.wav",
             std::process::id()
         ));
         write_augment_wav(&path);
         let record = analyze_file(&path, 22050, &compact()).unwrap();
         assert!(
-            !can_augment(&record, "aggression"),
-            "aggression is Audio-class"
+            !can_augment(&record, "psychoacoustics"),
+            "psychoacoustics is Audio-class"
         );
         // No audio → error naming the feature.
-        let err = augment_analysis(&record, &["aggression"], None, &AnalysisConfig::default())
+        let err = augment_analysis(&record, &["psychoacoustics"], None, &AnalysisConfig::default())
             .unwrap_err();
-        assert!(err.to_string().contains("aggression"), "{err}");
+        assert!(err.to_string().contains("psychoacoustics"), "{err}");
         // With audio, the fallback measures it on the file.
         let aug = augment_analysis(
             &record,
-            &["aggression"],
+            &["psychoacoustics"],
             Some(&path),
             &AnalysisConfig::default(),
         )
@@ -1052,14 +1052,14 @@ mod tests {
             &path,
             22050,
             &AnalysisConfig {
-                features: Some(HashSet::from(["aggression".to_string()])),
+                features: Some(HashSet::from(["psychoacoustics".to_string()])),
                 ..Default::default()
             },
         )
         .unwrap();
-        assert!(direct.aggression_harshness.is_some() && direct.aggression_tension.is_some());
-        assert_eq!(aug.aggression_harshness, direct.aggression_harshness);
-        assert_eq!(aug.aggression_tension, direct.aggression_tension);
+        assert!(direct.sharpness.is_some() && direct.roughness.is_some());
+        assert_eq!(aug.sharpness, direct.sharpness);
+        assert_eq!(aug.roughness, direct.roughness);
         // Cached generic fields stay in the caller-rate domain, untouched.
         assert_eq!(aug.bpm, record.bpm);
         assert_eq!(aug.rms_mean, record.rms_mean);

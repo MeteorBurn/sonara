@@ -64,7 +64,7 @@ PRESET = {
         "tempo_curve",
         # opt-in-only features
         "beatgrid", "structure",
-        "embedding", "aggression", "fingerprint", "loudness", "silence",
+        "embedding", "psychoacoustics", "fingerprint", "loudness", "silence",
         "key_candidates", "tags",
     ],
     # Second pass: `time_signature` is requested apart from the main list.
