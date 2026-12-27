@@ -5,11 +5,10 @@
 5 clippy::excessive_precision sonara/src/core/convert.rs
 8 clippy::excessive_precision sonara/src/core/pitch.rs
 3 clippy::needless_range_loop sonara/src/beat.rs
-2 clippy::needless_range_loop sonara/src/core/pitch.rs
+1 clippy::needless_range_loop sonara/src/core/pitch.rs
 1 clippy::needless_range_loop sonara/src/core/spectrum.rs
 1 clippy::needless_range_loop sonara/src/feature/rhythm.rs
-2 clippy::needless_range_loop sonara/src/fingerprint.rs
-1 clippy::needless_range_loop sonara/src/loudness_ext.rs
+1 clippy::needless_range_loop sonara/src/fingerprint.rs
 1 clippy::needless_range_loop sonara/src/structure.rs
 1 clippy::needless_range_loop sonara/src/tonal.rs
 1 clippy::neg_cmp_op_on_partial_ord sonara/src/feature/rhythm.rs
@@ -18,7 +17,6 @@
 1 clippy::should_implement_trait sonara/src/analyze/registry.rs
 1 clippy::should_implement_trait sonara/src/onset.rs
 1 clippy::should_implement_trait sonara/src/types.rs
-1 clippy::too_many_arguments sonara-python/src/beat.rs
 7 clippy::too_many_arguments sonara-python/src/core/spectrum.rs
 1 clippy::too_many_arguments sonara-python/src/effects.rs
 3 clippy::too_many_arguments sonara-python/src/feature/spectral.rs
