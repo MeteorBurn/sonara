@@ -30,7 +30,7 @@ pub struct TrackTags {
     /// [`original_year`](Self::original_year) for the original release year.
     pub year: Option<u32>,
     /// Original release year, from the original-release-date tags: ID3v2.4
-    /// `TDOR`, ID3v2.3 `TORY`, `TXXX:originalyear`-style frames, or Vorbis
+    /// `TDOR`, ID3v2.3 `TORY`, `TXXX` frames named `originalyear`, or Vorbis
     /// `ORIGINALDATE`/`ORIGINALYEAR` (parsed to its leading 4 digits). `None`
     /// when the file carries no such tag — there is no fallback to `year`.
     ///
@@ -124,7 +124,10 @@ fn merge_tags(t: &mut TrackTags, tags: &[symphonia::core::meta::Tag]) {
                 StandardTag::Artist(value) => set_str(&mut t.artist, value),
                 StandardTag::Album(value) => set_str(&mut t.album, value),
                 StandardTag::Genre(value) => set_str(&mut t.genre, value),
-                StandardTag::RecordingDate(value) | StandardTag::ReleaseDate(value) => {
+                // ID3 `TDAT` (`TDA` in 2.2) is the day and the month (`DDMM`), without a year.
+                StandardTag::RecordingDate(value) | StandardTag::ReleaseDate(value)
+                    if !matches!(tag.raw.key.as_str(), "TDAT" | "TDA") =>
+                {
                     set_year(&mut t.year, value)
                 }
                 StandardTag::RecordingYear(value) | StandardTag::ReleaseYear(value) => {
@@ -148,21 +151,30 @@ fn merge_tags(t: &mut TrackTags, tags: &[symphonia::core::meta::Tag]) {
         }
 
         // Raw-key fallback for original-release-date tags symphonia may not
-        // standardize (e.g. `TXXX:originalyear`, `ORIGINALYEAR`, a legacy `TORY`).
-        if t.original_year.is_none() && is_original_date_key(&tag.raw.key) {
+        // standardize (e.g. a `TXXX` frame named `originalyear`, a legacy `TORY`).
+        if t.original_year.is_none() && is_original_date_key(&tag_name(&tag.raw)) {
             set_year(&mut t.original_year, &tag.raw.value.to_string());
         }
     }
 }
 
-/// True if a raw tag key denotes an original-release-date field that symphonia
-/// may not map to `StandardTagKey::OriginalDate`. Tolerant of an optional
-/// `TXXX:` frame prefix and of case: matches `originalyear`, `originaldate`,
-/// `tory`, and `tdor`.
-fn is_original_date_key(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    let core = lower.strip_prefix("txxx:").unwrap_or(&lower);
-    matches!(core, "originalyear" | "originaldate" | "tory" | "tdor")
+/// The name of a raw tag: its key, or the description of an ID3 `TXXX` (user
+/// text, `TXX` in 2.2) frame, which Symphonia keeps in the first sub-field.
+fn tag_name(raw: &symphonia::core::meta::RawTag) -> String {
+    match raw.sub_fields.as_deref() {
+        Some([description, ..]) if matches!(raw.key.as_str(), "TXXX" | "TXX") => {
+            description.value.to_string()
+        }
+        _ => raw.key.clone(),
+    }
+}
+
+/// True if a tag name denotes an original-release-date field that symphonia
+/// may not map to `StandardTagKey::OriginalDate`: `originalyear`,
+/// `originaldate`, `tory` or `tdor` in any case.
+fn is_original_date_key(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(lower.as_str(), "originalyear" | "originaldate" | "tory" | "tdor")
 }
 
 /// Set `slot` to the parsed leading-4-digit year of the tag value if not
@@ -238,14 +250,11 @@ mod tests {
         assert!(is_original_date_key("ORIGINALDATE"));
         assert!(is_original_date_key("originalyear"));
         assert!(is_original_date_key("OriginalYear"));
-        // TXXX-prefixed user frames, prefix and desc both case-insensitive.
-        assert!(is_original_date_key("TXXX:originalyear"));
-        assert!(is_original_date_key("txxx:ORIGINALDATE"));
         // Non-matches.
         assert!(!is_original_date_key("date"));
         assert!(!is_original_date_key("year"));
         assert!(!is_original_date_key("TYER"));
-        assert!(!is_original_date_key("TXXX:comment"));
+        assert!(!is_original_date_key("comment"));
     }
 
     /// Build a `Tag` with a raw key and no standard tag.
@@ -278,14 +287,54 @@ mod tests {
         assert_eq!(t.original_year, Some(1969));
     }
 
+    /// The years read from an MP3 file whose ID3 tag holds `frames` (id, text): version 2.3,
+    /// or 2.2 when the ids have three letters.
+    fn years_of_mp3(name: &str, frames: &[(&str, &str)]) -> (Option<u32>, Option<u32>) {
+        let v22 = frames[0].0.len() == 3;
+        let mut body = Vec::new();
+        for (id, text) in frames {
+            let size = (text.len() as u32 + 1).to_be_bytes();
+            body.extend_from_slice(id.as_bytes());
+            body.extend_from_slice(if v22 { &size[1..] } else { &size });
+            body.extend_from_slice(if v22 { &[] } else { &[0, 0] }); // flags
+            body.push(0); // ISO-8859-1
+            body.extend_from_slice(text.as_bytes());
+        }
+        let mut bytes = vec![b'I', b'D', b'3', if v22 { 2 } else { 3 }, 0, 0];
+        bytes.extend((0..4).rev().map(|i| ((body.len() >> (7 * i)) & 0x7F) as u8));
+        bytes.extend_from_slice(&body);
+        let audio = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/corrupt.mp3");
+        bytes.extend_from_slice(&std::fs::read(audio).unwrap());
+
+        let dir = std::env::temp_dir().join("sonara_id3_years_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let loaded = crate::core::audio::load_with_tags(&path, 22_050, true, 0.0, 0.0, true);
+        let tags = loaded.unwrap().2.expect("tags requested");
+        (tags.year, tags.original_year)
+    }
+
     #[test]
-    fn test_merge_tags_original_year_raw_key() {
-        // No std_key at all: only a raw TXXX:originalyear frame.
-        let tags = vec![raw_tag("TXXX:originalyear", "1969")];
-        let mut t = TrackTags::default();
-        merge_tags(&mut t, &tags);
-        assert_eq!(t.original_year, Some(1969));
-        assert_eq!(t.year, None);
+    fn test_day_and_month_of_id3_are_not_a_year() {
+        let both = years_of_mp3("tdat-tyer.mp3", &[("TDAT", "1508"), ("TYER", "2003")]);
+        assert_eq!(both, (Some(2003), None));
+        assert_eq!(years_of_mp3("tdat.mp3", &[("TDAT", "1508")]), (None, None));
+        let v22 = years_of_mp3("tda-tye.mp3", &[("TDA", "1508"), ("TYE", "2003")]);
+        assert_eq!(v22, (Some(2003), None));
+    }
+
+    #[test]
+    fn test_original_year_from_txxx_frames() {
+        for (name, id, text) in [
+            ("year.mp3", "TXXX", "originalyear\u{0}1969"),
+            ("date.mp3", "TXXX", "ORIGINALDATE\u{0}1969-08-15"),
+            ("v22.mp3", "TXX", "originalyear\u{0}1969"),
+        ] {
+            assert_eq!(years_of_mp3(name, &[(id, text)]), (None, Some(1969)), "{name}");
+        }
+        let other = years_of_mp3("other.mp3", &[("TXXX", "comment\u{0}1969")]);
+        assert_eq!(other, (None, None));
     }
 
     #[test]

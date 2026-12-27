@@ -294,6 +294,9 @@ All notable changes to sonara are documented in this file.
 - `augment_analysis` raises `RuntimeError` when it fails inside, for example on
   damaged numbers in the stored record. It could raise a `PanicException`,
   which `except Exception` does not catch.
+- MP3 tags: `tags.original_year` is read from `TXXX` frames named
+  `originalyear` or `originaldate`, and the day and month of a `TDAT` frame are
+  no longer taken for `tags.year`.
 - Bad settings fail once, before any file is read: an unknown feature name or
   an invalid tempo range raises one `ValueError`.
 - Single Python calls (`analyze_file`, `analyze_signal`, `augment_analysis`,
