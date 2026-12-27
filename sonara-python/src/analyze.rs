@@ -321,6 +321,49 @@ fn blocker_to_string(blocker: &rs::AugmentBlocker) -> String {
     }
 }
 
+/// Is `key` missing in the dict? `None` counts as missing, as for the reader.
+fn is_absent(cached: &Bound<'_, PyDict>, key: &str) -> PyResult<bool> {
+    Ok(cached.get_item(key)?.is_none_or(|v| v.is_none()))
+}
+
+/// The evidence of `feature` that the dict lacks and the record cannot tell: the
+/// reader fills an absent core field with 0 or an empty list. Absent optional
+/// fields are left out, `blocker` from the core names them.
+fn missing_core_evidence(
+    cached: &Bound<'_, PyDict>,
+    blocker: Option<&rs::AugmentBlocker>,
+    feature: &str,
+) -> PyResult<Vec<&'static str>> {
+    let reported = match blocker {
+        None => &[][..],
+        Some(rs::AugmentBlocker::MissingEvidence(fields)) => fields,
+        Some(_) => return Ok(Vec::new()),
+    };
+    let mut missing = Vec::new();
+    for &field in rs::feature_dependency(feature).map_or(&[][..], |dep| dep.required_evidence) {
+        if !reported.contains(&field) && is_absent(cached, field)? {
+            missing.push(field);
+        }
+    }
+    Ok(missing)
+}
+
+/// [`rs::augment_blocker`] that also names the core fields missing in the dict.
+fn dict_blocker(cached: &Bound<'_, PyDict>, feature: &str) -> PyResult<Option<rs::AugmentBlocker>> {
+    let record = analysis_from_dict(cached)?;
+    let blocker = rs::augment_blocker(&record, feature);
+    let missing = missing_core_evidence(cached, blocker.as_ref(), feature)?;
+    if missing.is_empty() {
+        return Ok(blocker);
+    }
+    let mut fields = match blocker {
+        Some(rs::AugmentBlocker::MissingEvidence(fields)) => fields,
+        _ => Vec::new(),
+    };
+    fields.extend(missing);
+    Ok(Some(rs::AugmentBlocker::MissingEvidence(fields)))
+}
+
 /// Recompute the named features onto a copy of a cached analysis dict —
 /// decode-free where the record's evidence allows, via one re-analysis of
 /// `audio_path` (at the record's own sample rate) otherwise. See the Rust
@@ -344,10 +387,29 @@ pub fn py_augment_analysis<'py>(
     let config = parse_config("compact", None, bpm_min, bpm_max, "sonara")?;
     let names = features.unwrap_or_default();
     let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    for name in &name_refs {
+        let blocker = rs::augment_blocker(&record, name);
+        let missing = missing_core_evidence(cached, blocker.as_ref(), name)?;
+        if !missing.is_empty() {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "cannot calculate {name}: the record lacks {}, which every analysis writes; \
+                 analyze the audio again",
+                missing.join(", ")
+            )));
+        }
+    }
     let result = py
         .detach(|| rs::augment_analysis(&record, &name_refs, audio_path.as_deref(), &config))
         .into_pyresult()?;
     let d = result_to_dict(py, &result)?;
+    // A field the dict lacked and this call did not measure stays absent: written
+    // back as the 0 of the reader, it would pass for a measured value next time.
+    for (key, value) in result_to_dict(py, &record)? {
+        let key: String = key.extract()?;
+        if !value.is_none() && is_absent(cached, &key)? && value.eq(d.get_item(&key)?)? {
+            d.del_item(&key)?;
+        }
+    }
     // Segments from before the names do not fit the struct: they come back as stored.
     if result.segments.is_none() {
         if let Some(stored) = cached.get_item("segments")?.filter(|v| !v.is_none()) {
@@ -362,8 +424,7 @@ pub fn py_augment_analysis<'py>(
 #[pyfunction]
 #[pyo3(name = "can_augment")]
 pub fn py_can_augment(cached: &Bound<'_, PyDict>, feature: &str) -> PyResult<bool> {
-    let record = analysis_from_dict(cached)?;
-    Ok(rs::can_augment(&record, feature))
+    Ok(dict_blocker(cached, feature)?.is_none())
 }
 
 /// Why `feature` cannot be recomputed decode-free from this cached analysis
@@ -371,8 +432,7 @@ pub fn py_can_augment(cached: &Bound<'_, PyDict>, feature: &str) -> PyResult<boo
 #[pyfunction]
 #[pyo3(name = "augment_blocker")]
 pub fn py_augment_blocker(cached: &Bound<'_, PyDict>, feature: &str) -> PyResult<Option<String>> {
-    let record = analysis_from_dict(cached)?;
-    Ok(rs::augment_blocker(&record, feature)
+    Ok(dict_blocker(cached, feature)?
         .as_ref()
         .map(blocker_to_string))
 }

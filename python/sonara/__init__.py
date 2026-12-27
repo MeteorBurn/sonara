@@ -159,9 +159,9 @@ def augment_analysis(cached, features=None, *, audio_path=None, bpm_min=None, bp
     schema raises ``ValueError`` (augmenting would mix field eras —
     re-analyze instead), as does a recorded ``embedding_version`` differing
     from ``sonara.SIMILARITY_VERSION`` for embedding-consuming requests.
-    The re-analysis fallback inherits the record's recorded
-    ``provenance.bpm_min``/``bpm_max``; ``bpm_min``/``bpm_max`` here apply only
-    to records predating range recording. ``provenance.requested_features``
+    So does a feature calculated from a field that every analysis writes and
+    this record lacks. The re-analysis uses the tempo range of the record;
+    ``bpm_min``/``bpm_max`` here have no effect. ``provenance.requested_features``
     becomes the union of the record's request and the augmented names.
     """
     return TrackAnalysis(_augment_analysis(

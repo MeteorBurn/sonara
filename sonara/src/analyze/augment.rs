@@ -422,9 +422,9 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
 ///   `provenance.sample_rate` (never a caller default — frame-domain fields
 ///   must stay in the record's rate) computes exactly those features, and
 ///   only the requested fields are merged into the clone. The fallback
-///   inherits the record's `bpm_min`/`bpm_max`, falling back to `config`'s
-///   range only when the record's provenance carries `None` (records
-///   predating range recording). With `audio: None` the call
+///   takes the record's `bpm_min`/`bpm_max`, `None` meaning no range;
+///   `config`'s range is validated and otherwise not used.
+///   With `audio: None` the call
 ///   fails, naming each blocked feature and why.
 /// - **Version gates**: a `schema_version` mismatch is a hard error for the
 ///   whole call — patching a stale-schema record would mix field eras;
@@ -540,11 +540,11 @@ fn augment_analysis_unguarded(
         let fallback_config = AnalysisConfig {
             mode: config.mode,
             features: Some(fallback_names),
-            // Inherit the record's folding range so the recomputed bpm keeps
-            // the record's meaning; the caller's range applies only when the
-            // record predates range recording (provenance None).
-            bpm_min: cached.provenance.bpm_min.or(config.bpm_min),
-            bpm_max: cached.provenance.bpm_max.or(config.bpm_max),
+            // The record's tempo range, not the caller's: another one would put
+            // the new fields at another tempo than the record's. Every record of
+            // this schema names its range, `None` being an analysis without one.
+            bpm_min: cached.provenance.bpm_min,
+            bpm_max: cached.provenance.bpm_max,
             // The record's other beat fields were counted on this grid.
             grid_mode: cached.provenance.grid_mode,
         };
@@ -568,8 +568,8 @@ fn augment_analysis_unguarded(
             // A name this build no longer registers describes no field of the record.
             Some(list) => list
                 .iter()
-                .filter(|name| canonical_feature_name(name).is_some())
-                .cloned()
+                .filter_map(|name| canonical_feature_name(name))
+                .map(str::to_owned)
                 .collect(),
             None => {
                 // Mode-driven record: expand to the mode's default feature
@@ -923,8 +923,10 @@ mod tests {
         assert_eq!(aug.duration_sec, record.duration_sec);
 
         // A decode-free feature reads what the same call re-measured, not the
-        // values the record held before.
-        let record = analyze_file(&path, 22050, &evidence_complete_config()).unwrap();
+        // values the record held before. The record was analyzed without a range,
+        // and the range of the call changes nothing.
+        let mut record = analyze_file(&path, 22050, &evidence_complete_config()).unwrap();
+        record.bpm *= 1.3;
         assert!(can_augment(&record, "embedding"));
         let aug = augment_analysis(
             &record,
@@ -933,13 +935,12 @@ mod tests {
             &ranged,
         )
         .unwrap();
-        let direct_config = AnalysisConfig {
-            features: Some(HashSet::from(["embedding".to_string()])),
-            ..ranged
-        };
-        let direct = analyze_file(&path, 22050, &direct_config).unwrap();
+        let direct = analyze_file(&path, 22050, &feature_config(&["embedding"])).unwrap();
         assert_ne!(record.bpm, direct.bpm);
+        assert_eq!(aug.bpm, direct.bpm);
+        assert_eq!(aug.beats, direct.beats);
         assert_eq!(aug.embedding, direct.embedding);
+        assert_eq!(aug.provenance.bpm_min, None);
 
         // So does the grid mode.
         let normal = AnalysisConfig { grid_mode: GridMode::Normal, ..Default::default() };
@@ -1019,6 +1020,11 @@ mod tests {
                 ][..]
             )
         );
+        // A stored name in another spelling is the same feature.
+        let mut respelled = record.clone();
+        respelled.provenance.requested_features = Some(vec!["KeY".into(), "chroma".into()]);
+        let aug = augment_analysis(&respelled, &["key"], None, &AnalysisConfig::default()).unwrap();
+        assert_eq!(aug.provenance.requested_features, record.provenance.requested_features);
         // Mode-driven record (None): expanded to the mode's default feature
         // set (empty for Compact) plus the augmented names.
         let compact_record = analyze_signal(y.view(), SR, &compact()).unwrap();

@@ -303,6 +303,7 @@ def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "com
 # Feature names are case-insensitive; unknown names raise ValueError.
 # A schema_version mismatch raises ValueError (re-analyze instead). Fields not
 # asked about are never cleared; provenance["requested_features"] becomes the union.
+# bpm_min / bpm_max have no effect: the tempo range of the record is used.
 def augment_analysis(cached: Dict, features: Optional[List[str]] = None, *, audio_path: Optional[PathArg] = None, bpm_min: Optional[float] = None, bpm_max: Optional[float] = None) -> TrackAnalysis: ...
 # can_augment: True iff `feature` is decode-free recomputable from THIS record
 # (evidence is per-record; two same-version records can differ). False for

@@ -297,6 +297,13 @@ All notable changes to sonara are documented in this file.
 - MP3 tags: `tags.original_year` is read from `TXXX` frames named
   `originalyear` or `originaldate`, and the day and month of a `TDAT` frame are
   no longer taken for `tags.year`.
+- `augment_analysis` always uses the tempo range of the record. `bpm_min` and
+  `bpm_max` of the call have no effect any more: on a record analyzed without a
+  range they put the new fields at another tempo than the old ones. To change
+  the range, analyze the track again.
+- `augment_analysis` raises `ValueError`, and `can_augment` is `False`, when a
+  feature is calculated from a field that every analysis writes and the record
+  lacks, such as `duration_sec`. It was read as zero and written into the result.
 - `similarity` refuses a record whose `embedding_version` is not this build's,
   also against a vector or a record of the same foreign version, and two
   records of different analysis schemas, whose embeddings are built from

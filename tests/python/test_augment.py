@@ -447,6 +447,37 @@ def _missing_evidence():
 test("missing evidence: blocker names the fields, no-audio augment raises", _missing_evidence)
 
 
+def _missing_core_field():
+    # Every analysis writes these fields: a record without one is damaged, and the
+    # 0 or the empty list the reader puts there must not be calculated with.
+    whole = dict(REC_PLAYLIST)
+    for field, feature in (("duration_sec", "onset_density"), ("loudness_lufs", "embedding"),
+                           ("beats", "embedding")):
+        without = {k: v for k, v in whole.items() if k != field}
+        for damaged in (without, {**whole, field: None}):
+            assert sonara.can_augment(damaged, feature) is False, field
+            assert sonara.augment_blocker(damaged, feature) == f"missing evidence: {field}"
+            try:
+                sonara.augment_analysis(damaged, [feature.upper()])
+            except ValueError as e:
+                assert field in str(e), e
+            else:
+                raise AssertionError(f"{feature} was calculated without {field}")
+        added = sonara.augment_analysis(without, ["key"])
+        assert "key" in added, "key does not read " + field
+        # The gap stays a gap, or a second call would calculate with the 0.
+        assert field not in added, f"{field} came back as {added.get(field)!r}"
+        assert sonara.can_augment(added, feature) is False
+    assert sonara.augment_analysis({**whole, "beats": []}, ["embedding"])["embedding"]
+    # Optional and core fields missing together are named together.
+    bare = {k: v for k, v in REC_COMPACT.items() if k != "loudness_lufs"}
+    blocker = sonara.augment_blocker(bare, "embedding")
+    assert "chroma_mean" in blocker and "loudness_lufs" in blocker, blocker
+
+
+test("a missing core field is an error, not a zero", _missing_core_field)
+
+
 def _schema_mismatch():
     stale = copy.deepcopy(dict(REC_PLAYLIST))
     stale["provenance"]["schema_version"] = 999
