@@ -339,6 +339,10 @@ All notable changes to sonara are documented in this file.
     onset. It went to the lowest one, often many seconds earlier.
   - `onset_strength_method(method="phase")` maps the phase deviation onto half a
     turn around zero (Dixon 2006). The curve was about 2.5 times too high.
+  - Rust `effects::pitch_shift` shifts in the asked direction, not the opposite
+    one, and keeps the length.
+  - `margin` of the Rust `hpss` functions has an effect. A margin of 1 gives the
+    same values as before.
 - `istft` takes a spectrum with imaginary parts in its first or last row, such as
   the result of `phase_vocoder`, and returns exactly `length` samples. Past the
   end of the signal they are zeros.

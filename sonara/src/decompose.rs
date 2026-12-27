@@ -12,6 +12,10 @@ use crate::types::*;
 /// Applies median filtering along time (harmonic) and frequency (percussive) axes,
 /// then uses soft masking to separate the two components.
 ///
+/// `margin` is the separation factor of Driedger, Müller and Disch (ISMIR 2014, section 2) in
+/// the soft form of `librosa.decompose.hpss`: each estimate has to exceed the other one times
+/// `margin`. At 1 the two parts add up to `s`, above 1 a remainder is left in neither.
+///
 /// Returns `(harmonic, percussive)` spectrograms.
 pub fn hpss(
     s: ArrayView2<Float>,
@@ -34,12 +38,13 @@ pub fn hpss(
 
     for i in 0..n_bins {
         for j in 0..n_frames {
-            let h = harmonic_med[(i, j)].powf(power) * margin_pow;
-            let p = percussive_med[(i, j)].powf(power) * margin_pow;
-            let total = h + p;
-            if total > 0.0 {
-                harmonic[(i, j)] = s[(i, j)] * h / total;
-                percussive[(i, j)] = s[(i, j)] * p / total;
+            let h = harmonic_med[(i, j)].powf(power);
+            let p = percussive_med[(i, j)].powf(power);
+            if h > 0.0 {
+                harmonic[(i, j)] = s[(i, j)] * h / (h + margin_pow * p);
+            }
+            if p > 0.0 {
+                percussive[(i, j)] = s[(i, j)] * p / (p + margin_pow * h);
             }
         }
     }
@@ -218,6 +223,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_larger_margin_leaves_a_remainder() {
+        let s = Array2::from_shape_fn((40, 60), |(i, j)| ((i * 7 + j * 13) % 17) as Float + 1.0);
+        let sums = [1.0, 8.0].map(|margin| {
+            let (h, p) = hpss(s.view(), 5, margin, 2.0).unwrap();
+            (h.sum(), p.sum())
+        });
+        assert!((sums[0].0 + sums[0].1 - s.sum()).abs() < 1e-3 * s.sum());
+        assert!(sums[1].0 < sums[0].0 && sums[1].1 < sums[0].1, "{sums:?}");
     }
 
     #[test]

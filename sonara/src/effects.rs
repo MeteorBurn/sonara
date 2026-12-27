@@ -78,7 +78,9 @@ pub fn time_stretch(y: ArrayView1<Float>, rate: Float) -> Result<AudioBuffer> {
     spectrum::istft(stretched.view(), None, None, &window, true, Some(length))
 }
 
-/// Shift the pitch of an audio signal.
+/// Shift the pitch of an audio signal by `n_steps` steps, upwards for a positive number.
+///
+/// The length is unchanged.
 pub fn pitch_shift(
     y: ArrayView1<Float>,
     sr: u32,
@@ -87,8 +89,10 @@ pub fn pitch_shift(
 ) -> Result<AudioBuffer> {
     let rate = 2.0_f32.powf(-n_steps / bins_per_octave as Float);
     let stretched = time_stretch(y, rate)?;
-    let target_sr = (sr as Float * rate) as u32;
-    audio::resample(stretched.view(), target_sr, sr)
+    // Read at the faster or slower rate, the stretched signal has its old length again
+    let read_sr = (sr as Float / rate).round() as u32;
+    let shifted = audio::resample(stretched.view(), read_sr, sr)?;
+    Ok(utils::fix_length(shifted.view(), y.len()))
 }
 
 /// Trim silence from the edges of an audio signal.
@@ -447,6 +451,22 @@ mod tests {
         let stretched = time_stretch(y.view(), 2.0).unwrap();
         // Rate 2.0 → half the length
         assert!(stretched.len() < y.len());
+    }
+
+    #[test]
+    fn pitch_shift_goes_the_asked_way_and_keeps_the_length() {
+        let y = sine(440.0, 22050, 1.0);
+        for steps in [2.0, -2.0, 12.0, -12.0, 24.0] {
+            let shifted = pitch_shift(y.view(), 22050, steps, 12).unwrap();
+            assert_eq!(shifted.len(), y.len());
+            // no burst at the end
+            assert!(shifted.iter().all(|v| v.abs() < 2.0), "{steps}");
+            // two crossings per period, over the middle half second
+            let middle = shifted.slice(s![5512..16537]).to_vec();
+            let crossings = middle.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+            let expected = 440.0 * 2.0_f32.powf(steps / 12.0);
+            assert!((crossings as Float - expected).abs() < 3.0, "{steps}: {crossings} Hz");
+        }
     }
 
     #[test]
