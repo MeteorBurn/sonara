@@ -102,7 +102,8 @@ some of them change a result, for example for `NaN`.
 ### Python tests
 
 The files in `tests/python/` are plain scripts, not pytest modules. `scripts/run_python_tests.py` runs
-them all against the installed bindings; `--list` prints their names. To run one:
+them against the installed bindings, except those named in its `HAND_RUN`; `--list` prints their names.
+To run one:
 
 ```text
 python tests/python/test_similarity.py
@@ -112,10 +113,14 @@ A function named `test_...` runs only if the script calls it. Check that a new t
 file must also be added to `STANDARD_TESTS` in the runner, which otherwise refuses to start.
 `test_bindings.py` fails when no script names a public function; add a line to its table for a new one.
 
+Two tests show whether the toolbox functions work on real tracks. They judge no value and are run by hand, because the
+tracks and librosa are not in git: `tests/python/test_toolbox.py`, and `sonara/tests/toolbox.rs` for the Rust functions
+without a Python binding.
+
 ### Values on real music
 
-The tests use synthetic signals, except `bpm_accuracy`, which holds the onset envelopes of 13 real
-tracks. Synthetic signals show that the code works, not that a value is right, and a result on them is no
+The tests use synthetic signals, except the two toolbox tests above and `bpm_accuracy`, which holds the onset
+envelopes of 13 real tracks. Synthetic signals show that the code works, not that a value is right, and a result on them is no
 reason to change an algorithm.
 
 If you touch code that computes values, analyze some real tracks before and after the change, in `full`

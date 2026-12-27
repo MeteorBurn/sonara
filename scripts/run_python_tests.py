@@ -28,6 +28,8 @@ STANDARD_TESTS = (
     "test_bindings",
     "test_toolbox_arguments",
 )
+# Needs the real tracks of scripts/tracks.json and librosa: run by hand.
+HAND_RUN = {"test_toolbox"}
 CONTRACT_FILES = ("CONTRIBUTING.md",)
 RUNNER_PATH = "scripts/run_python_tests.py"
 
@@ -36,7 +38,7 @@ def check_contract() -> None:
     discovered = {
         path.stem for path in (ROOT / "tests" / "python").glob("test_*.py")
     }
-    expected = set(STANDARD_TESTS)
+    expected = set(STANDARD_TESTS) | HAND_RUN
     if discovered != expected:
         raise AssertionError(
             "standard Python suite drift: "
