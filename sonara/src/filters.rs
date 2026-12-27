@@ -89,7 +89,8 @@ pub fn mel(
 /// Create a chroma filter bank.
 ///
 /// Maps DFT bins to chroma (pitch class) bins.
-/// Returns shape `(n_chroma, 1 + n_fft/2)`.
+/// Returns shape `(n_chroma, 1 + n_fft/2)`. Each column is divided by its sum, where
+/// `librosa.filters.chroma` divides by the root of its squares.
 pub fn chroma(sr: Float, n_fft: usize, n_chroma: usize, tuning: Float) -> FilterBank {
     let n_bins = 1 + n_fft / 2;
     let fft_freqs = convert::fft_frequencies(sr, n_fft);
