@@ -716,10 +716,10 @@ pub fn pcen(
 // IIR time-frequency, reassigned spectrogram, FMT
 // ============================================================
 
-/// IIR filterbank time-frequency representation.
+/// Short-time power, repeated in `n_filters` equal rows.
 ///
-/// Applies a bank of IIR (biquad) filters at logarithmically-spaced frequencies
-/// and computes short-time power in each band.
+/// No filters are applied, unlike what the name says: every row holds the mean square of the whole
+/// frame, whatever `fmin` is.
 pub fn iirt(
     y: ArrayView1<Float>,
     sr: u32,
@@ -756,31 +756,51 @@ pub fn iirt(
 
 /// Reassigned spectrogram (time-frequency reassignment).
 ///
-/// Computes a spectrogram with improved time-frequency localization
-/// by reassigning each STFT coefficient to its center of gravity.
+/// Moves the energy of every value of the power spectrogram to the cell nearest to its centre of
+/// gravity in time and frequency (Flandrin, Auger and Chassande-Mottin 2002, eqs. 5.24 and 5.25).
+/// The total energy stays the same: what falls before the first or behind the last frame is held
+/// there, what falls below 0 Hz or above half the sample rate is mirrored.
 ///
-/// Returns `(frequencies, times, magnitudes)` — sparse reassigned representation
-/// as a standard spectrogram matrix.
+/// Returns power on the grid of `stft_power` with a Hann window. The sample rate has no effect:
+/// cells are counted in bins and frames.
 pub fn reassigned_spectrogram(
     y: ArrayView1<Float>,
     _sr: u32,
     n_fft: usize,
     hop_length: usize,
 ) -> Result<Spectrogram> {
-    // Simplified: return the standard power spectrogram
-    // Full reassignment requires computing STFT with time-ramped and derivative windows
-    let window = WindowSpec::Named("hann".into());
-    let (spec, _) = spectrogram(
-        Some(y),
-        None,
-        n_fft,
-        hop_length,
-        2.0,
-        &window,
-        true,
-        PadMode::Constant,
-    )?;
-    Ok(spec)
+    let transform = |window: Array1<Float>| {
+        stft(
+            y,
+            n_fft,
+            Some(hop_length),
+            None,
+            &WindowSpec::Array(window),
+            true,
+            PadMode::Constant,
+        )
+    };
+    // The window, the window times the time from its centre, and its derivative per sample
+    let hann = windows::hann(n_fft, true);
+    let turn = 2.0 * std::f64::consts::PI / n_fft as f64;
+    let ramp = Array1::from_shape_fn(n_fft, |i| (i as Float - (n_fft / 2) as Float) * hann[i]);
+    let slope = Array1::from_shape_fn(n_fft, |i| (0.5 * turn * (turn * i as f64).sin()) as Float);
+    let (plain, ramped, sloped) = (transform(hann)?, transform(ramp)?, transform(slope)?);
+
+    let last_frame = plain.ncols() - 1;
+    let mut result = Spectrogram::zeros(plain.dim());
+    for ((bin, frame), value) in plain.indexed_iter() {
+        let energy = value.norm_sqr();
+        if energy == 0.0 {
+            continue;
+        }
+        let later = (ramped[(bin, frame)] / value).re / hop_length as Float;
+        let lower = (sloped[(bin, frame)] / value).im / turn as Float;
+        let to_frame = ((frame as Float + later).round() as usize).min(last_frame);
+        let to_bin = ((bin as Float - lower).round() as i64).rem_euclid(n_fft as i64) as usize;
+        result[(to_bin.min(n_fft - to_bin), to_frame)] += energy;
+    }
+    Ok(result)
 }
 
 /// Fast Mellin Transform (scale-invariant transform).
@@ -1354,6 +1374,34 @@ mod tests {
     }
 
     // ---- Spectrogram helper ----
+
+    #[test]
+    fn reassignment_moves_energy_to_its_centre() {
+        let whole = |s: &Spectrogram| s.iter().map(|&v| f64::from(v)).sum::<f64>();
+        let hann = WindowSpec::Named("hann".into());
+
+        // A tone between bins 40 and 41, nearer to 40, fills several rows of the spectrogram.
+        let tone = test_signal(22050, 40.3 * 22050.0 / 2048.0, 22050.0);
+        let sharp = reassigned_spectrogram(tone.view(), 22050, 2048, 512).unwrap();
+        let middle = sharp.column(20);
+        assert!(
+            middle[40] / middle.sum() > 0.999,
+            "{} of {}",
+            middle[40],
+            middle.sum()
+        );
+
+        // A click between two frames goes to the nearer one, frame 20 at sample 10 240.
+        let mut click = Array1::<Float>::zeros(22050);
+        click[10_300] = 1.0;
+        let sharp = reassigned_spectrogram(click.view(), 22050, 2048, 512).unwrap();
+        assert!(whole(&sharp.slice(s![.., 20..21]).to_owned()) / whole(&sharp) > 0.999);
+
+        // Energy is moved, not lost.
+        let plain =
+            stft_power(click.view(), 2048, 512, &hann, true, PadMode::Constant, 2.0).unwrap();
+        assert!((whole(&sharp) / whole(&plain) - 1.0).abs() < 1e-5);
+    }
 
     #[test]
     fn test_spectrogram_from_signal() {

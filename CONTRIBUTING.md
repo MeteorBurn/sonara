@@ -8,8 +8,7 @@ here; a change does not have to fit the original project's layout.
 ## Prerequisites
 
 - **Rust**, a current stable toolchain with `cargo` and `clippy`. The manifests declare no minimum
-  version. Of the locked dependencies, the library's declare up to Rust 1.85, and the benchmark library
-  used by the test and benchmark builds declares 1.86.
+  version. Of the locked dependencies, the library's declare up to Rust 1.87.
 - **Python 3.11 or later** for the scripts in this repository. The built package supports 3.10 and later.
 - **maturin** (1.9 or later, below 2.0) and **NumPy** (1.23 or later, below 3) in a virtual environment.
 

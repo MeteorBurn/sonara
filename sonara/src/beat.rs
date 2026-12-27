@@ -3,7 +3,8 @@
 //! Beat tracking via dynamic programming (Ellis 2007 algorithm).
 //! Includes beat_track, plp, tempo_curve, and tempo_variability.
 
-use ndarray::{Array1, ArrayView1};
+use ndarray::{s, Array1, Array2, ArrayView1};
+use rayon::prelude::*;
 
 use crate::error::{Result, SonaraError};
 use crate::onset;
@@ -1340,9 +1341,16 @@ fn trim_beats(local_score: ArrayView1<Float>, beats: &[usize]) -> Vec<usize> {
     beats[start..=end].to_vec()
 }
 
-/// Predominant Local Pulse.
+/// Length in seconds of the window `plp` finds the local tempo in. Published are 4 to 12 s
+/// (Grosche and Müller 2009); the value itself is ours, 385 frames at 22 050 Hz and hop 512.
+const PLP_WINDOW_SEC: f64 = 8.92;
+
+/// Predominant Local Pulse (Grosche and Müller 2009).
 ///
-/// Estimates a pulse curve from the onset envelope using Fourier tempogram.
+/// For every frame the whole BPM from `tempo_min` to `tempo_max` that fits the onset strength
+/// around the frame best gives a windowed cosine in phase with the onsets. The curve is the sum of
+/// these cosines without its negative half, divided by its maximum: 0 to 1, one value per frame,
+/// with peaks where the pulse falls. The pulse can be the half beat as well as the beat.
 pub fn plp(
     y: ArrayView1<Float>,
     sr: u32,
@@ -1352,41 +1360,71 @@ pub fn plp(
 ) -> Result<Array1<Float>> {
     let oenv = onset::onset_strength(y, sr, hop_length)?;
     let n = oenv.len();
+    let frame_rate = f64::from(sr) / hop_length as f64;
 
-    if n < 4 {
-        return Ok(Array1::zeros(n));
+    // Above half the frame rate a tempo cannot be told from a slower one.
+    let fastest = f64::from(tempo_max).min(30.0 * frame_rate).floor();
+    let slowest = f64::from(tempo_min).ceil();
+    if !(tempo_min > 0.0 && slowest <= fastest) {
+        return Err(SonaraError::InvalidParameter {
+            param: "tempo_min",
+            reason: format!(
+                "no whole BPM above 0 between {tempo_min} and {tempo_max} at this frame rate"
+            ),
+        });
     }
 
-    // Simple PLP: autocorrelate onset envelope in windows
-    let win_length = 384.min(n);
-    let acf = crate::core::audio::autocorrelate(oenv.view(), Some(win_length))?;
+    // Hann window times cosine and sine of every tempo, from the centre of the window.
+    let half = (PLP_WINDOW_SEC * frame_rate / 2.0 - 0.5).round().max(1.0) as usize;
+    let table = |wave: fn(f64) -> f64| {
+        Array2::from_shape_fn(
+            ((fastest - slowest) as usize + 1, 2 * half + 1),
+            |(tempo, i)| {
+                let m = i as f64 - half as f64;
+                let window = 0.5 + 0.5 * (std::f64::consts::PI * m / half as f64).cos();
+                let turns = (slowest + tempo as f64) / 60.0 / frame_rate * m;
+                (window * wave(2.0 * std::f64::consts::PI * turns)) as Float
+            },
+        )
+    };
+    let (cosines, sines) = (table(f64::cos), table(f64::sin));
+    // Frames of the signal under the window at frame `t`, and the columns of the tables for them
+    let seen = |t: usize| (t.saturating_sub(half), (t + half + 1).min(n));
 
-    // Weight by tempo range
-    let sr_f = sr as Float;
-    let frame_rate = sr_f / hop_length as Float;
-    let min_lag = (60.0 * frame_rate / tempo_max).ceil() as usize;
-    let max_lag = (60.0 * frame_rate / tempo_min).floor() as usize;
+    let strongest: Vec<Option<(usize, Float, Float)>> = (0..n)
+        .into_par_iter()
+        .map(|t| {
+            let (from, to) = seen(t);
+            let columns = s![.., from + half - t..to + half - t];
+            let around = oenv.slice(s![from..to]);
+            let re = cosines.slice(columns).dot(&around);
+            let im = sines.slice(columns).dot(&around);
+            let mut best = (0, 0.0);
+            for (tempo, (a, b)) in re.iter().zip(&im).enumerate() {
+                let size = a.hypot(*b);
+                if size > best.1 {
+                    best = (tempo, size);
+                }
+            }
+            let (tempo, size) = best;
+            (size > 0.0).then(|| (tempo, re[tempo] / size, im[tempo] / size))
+        })
+        .collect();
 
     let mut pulse = Array1::<Float>::zeros(n);
-
-    // Find peak in tempo range
-    let mut best_lag = min_lag;
-    let mut best_val = 0.0;
-    for lag in min_lag..max_lag.min(acf.len()) {
-        if acf[lag] > best_val {
-            best_val = acf[lag];
-            best_lag = lag;
-        }
+    for (t, found) in strongest.into_iter().enumerate() {
+        let Some((tempo, a, b)) = found else { continue };
+        let (from, to) = seen(t);
+        let columns = s![tempo, from + half - t..to + half - t];
+        let mut around = pulse.slice_mut(s![from..to]);
+        around.scaled_add(a, &cosines.slice(columns));
+        around.scaled_add(b, &sines.slice(columns));
     }
 
-    // Generate pulse at detected tempo
-    if best_lag > 0 {
-        let period = best_lag;
-        for i in (0..n).step_by(period) {
-            pulse[i] = 1.0;
-        }
+    let highest = pulse.iter().copied().fold(0.0, Float::max);
+    if highest > 0.0 {
+        pulse.mapv_inplace(|v| v.max(0.0) / highest);
     }
-
     Ok(pulse)
 }
 
@@ -1805,6 +1843,34 @@ mod tests {
         // DP tracker may find some beats in silence; the important thing is it doesn't crash
         // and produces fewer beats than a click train would
         assert!(beats.len() < 50, "silence produced {} beats", beats.len());
+    }
+
+    #[test]
+    fn plp_peaks_on_the_onsets_of_the_sound() {
+        // Clicks every half second from 0.31 s on: nothing happens at frame 0.
+        let mut y = Array1::<Float>::zeros(22050 * 8);
+        let clicks: Vec<usize> = (0..15).map(|k| 6835 + k * 11025).collect();
+        for &at in &clicks {
+            for i in 0..200 {
+                y[at + i] = if i % 2 == 0 { 0.8 } else { -0.8 };
+            }
+        }
+        let pulse = plp(y.view(), 22050, 512, 30.0, 300.0).unwrap();
+        for at in &clicks[3..12] {
+            let frame = (*at as Float / 512.0).round() as usize;
+            let near = pulse
+                .slice(s![frame - 1..=frame + 2])
+                .iter()
+                .copied()
+                .fold(0.0, Float::max);
+            assert!(near > 0.5, "{near} at the click in frame {frame}");
+        }
+        assert!(pulse.iter().all(|v| (0.0..=1.0).contains(v)));
+
+        let silence = plp(Array1::zeros(22050).view(), 22050, 512, 30.0, 300.0).unwrap();
+        assert!(silence.iter().all(|&v| v == 0.0));
+        assert!(plp(y.view(), 22050, 512, 0.0, 300.0).is_err());
+        assert!(plp(y.view(), 22050, 512, 200.0, 100.0).is_err());
     }
 
     #[test]

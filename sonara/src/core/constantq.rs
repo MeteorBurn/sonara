@@ -6,19 +6,19 @@
 //! ideal for music analysis where pitch is perceived logarithmically.
 //! The VQT generalizes CQT with a variable Q-factor (gamma parameter).
 //!
-//! Architecture: cqt → vqt(gamma=0), hybrid_cqt splits high/low bands,
-//! pseudo_cqt uses a single FFT for all bins. VQT uses recursive
-//! octave-wise downsampling with per-octave filterbanks.
+//! Architecture: cqt → vqt(gamma=0); hybrid_cqt is cqt, pseudo_cqt its magnitude.
+//! VQT uses recursive octave-wise downsampling with per-octave filterbanks.
 
 use std::f32::consts::PI;
 
 #[cfg(test)]
 use ndarray::Axis;
-use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2};
+use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2, ArrayViewMut1};
 use num_complex::Complex;
+use rayon::prelude::*;
 
+use crate::core::audio::resample_rubato;
 use crate::core::{convert, fft, spectrum};
-use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
 use crate::types::*;
 
@@ -59,8 +59,13 @@ pub fn cqt(
 /// - `gamma=0`: constant-Q (standard CQT)
 /// - `gamma>0`: variable-Q (lower frequencies get wider bandwidth)
 ///
+/// Each value is the sum of the samples around the frame's centre, multiplied by a Hann window and
+/// a complex exponential that is 1 at the centre, and divided by the length of the window (Brown
+/// 1991; Schörkhuber and Klapuri 2010). A sine of amplitude `a` on a row therefore gives `a / 4`
+/// in every octave.
+///
 /// Uses octave-wise recursive downsampling: processes one octave at a time,
-/// downsampling the signal by 2 between octaves for efficiency.
+/// low-passing the signal and halving its rate between octaves for efficiency.
 pub fn vqt(
     y: ArrayView1<Float>,
     sr: u32,
@@ -119,16 +124,14 @@ pub fn vqt(
         let n_frames = oct_result.ncols();
         octave_results.push((oct_result, n_frames));
 
-        // Downsample for next octave (lower frequencies)
-        if oct + 1 < n_octaves && hop_current.is_multiple_of(2) {
-            // Simple 2x downsampling: take every other sample
-            // (proper anti-alias filtering via resample would be better)
-            let n = y_current.len();
-            let mut downsampled = Array1::<Float>::zeros(n / 2);
-            for i in 0..n / 2 {
-                downsampled[i] = y_current[2 * i];
-            }
-            y_current = downsampled;
+        // Halve the rate for the next octave. Its rows must stay below 3/8 of the new rate, where
+        // the low-pass is flat (Schörkhuber and Klapuri 2010, footnote 4); else the rate is kept.
+        if oct + 1 < n_octaves
+            && hop_current.is_multiple_of(2)
+            && freqs[bin_start - 1] <= 0.375 * (sr_current / 2.0)
+        {
+            // Not `resample`: its short 2:1 filter lets about -50 dB of the high sound fold down.
+            y_current = resample_rubato(y_current.view(), 2, 1)?;
             sr_current /= 2.0;
             hop_current /= 2;
         }
@@ -164,8 +167,7 @@ pub fn vqt(
 
 /// Pseudo Constant-Q Transform.
 ///
-/// Uses a single FFT size for all frequency bins (no octave recursion).
-/// Faster but less accurate at low frequencies. Returns magnitude (real-valued).
+/// Returns the magnitude (real-valued) of `cqt`, at the same cost.
 pub fn pseudo_cqt(
     y: ArrayView1<Float>,
     sr: u32,
@@ -189,8 +191,7 @@ pub fn pseudo_cqt(
 
 /// Hybrid Constant-Q Transform.
 ///
-/// Splits the frequency range: high frequencies use pseudo_cqt (fast),
-/// low frequencies use full recursive cqt (accurate).
+/// The same as `cqt`.
 pub fn hybrid_cqt(
     y: ArrayView1<Float>,
     sr: u32,
@@ -200,8 +201,6 @@ pub fn hybrid_cqt(
     bins_per_octave: usize,
     filter_scale: Float,
 ) -> Result<Array2<ComplexFloat>> {
-    // For simplicity, delegate to full CQT
-    // (a further optimization would split at a filter-length threshold — implement if profiling shows need)
     cqt(
         y,
         sr,
@@ -213,10 +212,20 @@ pub fn hybrid_cqt(
     )
 }
 
+/// Most steps of the conjugate gradients in `icqt`. A bound is needed: with values that no signal
+/// has, such as random phases, the gradient stalls above the precision of `f32` and never ends.
+/// The number is ours, no source gives one: on music a few steps bring nearly all of the signal
+/// back, later ones add little.
+const ICQT_STEPS: usize = 10;
+
 /// Inverse Constant-Q Transform.
 ///
-/// Reconstructs a time-domain signal from a CQT matrix.
-/// Uses pseudo-inversion of the filterbank.
+/// Returns the signal whose CQT comes closest to `cq` in the sense of least squares, and of several
+/// such signals the one with the least energy. Conjugate gradients find it, because rows whose
+/// filter is shorter than the hop have no closed inverse (Schörkhuber et al. 2014, section 5).
+/// Between the frames of such rows the sound was never measured and does not come back.
+///
+/// The result has `hop_length * (n_frames - 1)` samples.
 pub fn icqt(
     cq: ArrayView2<ComplexFloat>,
     sr: u32,
@@ -225,12 +234,17 @@ pub fn icqt(
     bins_per_octave: usize,
     filter_scale: Float,
 ) -> Result<AudioBuffer> {
-    let n_bins = cq.nrows();
-    let n_frames = cq.ncols();
+    let (n_bins, n_frames) = cq.dim();
     if cq.is_empty() {
         return Err(SonaraError::InvalidParameter {
             param: "cq",
             reason: format!("must not be empty, got shape {:?}", cq.dim()),
+        });
+    }
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
         });
     }
     let fmin = fmin.unwrap_or(32.7032);
@@ -238,51 +252,41 @@ pub fn icqt(
     check_rows(n_bins, fmin, bins_per_octave)?;
 
     let freqs = convert::cqt_frequencies(n_bins, fmin, bins_per_octave);
-
-    // Determine FFT size from the longest filter
     let alpha = 2.0_f32.powf(1.0 / bins_per_octave as Float) - 1.0;
-    let q = filter_scale / alpha;
-    let max_len = (q * sr_f / freqs[0]).ceil() as usize;
-    let n_fft = max_len.next_power_of_two().max(2 * hop_length);
-    let n_fft_bins = n_fft / 2 + 1;
+    let atoms: Vec<Array2<Float>> = filter_lengths(freqs.view(), sr_f, filter_scale, 0.0, alpha)
+        .iter()
+        .zip(&freqs)
+        .map(|(&length, &freq)| cq_filter(freq, length, sr_f))
+        .collect();
 
-    // Build filterbank in frequency domain
-    let basis = build_cq_filterbank(freqs.view(), sr_f, n_fft, filter_scale, 0.0, alpha)?;
-
-    // Pseudo-invert: conjugate transpose
-    let mut inv_basis = Array2::<ComplexFloat>::zeros((n_fft_bins, n_bins));
-    for i in 0..n_bins {
-        for j in 0..n_fft_bins {
-            inv_basis[(j, i)] = basis[(i, j)].conj();
+    // The last frame also saw up to one hop of sound behind it.
+    let mut y = Array1::<Float>::zeros(hop_length * n_frames);
+    let mut residual = cq.to_owned();
+    let mut gradient = correlate_back(residual.view(), &atoms, hop_length);
+    let mut direction = gradient.clone();
+    let mut power = energy(gradient.iter());
+    if !power.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "cq",
+            reason: "must hold only finite numbers".into(),
+        });
+    }
+    let enough = f64::from(Float::EPSILON) * power;
+    for _ in 0..ICQT_STEPS {
+        if power <= enough {
+            break;
         }
+        let change = correlate(direction.view(), &atoms, hop_length);
+        let step = (power / energy(change.iter().flat_map(|c| [&c.re, &c.im]))) as Float;
+        y.scaled_add(step, &direction);
+        residual.zip_mut_with(&change, |r, &c| *r -= c * step);
+        gradient = correlate_back(residual.view(), &atoms, hop_length);
+        let last = std::mem::replace(&mut power, energy(gradient.iter()));
+        direction = gradient + direction * (power / last) as Float;
     }
 
-    // Reconstruct STFT frames
-    let mut stft_matrix = Array2::<ComplexFloat>::zeros((n_fft_bins, n_frames));
-    for t in 0..n_frames {
-        for f in 0..n_fft_bins {
-            let mut val = Complex::new(0.0, 0.0);
-            for b in 0..n_bins {
-                val += inv_basis[(f, b)] * cq[(b, t)];
-            }
-            // DC and Nyquist bins must be real for irfft
-            if f == 0 || f == n_fft_bins - 1 {
-                val = Complex::new(val.re, 0.0);
-            }
-            stft_matrix[(f, t)] = val;
-        }
-    }
-
-    // ISTFT to get audio
-    let window = WindowSpec::Named("hann".into());
-    spectrum::istft(
-        stft_matrix.view(),
-        Some(hop_length),
-        None,
-        &window,
-        true,
-        None,
-    )
+    y.slice_collapse(s![..hop_length * (n_frames - 1)]);
+    Ok(y)
 }
 
 /// Griffin-Lim for CQT magnitude reconstruction.
@@ -356,26 +360,14 @@ fn cqt_response(
     alpha: Float,
 ) -> Result<Array2<ComplexFloat>> {
     let n_bins = freqs.len();
-
-    // Compute filter lengths
-    let q = filter_scale / alpha;
-    let lengths: Vec<Float> = freqs
-        .iter()
-        .map(|&f| {
-            if gamma > 0.0 {
-                q * sr / (f + gamma / alpha)
-            } else {
-                q * sr / f
-            }
-        })
-        .collect();
+    let lengths = filter_lengths(freqs, sr, filter_scale, gamma, alpha);
 
     // FFT size: power of 2, at least max(longest_filter, 2 * hop_length)
     let max_len = lengths.iter().copied().fold(0.0_f32, Float::max).ceil() as usize;
     let n_fft = max_len.max(2 * hop_length).next_power_of_two();
 
     // Build frequency-domain filterbank
-    let basis = build_cq_filterbank(freqs, sr, n_fft, filter_scale, gamma, alpha)?;
+    let basis = build_cq_filterbank(freqs, &lengths, sr, n_fft)?;
 
     // Compute STFT of the signal
     let window = WindowSpec::Named("ones".into()); // rectangular — CQ filters handle windowing
@@ -392,16 +384,16 @@ fn cqt_response(
     let n_frames = stft_matrix.ncols();
     let n_fft_bins = n_fft / 2 + 1;
 
-    // Apply filterbank: output = basis @ stft_matrix for each frame
+    // Parseval: output = stft_matrix * conj(basis) / n_fft for each frame (Brown and Puckette 1992, eq. 5)
     let mut output = Array2::<ComplexFloat>::zeros((n_bins, n_frames));
 
     for t in 0..n_frames {
         for i in 0..n_bins {
             let mut val = Complex::new(0.0, 0.0);
             for f in 0..n_fft_bins {
-                val += basis[(i, f)] * stft_matrix[(f, t)];
+                val += basis[(i, f)].conj() * stft_matrix[(f, t)];
             }
-            output[(i, t)] = val;
+            output[(i, t)] = val / n_fft as Float;
         }
     }
 
@@ -422,55 +414,129 @@ fn check_rows(n_bins: usize, fmin: Float, bins_per_octave: usize) -> Result<()> 
     Err(SonaraError::InvalidParameter { param, reason })
 }
 
-/// Build a CQ filterbank in the frequency domain.
-///
-/// Each row is a windowed complex exponential at the target frequency,
-/// transformed to the frequency domain.
-fn build_cq_filterbank(
+/// Length of each filter in samples at the rate `sr`, not rounded.
+fn filter_lengths(
     freqs: ArrayView1<Float>,
     sr: Float,
-    n_fft: usize,
     filter_scale: Float,
     gamma: Float,
     alpha: Float,
+) -> Vec<Float> {
+    let q = filter_scale / alpha;
+    freqs
+        .iter()
+        .map(|&f| {
+            if gamma > 0.0 {
+                q * sr / (f + gamma / alpha)
+            } else {
+                q * sr / f
+            }
+        })
+        .collect()
+}
+
+/// One filter in time: a Hann window times a complex exponential, divided by the window's length.
+/// Row 0 holds the real parts, row 1 the imaginary parts. Without a length it is a single zero.
+///
+/// Window and phase are taken from the centre, the middle column, so that the filter means the
+/// same at every rate. The window is zero half a length away.
+fn cq_filter(freq: Float, length: Float, sr: Float) -> Array2<Float> {
+    if length.is_nan() || length <= 0.0 {
+        return Array2::zeros((2, 1));
+    }
+    let reach = (length / 2.0).ceil() as usize - 1;
+    Array2::from_shape_fn((2, 2 * reach + 1), |(part, j)| {
+        let m = j as Float - reach as Float;
+        let win = 0.5 + 0.5 * (2.0 * PI * m / length).cos();
+        let phase = 2.0 * PI * freq * m / sr;
+        win / length * if part == 0 { phase.cos() } else { phase.sin() }
+    })
+}
+
+/// The CQT by its definition: every frame of `y` times the conjugate of every filter.
+fn correlate(y: ArrayView1<Float>, filters: &[Array2<Float>], hop: usize) -> Array2<ComplexFloat> {
+    let n_frames = y.len() / hop;
+    let mut out = vec![Complex::new(0.0, 0.0); filters.len() * n_frames];
+    out.par_chunks_mut(n_frames)
+        .zip(filters)
+        .for_each(|(row, filter)| {
+            let reach = filter.ncols() / 2;
+            for (t, value) in row.iter_mut().enumerate() {
+                let (from, to) = (
+                    (t * hop).saturating_sub(reach),
+                    (t * hop + reach + 1).min(y.len()),
+                );
+                let seen = y.slice(s![from..to]);
+                let part = filter.slice(s![.., from + reach - t * hop..to + reach - t * hop]);
+                *value = Complex::new(part.row(0).dot(&seen), -part.row(1).dot(&seen));
+            }
+        });
+    Array2::from_shape_vec((filters.len(), n_frames), out).expect("one row per filter")
+}
+
+/// The transpose of `correlate`: adds up every filter, weighted with its value, at its frame.
+fn correlate_back(
+    cq: ArrayView2<ComplexFloat>,
+    filters: &[Array2<Float>],
+    hop: usize,
+) -> Array1<Float> {
+    const BLOCK: usize = 1 << 14;
+    let mut y = vec![0.0; cq.ncols() * hop];
+    // By blocks of time and not by rows: the order of the sums, and so the result, stays the same.
+    y.par_chunks_mut(BLOCK).enumerate().for_each(|(b, block)| {
+        let mut block = ArrayViewMut1::from(block);
+        let (start, end) = (b * BLOCK, b * BLOCK + block.len());
+        for (row, filter) in cq.rows().into_iter().zip(filters) {
+            let reach = filter.ncols() / 2;
+            let first = start.saturating_sub(reach).div_ceil(hop);
+            let last = ((end + reach).div_ceil(hop)).min(row.len());
+            for t in first..last {
+                let (from, to) = (
+                    (t * hop).saturating_sub(reach).max(start),
+                    (t * hop + reach + 1).min(end),
+                );
+                let part = filter.slice(s![.., from + reach - t * hop..to + reach - t * hop]);
+                let mut seen = block.slice_mut(s![from - start..to - start]);
+                seen.scaled_add(row[t].re, &part.row(0));
+                seen.scaled_add(-row[t].im, &part.row(1));
+            }
+        }
+    });
+    Array1::from_vec(y)
+}
+
+fn energy<'a>(values: impl Iterator<Item = &'a Float>) -> f64 {
+    values.map(|&v| f64::from(v).powi(2)).sum()
+}
+
+/// Build a CQ filterbank in the frequency domain.
+///
+/// Each row is a windowed complex exponential at the target frequency,
+/// centred in the FFT buffer and transformed to the frequency domain.
+fn build_cq_filterbank(
+    freqs: ArrayView1<Float>,
+    lengths: &[Float],
+    sr: Float,
+    n_fft: usize,
 ) -> Result<Array2<ComplexFloat>> {
     let n_bins = freqs.len();
     let n_fft_bins = n_fft / 2 + 1;
-    let q = filter_scale / alpha;
 
     let mut basis = Array2::<ComplexFloat>::zeros((n_bins, n_fft_bins));
 
     for i in 0..n_bins {
-        let freq = freqs[i];
-        let length = if gamma > 0.0 {
-            q * sr / (freq + gamma / alpha)
-        } else {
-            q * sr / freq
-        };
-
-        let length_int = length.ceil() as usize;
-        if length_int == 0 {
-            continue;
-        }
-
-        // Generate windowed complex exponential
-        let win = windows::hann(length_int, false);
-        let mut filter_td = vec![Complex::new(0.0, 0.0); n_fft];
-
         // Center the filter in the FFT buffer
-        let start = (n_fft - length_int) / 2;
-        for j in 0..length_int {
-            let t = j as Float / sr;
-            let phase = 2.0 * PI * freq * t;
-            filter_td[start + j] =
-                Complex::new(win[j] * phase.cos() / length, win[j] * phase.sin() / length);
+        let filter = cq_filter(freqs[i], lengths[i], sr);
+        let start = n_fft / 2 - filter.ncols() / 2;
+        let mut re_part = vec![0.0; n_fft];
+        let mut im_part = vec![0.0; n_fft];
+        for (j, part) in filter.columns().into_iter().enumerate() {
+            re_part[start + j] = part[0];
+            im_part[start + j] = part[1];
         }
 
         // FFT of the filter using rfft (fast) on the real and imaginary parts separately
         // Since our filter is complex: F(filter) = F(real) + j*F(imag)
-        let mut re_part: Vec<Float> = filter_td.iter().map(|c| c.re).collect();
-        let mut im_part: Vec<Float> = filter_td.iter().map(|c| c.im).collect();
-
         let re_fft =
             fft::rfft_alloc(&mut re_part).map_err(|_| SonaraError::Fft("filter rfft re".into()))?;
         let im_fft =
@@ -495,7 +561,9 @@ mod tests {
 
     fn sine_signal(freq: Float, sr: u32, duration: Float) -> Array1<Float> {
         let n = (sr as Float * duration) as usize;
-        Array1::from_shape_fn(n, |i| (2.0 * PI * freq * i as Float / sr as Float).sin())
+        // In f64: the phase of a high sine soon outgrows f32, which adds noise to every row.
+        let step = 2.0 * std::f64::consts::PI * f64::from(freq) / f64::from(sr);
+        Array1::from_shape_fn(n, |i| (step * i as f64).sin() as Float)
     }
 
     #[test]
@@ -528,6 +596,46 @@ mod tests {
             (max_bin as i64 - expected_bin as i64).unsigned_abs() <= 3,
             "expected bin ~{expected_bin}, got {max_bin}"
         );
+    }
+
+    /// Level of a sine of amplitude 1 on every `step`-th row, read on that row: 1 / 4 by definition.
+    fn assert_level_of_sines(sr: u32, hop: usize, n_bins: usize, step: usize) {
+        for row in (0..n_bins).step_by(step) {
+            let y = sine_signal(32.7032 * 2.0_f32.powf(row as Float / 12.0), sr, 1.0);
+            let c = cqt(y.view(), sr, hop, None, n_bins, 12, 1.0).unwrap();
+            let level = c[(row, c.ncols() / 2)].norm();
+            assert!(
+                (level - 0.25).abs() < 0.0025,
+                "hop {hop}, row {row}: {level}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_octave_has_the_level_of_the_definition() {
+        assert_level_of_sines(22050, 512, 84, 6);
+    }
+
+    /// Rows close to half the sample rate, and hops that cannot be halved in every octave.
+    #[test]
+    fn the_level_holds_at_the_edges_of_the_halving() {
+        assert_level_of_sines(22050, 512, 100, 33);
+        assert_level_of_sines(22050, 511, 84, 41);
+        assert_level_of_sines(22050, 500, 84, 41);
+    }
+
+    #[test]
+    fn high_sound_does_not_fold_into_low_rows() {
+        for freq in [5000.0, 7000.0, 10000.0] {
+            let y = sine_signal(freq, 22050, 1.0);
+            let c = cqt(y.view(), 22050, 512, None, 60, 12, 1.0).unwrap();
+            let loudest = c
+                .column(c.ncols() / 2)
+                .iter()
+                .map(|v| v.norm())
+                .fold(0.0, Float::max);
+            assert!(loudest < 0.25e-4, "{freq} Hz reads {loudest} below 1 kHz");
+        }
     }
 
     #[test]
@@ -576,9 +684,22 @@ mod tests {
         // Use fewer bins and higher fmin to keep filter lengths manageable
         let c = cqt(y.view(), 22050, 512, Some(220.0), 24, 12, 1.0).unwrap();
         let y_rec = icqt(c.view(), 22050, 512, Some(220.0), 12, 1.0).unwrap();
-        // Should produce a signal (may not be exact reconstruction)
-        assert!(!y_rec.is_empty());
-        let energy: Float = y_rec.mapv(|v| v * v).sum();
-        assert!(energy > 0.0, "reconstructed signal should have energy");
+        let y = y.slice(s![..y_rec.len()]);
+        let level = (y_rec.dot(&y_rec) / y.dot(&y)).sqrt();
+        let likeness = y_rec.dot(&y) / (y_rec.dot(&y_rec) * y.dot(&y)).sqrt();
+        assert!(
+            likeness > 0.95 && (level - 1.0).abs() < 0.1,
+            "correlation {likeness}, level {level}"
+        );
+    }
+
+    #[test]
+    fn icqt_ends_on_values_no_signal_has() {
+        let noise = Array2::from_shape_fn((36, 40), |(i, j)| {
+            let angle = (i * 7919 + j * j * 104_729) as Float;
+            Complex::new(angle.cos(), angle.sin())
+        });
+        let y = icqt(noise.view(), 22050, 512, None, 12, 1.0).unwrap();
+        assert!(y.len() == 512 * 39 && y.iter().all(|v| v.is_finite()));
     }
 }

@@ -76,6 +76,8 @@ WRONG = [
     "sonara.icqt(CQ, fmin=0.0)",
     "sonara.icqt(CQ, bins_per_octave=0)",
     "sonara.icqt(NONE)",
+    "sonara.icqt(CQ, hop_length=0)",
+    "sonara.icqt(CQ * nan)",
     "sonara.icqt(CQ[:, :0])",
 ]
 WRONG_WITHOUT_AN_END = [

@@ -195,7 +195,10 @@ pub fn tempo(
 
 /// Compute tempogram ratio features.
 ///
-/// Ratio of energy at different tempo multiples.
+/// Each frame of the autocorrelation tempogram `tg` is read at one, two and three times the tempo
+/// of its strongest lag, as a share of the value there. `k` times the tempo is the lag divided by
+/// `k`, read linearly between two lags; it is 0 where that falls below lag 1. The strongest lag can
+/// be the half beat as well as the beat. Row 0 is 1 in every frame that has any pulse.
 pub fn tempogram_ratio(
     tg: ArrayView2<Float>,
     _sr: u32,
@@ -219,16 +222,14 @@ pub fn tempogram_ratio(
         }
 
         if peak_val > 0.0 {
-            ratios[(0, t)] = tg[(peak_lag, t)] / peak_val;
-            if peak_lag * 2 < n_lags {
-                ratios[(1, t)] = tg[(peak_lag * 2, t)] / peak_val;
-            }
-            if peak_lag * 3 < n_lags {
-                ratios[(2, t)] = tg[(peak_lag * 3, t)] / peak_val;
+            for k in 1..=peak_lag.min(3) {
+                let lag = peak_lag as Float / k as Float;
+                let (lo, frac) = (lag as usize, lag.fract());
+                let above = if frac > 0.0 { tg[(lo + 1, t)] } else { 0.0 };
+                ratios[(k - 1, t)] = ((1.0 - frac) * tg[(lo, t)] + frac * above) / peak_val;
             }
         }
     }
-
     Ok(ratios)
 }
 
@@ -341,8 +342,11 @@ pub fn metrogram(
 
 /// Detect time signature from a metrogram.
 ///
-/// Aggregates the metrogram over time and picks the dominant meter.
+/// Picks the row of the metrogram with the largest mean over time.
 /// Returns `(label, confidence)` e.g. `("4/4", 0.85)`.
+///
+/// On music that is usually the first row, "2/4": do not take the label for the meter of a
+/// track. The track analysis finds its time signature by `meter_from_beats`.
 pub fn detect_time_signature(
     metrogram: ArrayView2<Float>,
     ratios: Option<&[Float]>,
@@ -670,6 +674,28 @@ mod tests {
         let tg = tempogram(None, Some(oenv.view()), 22050, 512, 384.min(oenv.len())).unwrap();
         let ratios = tempogram_ratio(tg.view(), 22050, 512).unwrap();
         assert_eq!(ratios.nrows(), 3);
+    }
+
+    #[test]
+    fn tempogram_ratio_reads_multiples_of_the_tempo() {
+        // Strongest at lag 9; twice its tempo is lag 4.5, three times lag 3.
+        let tg = Array2::from_shape_vec(
+            (10, 1),
+            vec![0.0, 0.1, 0.0, 0.3, 0.4, 0.6, 0.0, 0.0, 0.0, 1.0],
+        );
+        let ratios = tempogram_ratio(tg.unwrap().view(), 22050, 512).unwrap();
+        for (ratio, expected) in ratios.iter().zip([1.0, 0.5, 0.3]) {
+            assert!((ratio - expected).abs() < 1e-6, "{ratios}");
+        }
+        // Strongest at lag 1: no lag stands for twice its tempo.
+        let tg = Array2::from_shape_vec((3, 1), vec![5.0, 1.0, 0.5]).unwrap();
+        assert_eq!(
+            tempogram_ratio(tg.view(), 22050, 512)
+                .unwrap()
+                .column(0)
+                .to_vec(),
+            [1.0, 0.0, 0.0]
+        );
     }
 
     #[test]

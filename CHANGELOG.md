@@ -343,6 +343,35 @@ All notable changes to sonara are documented in this file.
     one, and keeps the length.
   - `margin` of the Rust `hpss` functions has an effect. A margin of 1 gives the
     same values as before.
+  - `cqt` and `vqt`, and with them `hybrid_cqt` and `pseudo_cqt`, filter the
+    signal before they halve its rate and give every octave the same level: a
+    tone of amplitude `a` reads `a / 4` (Brown 1991; Schörkhuber and Klapuri
+    2010). High sounds appeared in low rows, and the level followed the length of
+    the FFT. All values are smaller than before, and the phase now belongs to the
+    centre of the frame.
+  - `icqt` returns the signal that fits the transform best. It was about 35 dB too
+    quiet and differed in shape. `griffinlim_cqt` gains with it.
+  - `salience`, `interp_harmonics` and `f0_harmonics` no longer read the last bin
+    for a harmonic above the spectrum.
+  - `pcen` has the default `time_constant=0.4`, the value its other defaults were
+    published with (Wang et al. 2017). It was `0.06`.
+  - `plimit_intervals` returns a scale (Tenney's crystal growth), not twelve
+    ratios next to 1.
+  - `stream_with_resample` returns exactly the samples of `load`. At another rate
+    they came 256 samples late and ended in the wrong place. The Rust
+    `StreamResampler` drops its delay, and `flush` returns the whole rest.
+  - Rust `tempogram_ratio` reads two and three times the tempo, not a half and a
+    third.
+  - Rust `poly_features` returns the coefficients of the least-squares polynomial,
+    the highest power in row 0, up to order 7. It returned weighted means.
+  - Rust `beat::plp` follows the pulse of the sound (Grosche and Müller 2009). It
+    returned ones at a fixed step from frame 0.
+  - Rust `reassigned_spectrogram` moves the energy to its centre in time and
+    frequency (Flandrin, Auger and Chassande-Mottin 2002). It returned the
+    ordinary spectrogram.
+- **rubato 5.1.1** instead of 2.0.0. `resample` and `load` keep the time of signals
+  under about 2000 samples; they came out late and cut. From 48000 to 44100 Hz one
+  wrong sample, number 514, is gone. Everything else is unchanged to the bit.
 - `istft` takes a spectrum with imaginary parts in its first or last row, such as
   the result of `phase_vocoder`, and returns exactly `length` samples. Past the
   end of the signal they are zeros.

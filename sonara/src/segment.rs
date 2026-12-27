@@ -199,7 +199,10 @@ pub fn path_enhance(r: ArrayView2<Float>, n_filter: usize) -> Array2<Float> {
     enhanced
 }
 
-/// Subdivide segments based on feature changes.
+/// Cut every segment between two `frames` into `n_segments` parts of equal length; the last
+/// one takes the rest.
+///
+/// The data has no effect. A segment of at most `n_segments` frames stays whole.
 pub fn subsegment(_data: ArrayView2<Float>, frames: &[usize], n_segments: usize) -> Vec<usize> {
     let mut all_frames: Vec<usize> = frames.to_vec();
 

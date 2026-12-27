@@ -145,7 +145,7 @@ pub fn py_phase_vocoder<'py>(
 }
 
 #[pyfunction]
-#[pyo3(name = "pcen", signature = (s, *, sr=22050.0, hop_length=512, gain=0.98, bias=2.0, power=0.5, time_constant=0.06, eps=1e-6))]
+#[pyo3(name = "pcen", signature = (s, *, sr=22050.0, hop_length=512, gain=0.98, bias=2.0, power=0.5, time_constant=0.4, eps=1e-6))]
 pub fn py_pcen<'py>(
     py: Python<'py>,
     s: ArrayIn2<'py, f32>,

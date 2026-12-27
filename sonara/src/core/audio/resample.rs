@@ -139,21 +139,30 @@ fn decimate_half(y: ArrayView1<Float>) -> Array1<Float> {
     out
 }
 
-/// General resampling using rubato sinc interpolation.
-fn resample_rubato(y: ArrayView1<Float>, orig_sr: u32, target_sr: u32) -> Result<Array1<Float>> {
-    use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
-    use rubato::{Fft, FixedSync, Resampler};
-
-    let chunk_size = 1024;
-    let mut resampler = Fft::<f32>::new(
+/// The resampler of `resample_rubato` and `StreamResampler`: one filter for both.
+pub(super) fn rubato_resampler(orig_sr: u32, target_sr: u32, chunk_size: usize) -> Result<rubato::Fft<f32>> {
+    rubato::Fft::new_custom(
         orig_sr as usize,
         target_sr as usize,
         chunk_size,
         1, // sub_chunks
         1, // mono
-        FixedSync::Input,
+        rubato::WindowFunction::BlackmanHarris2,
+        rubato::FixedSync::Input,
     )
-    .map_err(|e| SonaraError::Fft(format!("resampler init: {e}")))?;
+    .map_err(|e| SonaraError::Fft(format!("resampler init: {e}")))
+}
+
+/// General resampling using rubato sinc interpolation.
+pub(crate) fn resample_rubato(
+    y: ArrayView1<Float>,
+    orig_sr: u32,
+    target_sr: u32,
+) -> Result<Array1<Float>> {
+    use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
+    use rubato::Resampler;
+
+    let mut resampler = rubato_resampler(orig_sr, target_sr, 1024)?;
 
     let input_len = y.len();
     let input_vec: Vec<Float> = y.to_vec();
@@ -197,6 +206,34 @@ mod tests {
             let same = resample(view, sr, sr).unwrap();
             assert!(same.as_slice().is_some());
             assert_eq!(same, copy);
+        }
+    }
+
+    /// rubato before 5.0.1 left its delay in signals of up to two of its blocks.
+    #[test]
+    fn a_short_signal_keeps_its_time() {
+        for (n, from, to) in [
+            (300, 48000, 22050),
+            (2048, 48000, 22050),
+            (2048, 44100, 48000),
+        ] {
+            let tone = |rate: u32, i: usize| (2.0 * PI * 1000.0 * i as Float / rate as Float).sin();
+            let y = Array1::from_shape_fn(n, |i| tone(from, i));
+            let z = resample(y.view(), from, to).unwrap();
+            for i in z.len() / 4..3 * z.len() / 4 {
+                assert_abs_diff_eq!(z[i], tone(to, i), epsilon = 0.1);
+            }
+        }
+    }
+
+    /// rubato before 5.0.1 left one sample behind when it removed the delay from a block of odd length:
+    /// number 514 here.
+    #[test]
+    fn no_sample_stands_out_after_the_delay_is_removed() {
+        let y = Array1::from_shape_fn(20_000, |i| (0.02 * i as Float).sin());
+        let z = resample(y.view(), 48000, 44100).unwrap();
+        for i in 100..1000 {
+            assert_abs_diff_eq!(z[i], (z[i - 1] + z[i + 1]) / 2.0, epsilon = 0.001);
         }
     }
 

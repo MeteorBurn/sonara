@@ -6,7 +6,7 @@ use crate::error::{Result, SonaraError};
 use crate::types::Float;
 #[cfg(test)]
 use ndarray::Array1;
-use ndarray::{Array2, ArrayView1, ArrayView2};
+use ndarray::{s, Array2, ArrayView1, ArrayView2};
 
 /// Compute harmonic salience.
 ///
@@ -17,7 +17,9 @@ use ndarray::{Array2, ArrayView1, ArrayView2};
 /// - `freqs`: Frequency array for each bin
 /// - `harmonics`: Which harmonics to sum (e.g., [1, 2, 3, 4, 5])
 /// - `weights`: Weight for each harmonic (None = uniform)
-/// - `filter_peaks`: If true, only keep local maxima
+/// - `_fill_value`: Has no effect
+///
+/// A harmonic outside the frequencies adds nothing. The sum is not divided by the weights.
 pub fn salience(
     s: ArrayView2<Float>,
     freqs: ArrayView1<Float>,
@@ -41,6 +43,9 @@ pub fn salience(
             let mut sum = 0.0;
             for (hi, &h) in harmonics.iter().enumerate() {
                 let target_freq = freqs[i] * h as Float;
+                if !(freqs[0]..=freqs[n_bins - 1]).contains(&target_freq) {
+                    continue;
+                }
                 // Find nearest bin
                 let bin = freqs
                     .iter()
@@ -65,7 +70,25 @@ pub fn salience(
     Ok(sal)
 }
 
+/// The bins below and above `target` for a linear interpolation, and the share of the upper one.
+/// `None` outside the frequencies; on a bin, the last one too, it is that bin alone.
+fn bins_around(freqs: ArrayView1<Float>, target: Float) -> Option<(usize, usize, Float)> {
+    let last = freqs.len().checked_sub(1)?;
+    let lo = freqs.iter().rposition(|&f| f <= target)?;
+    if freqs[lo] == target {
+        return Some((lo, lo, 0.0));
+    }
+    (lo < last).then(|| {
+        (
+            lo,
+            lo + 1,
+            (target - freqs[lo]) / (freqs[lo + 1] - freqs[lo]),
+        )
+    })
+}
+
 /// Interpolate energy at harmonics of given frequencies.
+/// A harmonic outside the frequencies gets `fill_value`.
 ///
 /// - `s`: Spectrogram (n_bins, n_frames)
 /// - `freqs`: Frequency for each bin
@@ -87,19 +110,7 @@ pub fn interp_harmonics(
 
     for (hi, &h) in harmonics.iter().enumerate() {
         for i in 0..n_bins {
-            let target = freqs[i] * h;
-            // Linear interpolation between bins
-            let mut lo = 0;
-            for k in 0..n_bins {
-                if freqs[k] <= target {
-                    lo = k;
-                }
-            }
-            let hi_bin = (lo + 1).min(n_bins - 1);
-
-            if lo < n_bins && hi_bin < n_bins && freqs[hi_bin] > freqs[lo] {
-                let frac = (target - freqs[lo]) / (freqs[hi_bin] - freqs[lo]);
-                let frac = frac.clamp(0.0, 1.0);
+            if let Some((lo, hi_bin, frac)) = bins_around(freqs.slice(s![..n_bins]), freqs[i] * h) {
                 for t in 0..n_frames {
                     result[(hi * n_bins + i, t)] =
                         (1.0 - frac) * s[(lo, t)] + frac * s[(hi_bin, t)];
@@ -112,6 +123,7 @@ pub fn interp_harmonics(
 }
 
 /// Extract energy at harmonics of a time-varying f0.
+/// A harmonic outside the frequencies gets `fill_value`.
 ///
 /// - `s`: Spectrogram (n_bins, n_frames)
 /// - `freqs`: Frequency for each bin
@@ -144,20 +156,8 @@ pub fn f0_harmonics(
             continue;
         }
         for (hi, &h) in harmonics.iter().enumerate() {
-            let target = f0[t] * h;
-            // Find nearest bin via linear interpolation
-            let mut lo = 0;
-            for k in 0..n_bins {
-                if freqs[k] <= target {
-                    lo = k;
-                }
-            }
-            let hi_bin = (lo + 1).min(n_bins - 1);
-            if freqs[hi_bin] > freqs[lo] {
-                let frac = ((target - freqs[lo]) / (freqs[hi_bin] - freqs[lo])).clamp(0.0, 1.0);
+            if let Some((lo, hi_bin, frac)) = bins_around(freqs.slice(s![..n_bins]), f0[t] * h) {
                 result[(hi, t)] = (1.0 - frac) * s[(lo, t)] + frac * s[(hi_bin, t)];
-            } else {
-                result[(hi, t)] = s[(lo, t)];
             }
         }
     }
@@ -168,6 +168,31 @@ pub fn f0_harmonics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bins at 0, 100, 200 and 300 Hz with the values 1, 2, 3 and 4.
+    fn ramp() -> (Array2<Float>, Array1<Float>) {
+        let s = Array2::from_shape_fn((4, 1), |(i, _)| i as Float + 1.0);
+        (s, Array1::from_shape_fn(4, |i| 100.0 * i as Float))
+    }
+
+    #[test]
+    fn harmonics_above_the_last_bin_are_not_read_from_it() {
+        let (s, freqs) = ramp();
+        // Row 100 Hz: 100 + 200 + 300 Hz; row 200 Hz: only itself; row 300 Hz: only itself.
+        let sal = salience(s.view(), freqs.view(), &[1, 2, 3], None, 0.0).unwrap();
+        assert_eq!(sal.column(0).to_vec(), [0.0, 2.0 + 3.0 + 4.0, 3.0, 4.0]);
+
+        // Twice 0, 100, 200 and 300 Hz; once and a half, where 1.5 * 200 Hz lies on the last bin.
+        let twice = interp_harmonics(s.view(), freqs.view(), &[2.0, 1.5], -1.0).unwrap();
+        assert_eq!(
+            twice.column(0).to_vec(),
+            [1.0, 3.0, -1.0, -1.0, 1.0, 2.5, 4.0, -1.0]
+        );
+
+        let f0 = ndarray::arr1(&[150.0]);
+        let row = f0_harmonics(s.view(), freqs.view(), f0.view(), &[1.0, 2.0, 3.0], -1.0).unwrap();
+        assert_eq!(row.column(0).to_vec(), [2.5, 4.0, -1.0]);
+    }
 
     #[test]
     fn test_salience_shape() {

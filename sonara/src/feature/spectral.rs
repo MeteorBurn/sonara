@@ -617,34 +617,63 @@ pub fn zero_crossing_rate(
     Ok(zcr)
 }
 
-/// Polynomial features — fit polynomial to each frame's spectrum.
+/// Highest order `poly_features` fits. Above it even f64 loses the digits an f32 result has: against
+/// numpy the coefficients differ by 3e-7 at order 7, by 8e-6 at 8 and by a fifth at 11.
+const POLY_MAX_ORDER: usize = 7;
+
+/// Polynomial features: the least-squares polynomial of each frame's spectrum over the frequency.
 ///
-/// Returns shape `(order + 1, n_frames)`.
+/// Returns the coefficients per Hz, shape `(order + 1, n_frames)`, the highest power in row 0 and
+/// the constant in the last row.
 pub fn poly_features(
     s_mag: ArrayView2<Float>,
     sr: Float,
     n_fft: usize,
     order: usize,
 ) -> Result<Spectrogram> {
-    let freqs = convert::fft_frequencies(sr, n_fft);
-    let n_frames = s_mag.ncols();
-    let n_bins = s_mag.nrows();
-    let mut result = Spectrogram::zeros((order + 1, n_frames));
-
-    // Simple least-squares polynomial fit per frame
-    for t in 0..n_frames {
-        // Fit polynomial of given order to (freq, magnitude) pairs
-        // For simplicity, use mean of magnitudes weighted by freq powers
-        for k in 0..=order {
-            let mut sum = 0.0;
-            for f in 0..n_bins.min(freqs.len()) {
-                sum += s_mag[(f, t)] * freqs[f].powi(k as i32);
-            }
-            result[(k, t)] = sum / n_bins as Float;
-        }
+    let n_bins = n_fft / 2 + 1;
+    if s_mag.nrows() != n_bins {
+        return Err(SonaraError::ShapeMismatch {
+            expected: format!("{n_bins} rows for n_fft {n_fft}"),
+            got: format!("{}", s_mag.nrows()),
+        });
+    }
+    if order >= n_bins || order > POLY_MAX_ORDER {
+        return Err(SonaraError::InvalidParameter {
+            param: "order",
+            reason: format!("must be at most {POLY_MAX_ORDER} and below the number of bins, {n_bins}"),
+        });
     }
 
-    Ok(result)
+    // In f64 and with the frequency from 0 to 1: powers of Hz are out of reach of f32.
+    let x = |bin: usize| bin as f64 / (n_bins - 1).max(1) as f64;
+    let power = |row: usize| (order - row) as i32;
+
+    // Normal equations (V'V) C = V'S, solved for V' once: every frame has the same V.
+    let mut system = Array2::<f64>::from_shape_fn((order + 1, order + 1 + n_bins), |(i, j)| {
+        if j <= order {
+            (0..n_bins).map(|b| x(b).powi(power(i) + power(j))).sum()
+        } else {
+            x(j - order - 1).powi(power(i))
+        }
+    });
+    for i in 0..=order {
+        let pivot = &system.row(i) / system[(i, i)];
+        for k in 0..=order {
+            let factor = system[(k, i)];
+            system.row_mut(k).scaled_add(-factor, &pivot);
+        }
+        system.row_mut(i).assign(&pivot);
+    }
+
+    let top = (n_bins - 1).max(1) as f64 * f64::from(sr) / n_fft as f64;
+    let mut fit = system
+        .slice(s![.., order + 1..])
+        .dot(&s_mag.mapv(f64::from));
+    for (i, mut row) in fit.rows_mut().into_iter().enumerate() {
+        row /= top.powi(power(i));
+    }
+    Ok(fit.mapv(|c| c as Float))
 }
 
 // ============================================================
@@ -687,6 +716,21 @@ fn get_magnitude_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poly_features_returns_the_coefficients_of_the_fit() {
+        // 2e-7 f^2 - 0.001 f + 3 over 1025 bins to 11 025 Hz
+        let freqs = convert::fft_frequencies(22050.0, 2048);
+        let s = Array2::from_shape_fn((1025, 1), |(b, _)| {
+            (2e-7 * freqs[b] - 0.001) * freqs[b] + 3.0
+        });
+        let c = poly_features(s.view(), 22050.0, 2048, 2).unwrap();
+        for (got, expected) in c.iter().zip([2e-7, -0.001, 3.0]) {
+            assert!((got / expected - 1.0).abs() < 1e-3, "{c}");
+        }
+        assert!(poly_features(s.view(), 22050.0, 1024, 1).is_err());
+        assert!(poly_features(s.view(), 22050.0, 2048, POLY_MAX_ORDER + 1).is_err());
+    }
 
     fn sine(freq: Float, sr: Float, dur: Float) -> Array1<Float> {
         let n = (sr * dur) as usize;

@@ -60,73 +60,79 @@ pub fn pythagorean_intervals(bins_per_octave: usize) -> Array1<Float> {
 
 /// Generate p-limit just intonation intervals.
 ///
-/// `p` is the prime limit (e.g., 5 for 5-limit, 7 for 7-limit).
-/// Returns intervals sorted within one octave.
+/// `p` is the prime limit (e.g., 5 for 5-limit, 7 for 7-limit). Returns `bins_per_octave` ratios
+/// from 1 to below 2, sorted; only 1 for a limit below 3.
+///
+/// The scale grows from 1/1 by the crystal growth of Tenney: next comes the ratio one step of one
+/// prime away from a chosen one that has the smallest sum of harmonic distances to all chosen ones.
+/// The prime 2, the octave, does not count. Of equal sums the simpler ratio wins, the one with the
+/// smaller product of numerator and denominator (Sabat 2008).
 pub fn plimit_intervals(p: usize, bins_per_octave: usize) -> Array1<Float> {
-    let primes: Vec<usize> = sieve_primes(p);
+    let primes: Vec<usize> = sieve_primes(p)
+        .into_iter()
+        .filter(|&prime| prime > 2)
+        .collect();
+    let logs: Vec<f64> = primes.iter().map(|&prime| (prime as f64).log2()).collect();
+    // A ratio is its exponents of the primes; its octave follows from them.
+    let pitch = |ratio: &[i32]| {
+        ratio
+            .iter()
+            .zip(&logs)
+            .map(|(&e, log)| f64::from(e) * log)
+            .sum::<f64>()
+    };
+    let weigh = |steps: &[i32]| {
+        steps
+            .iter()
+            .zip(&logs)
+            .map(|(&n, log)| f64::from(n.abs()) * log)
+            .sum::<f64>()
+    };
+    let log_product = |ratio: &[i32]| weigh(ratio) + pitch(ratio).floor().abs();
 
-    // Generate all ratios as products of prime powers
-    let max_power: i32 = 6;
-    let mut candidates = std::collections::HashSet::new();
-
-    // Exhaustive search: enumerate all combinations of prime powers
-    let n_primes = primes.len();
-    let powers_range: Vec<i32> = (-max_power..=max_power).collect();
-
-    // For up to 3 primes, enumerate directly
-    fn fold_octave(mut v: Float) -> Float {
-        while v >= 2.0 {
-            v /= 2.0;
-        }
-        while v < 1.0 {
-            v *= 2.0;
-        }
-        v
-    }
-
-    match n_primes {
-        0 => {}
-        1 => {
-            for &a in &powers_range {
-                let r = (primes[0] as Float).powi(a);
-                let f = fold_octave(r);
-                candidates.insert((f * 1e10).round() as i64);
+    let mut chosen: Vec<Vec<i32>> = Vec::new();
+    // Candidates with their distances to all chosen ratios, summed per prime: whole numbers, so
+    // that equal sums are equal.
+    let mut candidates: Vec<(Vec<i32>, Vec<i32>)> =
+        vec![(vec![0; primes.len()], vec![0; primes.len()])];
+    while chosen.len() < bins_per_octave && !candidates.is_empty() {
+        let best = (0..candidates.len())
+            .min_by(|&i, &j| {
+                let ((a, sum_a), (b, sum_b)) = (&candidates[i], &candidates[j]);
+                if sum_a == sum_b {
+                    log_product(a).total_cmp(&log_product(b))
+                } else {
+                    weigh(sum_a).total_cmp(&weigh(sum_b))
+                }
+            })
+            .expect("checked above");
+        let (ratio, _) = candidates.swap_remove(best);
+        for (other, sums) in &mut candidates {
+            for ((sum, a), b) in sums.iter_mut().zip(other).zip(&ratio) {
+                *sum += (*a - b).abs();
             }
         }
-        2 => {
-            for &a in &powers_range {
-                for &b in &powers_range {
-                    let r = (primes[0] as Float).powi(a) * (primes[1] as Float).powi(b);
-                    if r > 0.0 && r.is_finite() {
-                        let f = fold_octave(r);
-                        candidates.insert((f * 1e10).round() as i64);
-                    }
+        chosen.push(ratio.clone());
+        for i in 0..primes.len() {
+            for step in [-1, 1] {
+                let mut next = ratio.clone();
+                next[i] += step;
+                if !chosen.contains(&next) && candidates.iter().all(|(other, _)| *other != next) {
+                    let sums = (0..primes.len())
+                        .map(|k| chosen.iter().map(|c| (c[k] - next[k]).abs()).sum())
+                        .collect();
+                    candidates.push((next, sums));
                 }
             }
         }
-        _ => {
-            for &a in &powers_range {
-                for &b in &powers_range {
-                    for &c in &powers_range {
-                        let mut r = (primes[0] as Float).powi(a) * (primes[1] as Float).powi(b);
-                        if n_primes > 2 {
-                            r *= (primes[2] as Float).powi(c);
-                        }
-                        if r > 0.0 && r.is_finite() && r < 1e12 && r > 1e-12 {
-                            let f = fold_octave(r);
-                            candidates.insert((f * 1e10).round() as i64);
-                        }
-                    }
-                }
-            }
-        }
     }
 
-    let mut folded: Vec<Float> = candidates.into_iter().map(|v| v as Float / 1e10).collect();
-    folded.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    folded.truncate(bins_per_octave);
-
-    Array1::from_vec(folded)
+    let mut intervals: Vec<Float> = chosen
+        .iter()
+        .map(|ratio| pitch(ratio).rem_euclid(1.0).exp2() as Float)
+        .collect();
+    intervals.sort_by(Float::total_cmp);
+    Array1::from_vec(intervals)
 }
 
 fn sieve_primes(limit: usize) -> Vec<usize> {
@@ -156,6 +162,62 @@ mod tests {
         }
         // Should contain the perfect fifth 3/2 = 1.5
         assert!(intervals.iter().any(|&v| (v - 1.5).abs() < 1e-10));
+    }
+
+    /// Tenney's Figure 15, its 3-limit counterpart, and the just major scale.
+    #[test]
+    fn plimit_intervals_grow_the_published_scales() {
+        let scale =
+            |fractions: &[(Float, Float)]| fractions.iter().map(|(a, b)| a / b).collect::<Vec<_>>();
+        let five = [
+            (1.0, 1.0),
+            (16.0, 15.0),
+            (9.0, 8.0),
+            (6.0, 5.0),
+            (5.0, 4.0),
+            (4.0, 3.0),
+            (45.0, 32.0),
+            (3.0, 2.0),
+            (8.0, 5.0),
+            (5.0, 3.0),
+            (9.0, 5.0),
+            (15.0, 8.0),
+        ];
+        let three = [
+            (1.0, 1.0),
+            (256.0, 243.0),
+            (9.0, 8.0),
+            (32.0, 27.0),
+            (81.0, 64.0),
+            (4.0, 3.0),
+            (729.0, 512.0),
+            (3.0, 2.0),
+            (128.0, 81.0),
+            (27.0, 16.0),
+            (16.0, 9.0),
+            (243.0, 128.0),
+        ];
+        let major = [
+            (1.0, 1.0),
+            (9.0, 8.0),
+            (5.0, 4.0),
+            (4.0, 3.0),
+            (3.0, 2.0),
+            (5.0, 3.0),
+            (15.0, 8.0),
+        ];
+        for (p, expected) in [
+            (5, scale(&five)),
+            (3, scale(&three)),
+            (5, scale(&major)),
+            (2, vec![1.0]),
+        ] {
+            let got = plimit_intervals(p, if p == 2 { 12 } else { expected.len() });
+            assert_eq!(got.len(), expected.len());
+            for (g, e) in got.iter().zip(&expected) {
+                assert_abs_diff_eq!(*g, *e, epsilon = 2.0 * Float::EPSILON);
+            }
+        }
     }
 
     #[test]
