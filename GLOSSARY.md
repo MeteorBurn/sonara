@@ -55,6 +55,10 @@ _Avoid_: window, block
 The result of one track analysis: the track's descriptors and the settings they were measured with.
 _Avoid_: card, report
 
+**Stored record**:
+A record that was kept after its track analysis and is read back later.
+_Avoid_: cached record, old record
+
 **Descriptor**:
 One measured property of a track's sound, such as tempo, key or loudness.
 _Avoid_: metric, tag
@@ -67,9 +71,17 @@ _Avoid_: distilled model, learned descriptor
 The part of a record that says how it was made: the settings and the version of the analysis.
 _Avoid_: metadata, tags
 
+**Schema**:
+What the fields of a record mean and how they are measured, under one number. Records of different schemas are not comparable.
+_Avoid_: format, layout, record version
+
 **Augment**:
-To add missing features to a stored record without repeating the whole analysis.
+To add missing features to a stored record without repeating the whole analysis, measured with the settings of that record.
 _Avoid_: update, migrate
+
+**Evidence**:
+The fields of a record from which a feature can be calculated without the audio.
+_Avoid_: dependency, input fields
 
 **Confidence**:
 How far a measured value can be trusted. It is not the probability that the value is right.
@@ -78,6 +90,10 @@ _Avoid_: probability, accuracy
 **Absent value**:
 A field with no value because its feature was not requested or the property is undefined on the track.
 _Avoid_: abstention, undecidable value
+
+**Missing field**:
+A field of a core feature that a stored record lacks. Every track analysis writes it, so the record is damaged, and nothing is calculated in its place.
+_Avoid_: absent value, empty field
 
 **Abstention**:
 A measurement that ran but could not decide: the record says so instead of giving a value, and the confidence is kept.
