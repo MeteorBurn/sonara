@@ -16,7 +16,9 @@ pub(crate) fn sine(freq: Float, sr: u32, dur: Float) -> Array1<Float> {
 
 /// The channel measures of a mono signal, for tests that call the core directly.
 pub(crate) fn measured(y: &Array1<Float>, sr: u32, config: &AnalysisConfig) -> ChannelMeasures {
-    measure_channels(y.view().insert_axis(ndarray::Axis(0)), sr, config).unwrap()
+    measure_channels(y.view().insert_axis(ndarray::Axis(0)), sr, config)
+        .unwrap()
+        .0
 }
 
 pub(crate) fn fixture(name: &str) -> std::path::PathBuf {

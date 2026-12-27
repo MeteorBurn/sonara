@@ -3,9 +3,7 @@
 
 use std::path::Path;
 
-#[cfg(feature = "bench-internals")]
-use ndarray::Array1;
-use ndarray::ArrayView2;
+use ndarray::{Array1, ArrayView2};
 use rayon::prelude::*;
 
 use super::config::AnalysisConfig;
@@ -57,12 +55,13 @@ pub(crate) struct ChannelMeasures {
 }
 
 /// Validate `channels` (n_channels, n_samples) at `sr` and measure what the
-/// configuration asks of them. The integrated loudness is always measured.
+/// configuration asks of them. The integrated loudness is always measured. The mono mix
+/// comes back when the measures needed it, so that the analysis does not mix again.
 pub(crate) fn measure_channels(
     channels: ArrayView2<Float>,
     sr: u32,
     config: &AnalysisConfig,
-) -> Result<ChannelMeasures> {
+) -> Result<(ChannelMeasures, Option<Array1<Float>>)> {
     if sr == 0 {
         return Err(SonaraError::InvalidParameter {
             param: "sr",
@@ -105,22 +104,22 @@ pub(crate) fn measure_channels(
                         || {
                             let wants_aggression = config.wants("aggression");
                             if !wants_aggression && !config.wants("structure") {
-                                return Ok((None, None));
+                                return Ok((None, None, None));
                             }
                             let mono = audio::to_mono(channels);
                             let lufs = crate::native_dynamics::mono_lufs(mono.view(), sr);
                             wants_aggression
-                                .then(|| aggression_sharpness_roughness(mono, lufs, sr))
+                                .then(|| aggression_sharpness_roughness(mono.view(), lufs, sr))
                                 .transpose()
-                                .map(|pair| (lufs, pair))
+                                .map(|pair| (lufs, pair, Some(mono)))
                         },
                     )
                 },
             )
         },
     );
-    let (mono_lufs, sharpness_roughness) = mono?;
-    Ok(ChannelMeasures {
+    let (mono_lufs, sharpness_roughness, mono) = mono?;
+    let measured = ChannelMeasures {
         channels: channels.nrows(),
         sample_rate: sr,
         loudness,
@@ -129,7 +128,8 @@ pub(crate) fn measure_channels(
         mono_lufs,
         sharpness_roughness,
         grid: crate::rekordbox::beat_grid(channels, sr, config.grid_mode, config.bpm_range())?,
-    })
+    };
+    Ok((measured, mono))
 }
 
 /// Analyze a track from a file path with the given configuration: the decoded
@@ -145,18 +145,25 @@ fn analyze_file_unguarded(path: &Path, sr: u32, config: &AnalysisConfig) -> Resu
     let (samples, native_sr, n_channels, tags) =
         audio::decode_interleaved(path, config.wants("tags"))?;
     // The decoder's interleaved frames, seen as (n_channels, n_samples): the
-    // channels are measured in place and then mixed down inside the same
-    // buffer, so the file is held once; another grid mode holds a second copy for a
-    // while when the file is not stereo at 44.1 or 48 kHz.
+    // channels are measured in place. A mono mix made by the measures lives beside
+    // this buffer until they end; without one the frames are mixed inside the
+    // buffer, so the file is held once. Another grid mode holds a second copy for
+    // a while when the file is not stereo at 44.1 or 48 kHz.
     let frames = (samples.len() / n_channels, n_channels);
-    let measured = measure_channels(
+    let (measured, mono) = measure_channels(
         ArrayView2::from_shape(frames, &samples[..frames.0 * frames.1])
             .expect("the slice holds whole frames")
             .reversed_axes(),
         native_sr,
         config,
     )?;
-    let native = audio::downmix_interleaved(samples, n_channels);
+    let native = match mono {
+        Some(mono) => {
+            drop(samples);
+            mono
+        }
+        None => audio::downmix_interleaved(samples, n_channels),
+    };
     let mut result = analyze_native_mono(native.into(), native_sr, sr, config, measured)?;
     result.tags = tags;
     Ok(result)
@@ -178,11 +185,12 @@ pub fn analyze_channels(
 ) -> Result<TrackAnalysis> {
     catch_analysis_panic(|| {
         config.validate()?;
-        let measured = measure_channels(channels, channels_sr, config)?;
+        let (measured, mono) = measure_channels(channels, channels_sr, config)?;
         let native = if channels.nrows() == 1 {
+            drop(mono);
             ndarray::CowArray::from(channels.row(0))
         } else {
-            audio::to_mono(channels).into()
+            mono.unwrap_or_else(|| audio::to_mono(channels)).into()
         };
         analyze_native_mono(native, channels_sr, sr, config, measured)
     })
@@ -295,7 +303,6 @@ mod tests {
     use crate::analyze::augment::merge_feature_fields;
     use crate::analyze::test_support::*;
     use crate::analyze::*;
-    use ndarray::Array1;
     use std::collections::HashSet;
 
     /// A file's channels as (n_channels, n_samples), de-interleaved one sample
@@ -603,11 +610,19 @@ mod tests {
         let stereo = write_stereo_field_wav("route");
         for path in [&at_44k, &at_48k, &stereo] {
             let (channels, native_sr) = decoded_channels(path);
-            for sr in [0, 22050] {
-                let from_channels =
-                    analyze_channels(channels.view(), native_sr, sr, &full()).unwrap();
-                let from_file = analyze_file(path, sr, &full()).unwrap();
-                assert!(from_file == from_channels, "{} sr={sr}", path.display());
+            // `full` takes the mono mix of the channel measures; `compact` mixes a file in place.
+            for config in [full(), compact()] {
+                for sr in [0, 22050] {
+                    let from_channels =
+                        analyze_channels(channels.view(), native_sr, sr, &config).unwrap();
+                    let from_file = analyze_file(path, sr, &config).unwrap();
+                    assert!(
+                        from_file == from_channels,
+                        "{} {:?} sr={sr}",
+                        path.display(),
+                        config.mode
+                    );
+                }
             }
             let _ = std::fs::remove_file(path);
         }

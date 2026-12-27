@@ -2,7 +2,7 @@
 //! and the roughness (`feature/roughness.rs`) of the input's own mono mix, measured once per
 //! input from `measure_channels` (`analyze/input.rs`), whatever the analysis rate.
 
-use ndarray::Array1;
+use ndarray::ArrayView1;
 
 use crate::core::audio;
 use crate::error::Result;
@@ -19,7 +19,7 @@ const LISTENING_LEVEL_DB: f64 = 73.0;
 /// an input at `sr`, played at [`LISTENING_LEVEL_DB`]; `lufs` is the integrated loudness of
 /// `mono`. Both are 0 without one: silence, or less than one 400 ms gating block.
 pub(crate) fn aggression_sharpness_roughness(
-    mono: Array1<Float>,
+    mono: ArrayView1<Float>,
     lufs: Option<Float>,
     sr: u32,
 ) -> Result<(Float, Float)> {
@@ -28,8 +28,7 @@ pub(crate) fn aggression_sharpness_roughness(
     };
     let gain_db = LISTENING_LEVEL_DB - f64::from(lufs);
     let pascals = (20e-6 * 10f64.powf(gain_db / 20.0)) as Float;
-    let resampled = audio::resample(mono.view(), sr, ROUGHNESS_SAMPLE_RATE)?;
-    drop(mono);
+    let resampled = audio::resample(mono, sr, ROUGHNESS_SAMPLE_RATE)?;
     let (mut pressure, _) = resampled.into_raw_vec_and_offset();
     pressure.iter_mut().for_each(|sample| *sample *= pascals);
     Ok((sharpness_din(&pressure)?, roughness_ecma(pressure)?))
@@ -38,6 +37,8 @@ pub(crate) fn aggression_sharpness_roughness(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ndarray::Array1;
+
     use crate::analyze::test_support::feature_config;
     use crate::native_dynamics::mono_lufs;
 
@@ -60,7 +61,7 @@ mod tests {
     fn sharpness_and_roughness_are_sample_rate_robust() {
         let measure = |signal: &Array1<Float>, sample_rate: u32| {
             let lufs = mono_lufs(signal.view(), sample_rate);
-            aggression_sharpness_roughness(signal.clone(), lufs, sample_rate).unwrap()
+            aggression_sharpness_roughness(signal.view(), lufs, sample_rate).unwrap()
         };
         let signal = aggression_fixture(22_050);
         let (sharpness, roughness) = measure(&signal, 22_050);
@@ -87,7 +88,7 @@ mod tests {
                 amplitude * (2.0 * std::f32::consts::PI * 440.0 * index as Float / 44_100.0).sin()
             });
             let lufs = mono_lufs(tone.view(), 44_100);
-            aggression_sharpness_roughness(tone, lufs, 44_100).unwrap()
+            aggression_sharpness_roughness(tone.view(), lufs, 44_100).unwrap()
         };
         assert_eq!(measure(88_200, 0.0), (0.0, 0.0));
         // Below one 400 ms gating block (17 640 samples) the loudness is undefined.
