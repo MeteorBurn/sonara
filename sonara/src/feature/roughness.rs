@@ -16,10 +16,11 @@ use std::sync::{Arc, OnceLock};
 
 use num_complex::Complex;
 use rayon::prelude::*;
+use realfft::RealToComplex;
 use rustfft::{Fft, FftPlanner};
 
 use crate::core::fft;
-use crate::error::Result;
+use crate::error::{Result, SonaraError};
 use crate::types::Float;
 
 /// Sample rate the standard is defined at (5.1.1).
@@ -116,15 +117,27 @@ struct Band {
     q2_low: f64,
 }
 
+/// Precomputed `(threshold_pa, (exponent - previous) / 1.5)` for [`basis_loudness`].
+struct CompressionStage {
+    threshold_pa: f64,
+    exp_delta: f64,
+}
+
 struct Tables {
     bands: Vec<Band>,
     inverse: Arc<dyn Fft<Float>>,
+    forward_frame: Arc<dyn RealToComplex<Float>>,
+    forward_envelope: Arc<dyn RealToComplex<Float>>,
     window: Vec<Float>,
+    fade_in: [Float; 240],
+    compression: [CompressionStage; 8],
+    noise_exp: [f64; RATES],
 }
 
 struct Scratch {
     frame: Vec<Float>,
     spectrum: Vec<Complex<Float>>,
+    frame_fft_scratch: Vec<Complex<Float>>,
     spectrum_re: Vec<Float>,
     spectrum_im: Vec<Float>,
     folded_re: Vec<Float>,
@@ -133,6 +146,7 @@ struct Scratch {
     fft: Vec<Complex<Float>>,
     envelope: Vec<Float>,
     envelope_spectrum: Vec<Complex<Float>>,
+    envelope_fft_scratch: Vec<Complex<Float>>,
     /// Envelope power spectra per band, and their means over neighbouring bands.
     power: Vec<[f64; RATES]>,
     averaged: Vec<[f64; RATES]>,
@@ -140,16 +154,35 @@ struct Scratch {
 
 fn tables() -> &'static Tables {
     static TABLES: OnceLock<Tables> = OnceLock::new();
-    TABLES.get_or_init(|| Tables {
-        bands: (0..BANDS).map(band_table).collect(),
-        inverse: FftPlanner::new().plan_fft_inverse(FOLDED),
-        // Footnote 29.
-        window: (0..ENVELOPE)
-            .map(|n| {
-                let phase = 2.0 * PI * n as f64 / ENVELOPE as f64;
-                ((0.5 - 0.5 * phase.cos()) / 0.375_f64.sqrt()) as Float
-            })
-            .collect(),
+    TABLES.get_or_init(|| {
+        let mut previous = 1.0;
+        let compression = COMPRESSION.map(|(level, exponent)| {
+            let stage = CompressionStage {
+                threshold_pa: 20e-6 * 10f64.powf(level / 20.0),
+                exp_delta: (exponent - previous) / 1.5,
+            };
+            previous = exponent;
+            stage
+        });
+        let fade_in = std::array::from_fn(|n| (0.5 - 0.5 * (PI * n as f64 / 240.0).cos()) as Float);
+        let noise_exp =
+            std::array::from_fn(|k| (0.1891 * (0.0120 * k as f64).exp()).min(1.0));
+        Tables {
+            bands: (0..BANDS).map(band_table).collect(),
+            inverse: FftPlanner::new().plan_fft_inverse(FOLDED),
+            forward_frame: fft::plan_forward(FRAME),
+            forward_envelope: fft::plan_forward(ENVELOPE),
+            // Footnote 29.
+            window: (0..ENVELOPE)
+                .map(|n| {
+                    let phase = 2.0 * PI * n as f64 / ENVELOPE as f64;
+                    ((0.5 - 0.5 * phase.cos()) / 0.375_f64.sqrt()) as Float
+                })
+                .collect(),
+            fade_in,
+            compression,
+            noise_exp,
+        }
     })
 }
 
@@ -218,11 +251,7 @@ fn ear_response(omega: f64) -> Complex<f64> {
 
 /// Roughness R in asper (7.1.10) of a sound pressure signal in pascals at 48 kHz. 0 for a
 /// signal without two blocks to interpolate between.
-pub(crate) fn roughness_ecma(mut pressure: Vec<Float>) -> Result<Float> {
-    // Fade-in over 5 ms (Formula 1).
-    for (n, sample) in pressure.iter_mut().take(240).enumerate() {
-        *sample *= (0.5 - 0.5 * (PI * n as f64 / 240.0).cos()) as Float;
-    }
+pub(crate) fn roughness_ecma(pressure: &[Float]) -> Result<Float> {
     // The zeros the standard puts before the signal are one block long, so the blocks end at
     // sample 0, at every hop and, last, at the end of the signal (5.1.5.2).
     let mut ends: Vec<usize> = (0..=pressure.len()).step_by(HOP).collect();
@@ -239,6 +268,7 @@ pub(crate) fn roughness_ecma(mut pressure: Vec<Float>) -> Result<Float> {
             || Scratch {
                 frame: vec![0.0; FRAME],
                 spectrum: vec![Complex::default(); FRAME / 2 + 1],
+                frame_fft_scratch: tables.forward_frame.make_scratch_vec(),
                 spectrum_re: vec![0.0; FRAME / 2],
                 spectrum_im: vec![0.0; FRAME / 2],
                 folded_re: vec![0.0; FOLDED],
@@ -247,11 +277,13 @@ pub(crate) fn roughness_ecma(mut pressure: Vec<Float>) -> Result<Float> {
                 fft: vec![Complex::default(); tables.inverse.get_inplace_scratch_len()],
                 envelope: vec![0.0; ENVELOPE],
                 envelope_spectrum: vec![Complex::default(); RATES],
+                envelope_fft_scratch: tables.forward_envelope.make_scratch_vec(),
                 power: vec![[0.0; RATES]; BANDS],
                 averaged: vec![[0.0; RATES]; BANDS],
             },
             |scratch, &end| {
-                block_amplitudes(tables, scratch, &pressure[end.saturating_sub(FRAME)..end])
+                let start = end.saturating_sub(FRAME);
+                block_amplitudes(tables, scratch, &pressure[start..end], start)
             },
         )
         .collect::<Result<Vec<Bands>>>()?;
@@ -266,12 +298,35 @@ fn folds(values: &[Float]) -> &[[Float; FOLDED]] {
 
 /// Uncalibrated specific roughness A(l, z) of the block that ends with `samples`, which reach
 /// back up to `FRAME`; what is missing is the silence before the signal.
-fn block_amplitudes(tables: &Tables, scratch: &mut Scratch, samples: &[Float]) -> Result<Bands> {
+fn block_amplitudes(
+    tables: &Tables,
+    scratch: &mut Scratch,
+    samples: &[Float],
+    start: usize,
+) -> Result<Bands> {
     let mut amplitudes = [0.0; BANDS];
     let silence = FRAME - samples.len();
     scratch.frame[..silence].fill(0.0);
     scratch.frame[silence..].copy_from_slice(samples);
-    fft::rfft(&mut scratch.frame, &mut scratch.spectrum)?;
+    // Fade-in over the first 5 ms (240 samples, Formula 1), applied only to blocks
+    // overlapping sample 0..240 so the caller's pressure slice stays immutable.
+    if start < tables.fade_in.len() {
+        let fade_len = (tables.fade_in.len() - start).min(samples.len());
+        for (dst, &fade) in scratch.frame[silence..silence + fade_len]
+            .iter_mut()
+            .zip(&tables.fade_in[start..start + fade_len])
+        {
+            *dst *= fade;
+        }
+    }
+    tables
+        .forward_frame
+        .process_with_scratch(
+            &mut scratch.frame,
+            &mut scratch.spectrum,
+            &mut scratch.frame_fft_scratch,
+        )
+        .map_err(|e| SonaraError::Fft(e.to_string()))?;
     for ((re, im), bin) in scratch
         .spectrum_re
         .iter_mut()
@@ -317,12 +372,23 @@ fn block_amplitudes(tables: &Tables, scratch: &mut Scratch, samples: &[Float]) -
             *out = square.sqrt() * window;
             energy[z] += f64::from(*out * *out);
         }
-        loudness[z] = basis_loudness((square_sum / (2 * ENVELOPE) as f64).sqrt(), band.threshold);
+        loudness[z] = basis_loudness(
+            (square_sum / (2 * ENVELOPE) as f64).sqrt(),
+            band.threshold,
+            &tables.compression,
+        );
         if loudness[z] == 0.0 {
             scratch.power[z].fill(0.0);
             continue;
         }
-        fft::rfft(&mut scratch.envelope, &mut scratch.envelope_spectrum)?;
+        tables
+            .forward_envelope
+            .process_with_scratch(
+                &mut scratch.envelope,
+                &mut scratch.envelope_spectrum,
+                &mut scratch.envelope_fft_scratch,
+            )
+            .map_err(|e| SonaraError::Fft(e.to_string()))?;
         for (out, bin) in scratch.power[z].iter_mut().zip(&scratch.envelope_spectrum) {
             *out = f64::from(bin.norm_sqr());
         }
@@ -355,7 +421,7 @@ fn block_amplitudes(tables: &Tables, scratch: &mut Scratch, samples: &[Float]) -
             .zip(&*mean)
             .for_each(|(s, value)| *s += value);
     }
-    let weights = noise_weights(&sum);
+    let weights = noise_weights(&sum, &tables.noise_exp);
     if weights.iter().all(|&w| w == 0.0) {
         return Ok(amplitudes);
     }
@@ -374,26 +440,28 @@ fn block_amplitudes(tables: &Tables, scratch: &mut Scratch, samples: &[Float]) -
 }
 
 /// Specific basis loudness of a band's RMS in pascals (Formulae 23 to 25).
-fn basis_loudness(rms: f64, threshold: f64) -> f64 {
+fn basis_loudness(rms: f64, threshold: f64, stages: &[CompressionStage; 8]) -> f64 {
     let mut loudness = 0.0211964 * rms / 20e-6;
-    let mut previous = 1.0;
-    for (level, exponent) in COMPRESSION {
-        let ratio = rms / (20e-6 * 10f64.powf(level / 20.0));
-        loudness *= (1.0 + ratio.powf(1.5)).powf((exponent - previous) / 1.5);
-        previous = exponent;
+    for stage in stages {
+        let ratio = rms / stage.threshold_pa;
+        loudness *= (1.0 + ratio * ratio.sqrt()).powf(stage.exp_delta);
     }
     (loudness - threshold).max(0.0)
 }
 
 /// Noise suppression weights of the modulation rates from the sum of the averaged spectra over
 /// the bands (Formulae 70 and 71).
-fn noise_weights(sum: &[f64; RATES]) -> [f64; RATES] {
-    let mut sorted = sum[2..ENVELOPE / 2].to_vec();
-    sorted.sort_unstable_by(f64::total_cmp);
-    let median = (sorted[sorted.len() / 2 - 1] + sorted[sorted.len() / 2]) / 2.0;
-    let raw: [f64; RATES] = std::array::from_fn(|k| {
-        0.0856 * sum[k] / (median + 1e-10) * (0.1891 * (0.0120 * k as f64).exp()).min(1.0)
-    });
+fn noise_weights(sum: &[f64; RATES], noise_exp: &[f64; RATES]) -> [f64; RATES] {
+    const N_RANGE: usize = ENVELOPE / 2 - 2; // 254 (even)
+    let mut buf = [0.0_f64; N_RANGE];
+    buf.copy_from_slice(&sum[2..ENVELOPE / 2]);
+    let mid = N_RANGE / 2;
+    let (left, hi_ref, _) = buf.select_nth_unstable_by(mid, f64::total_cmp);
+    let lo = left.iter().copied().max_by(f64::total_cmp).unwrap_or(0.0);
+    let median = (lo + *hi_ref) / 2.0;
+    let denom = median + 1e-10;
+    let raw: [f64; RATES] =
+        std::array::from_fn(|k| 0.0856 * sum[k] / denom * noise_exp[k]);
     let floor = 0.05 * raw[2..ENVELOPE / 2].iter().copied().fold(0.0, f64::max);
     raw.map(|w| {
         if w >= floor {
@@ -404,48 +472,64 @@ fn noise_weights(sum: &[f64; RATES]) -> [f64; RATES] {
     })
 }
 
+const MAX_MOD_PEAKS: usize = 10;
+
 /// Weighted sum of the modulation peaks of one band (7.1.5).
 fn band_amplitude(spectrum: &[f64; RATES], band: &Band) -> f64 {
     // Peak rates with their amplitudes after the weighting of the high rates (Formula 83).
-    let peaks: Vec<Peak> = modulation_peaks(spectrum)
-        .into_iter()
-        .map(|(rate, amplitude)| {
-            let weight = if rate <= RATE_STEP {
-                0.0
-            } else if rate <= band.peak_rate {
-                band.scale
-            } else {
-                rate_weight(rate, band.peak_rate, 1.2822, band.q2_high) * band.scale
-            };
-            (rate, amplitude * weight)
-        })
-        .collect();
+    let (raw_peaks, n_peaks) = modulation_peaks(spectrum);
+    if n_peaks == 0 {
+        return 0.0;
+    }
+    let mut peaks = [(0.0_f64, 0.0_f64); MAX_MOD_PEAKS];
+    for i in 0..n_peaks {
+        let (rate, amplitude) = raw_peaks[i];
+        let weight = if rate <= RATE_STEP {
+            0.0
+        } else if rate <= band.peak_rate {
+            band.scale
+        } else {
+            rate_weight(rate, band.peak_rate, 1.2822, band.q2_high) * band.scale
+        };
+        peaks[i] = (rate, amplitude * weight);
+    }
+    let peaks_slice = &peaks[..n_peaks];
 
     // The fundamental whose harmonics hold the most energy (Formula 91).
-    let mut best: Option<(f64, f64, Vec<Peak>)> = None;
-    for &(fundamental, _) in peaks.iter().filter(|(rate, _)| *rate > 0.0) {
-        let members = harmonics(&peaks, fundamental);
-        let energy: f64 = members.iter().map(|(_, a)| a).sum();
-        if best.as_ref().is_none_or(|(most, ..)| energy > *most) {
-            best = Some((energy, fundamental, members));
+    let mut best_found = false;
+    let mut best_energy = 0.0_f64;
+    let mut best_fundamental = 0.0_f64;
+    let mut best_members = [(0.0_f64, 0.0_f64); MAX_MOD_PEAKS];
+    let mut best_members_len = 0usize;
+
+    for &(fundamental, _) in peaks_slice.iter().filter(|(rate, _)| *rate > 0.0) {
+        let (members, m_len) = harmonics(peaks_slice, fundamental);
+        let energy: f64 = members[..m_len].iter().map(|(_, a)| a).sum();
+        if !best_found || energy > best_energy {
+            best_found = true;
+            best_energy = energy;
+            best_fundamental = fundamental;
+            best_members = members;
+            best_members_len = m_len;
         }
     }
-    let Some((energy, fundamental, members)) = best else {
+    if !best_found {
         return 0.0;
-    };
+    }
+    let members = &best_members[..best_members_len];
     // Formulae 92 to 94; the first of equal amplitudes is the peak.
     let peak = members.iter().fold(
         (0.0, f64::NEG_INFINITY),
         |top, &m| if m.1 > top.1 { m } else { top },
     );
-    let gravity = members.iter().map(|(f, a)| f * a).sum::<f64>() / (energy + EPSILON);
-    let mut amplitude = (1.0 + 0.1 * (gravity - peak.0).abs().powf(0.749)) * energy;
+    let gravity = members.iter().map(|(f, a)| f * a).sum::<f64>() / (best_energy + EPSILON);
+    let mut amplitude = (1.0 + 0.1 * (gravity - peak.0).abs().powf(0.749)) * best_energy;
     // Formula 95.
-    if fundamental <= RATE_STEP {
+    if best_fundamental <= RATE_STEP {
         return 0.0;
     }
-    if fundamental <= band.peak_rate {
-        amplitude *= rate_weight(fundamental, band.peak_rate, 0.7066, band.q2_low);
+    if best_fundamental <= band.peak_rate {
+        amplitude *= rate_weight(best_fundamental, band.peak_rate, 0.7066, band.q2_low);
     }
     if amplitude >= 0.074376 {
         amplitude
@@ -462,33 +546,42 @@ fn rate_weight(rate: f64, peak_rate: f64, q1: f64, q2: f64) -> f64 {
 
 /// The peaks near a whole multiple of `fundamental`, the closest one per multiple and no
 /// further than 4 % (Formulae 88 to 90).
-fn harmonics(peaks: &[Peak], fundamental: f64) -> Vec<Peak> {
-    // Multiple, deviation, peak.
-    let mut closest: Vec<(f64, f64, Peak)> = Vec::with_capacity(peaks.len());
+fn harmonics(peaks: &[Peak], fundamental: f64) -> ([Peak; MAX_MOD_PEAKS], usize) {
+    // Multiple, deviation, peak. At most `peaks.len() <= MAX_MOD_PEAKS` distinct multiples.
+    let mut closest = [(0.0_f64, 0.0_f64, (0.0_f64, 0.0_f64)); MAX_MOD_PEAKS];
+    let mut closest_len = 0usize;
     for &peak in peaks {
         let multiple = (peak.0 / fundamental).round_ties_even();
         if multiple < 1.0 {
             continue;
         }
         let deviation = (peak.0 / (multiple * fundamental) - 1.0).abs();
-        match closest.iter_mut().find(|c| c.0 == multiple) {
+        match closest[..closest_len].iter_mut().find(|c| c.0 == multiple) {
             Some(c) if deviation < c.1 => *c = (multiple, deviation, peak),
             Some(_) => {}
-            None => closest.push((multiple, deviation, peak)),
+            None => {
+                closest[closest_len] = (multiple, deviation, peak);
+                closest_len += 1;
+            }
         }
     }
-    closest
-        .into_iter()
-        .filter(|c| c.1 < 0.04)
-        .map(|c| c.2)
-        .collect()
+    let mut out = [(0.0_f64, 0.0_f64); MAX_MOD_PEAKS];
+    let mut out_len = 0usize;
+    for c in &closest[..closest_len] {
+        if c.1 < 0.04 {
+            out[out_len] = c.2;
+            out_len += 1;
+        }
+    }
+    (out, out_len)
 }
 
 /// Rate in Hz and amplitude of up to ten most prominent peaks, by rising rate (7.1.5.1).
-fn modulation_peaks(spectrum: &[f64; RATES]) -> Vec<Peak> {
+fn modulation_peaks(spectrum: &[f64; RATES]) -> ([Peak; MAX_MOD_PEAKS], usize) {
     let range = &spectrum[2..ENVELOPE / 2];
-    // Index and prominence.
-    let mut peaks: Vec<(usize, f64)> = Vec::new();
+    // At most (254 - 2) / 2 + 1 = 127 local maxima exist in `range`.
+    let mut peaks = [(0usize, 0.0_f64); 128];
+    let mut len = 0usize;
     let mut i = 1;
     while i + 1 < range.len() {
         // A flat top counts as one peak, at its middle.
@@ -498,39 +591,61 @@ fn modulation_peaks(spectrum: &[f64; RATES]) -> Vec<Peak> {
         }
         if range[i - 1] < range[i] && range[end] < range[i] {
             let height = range[i];
-            let valley = |side: &mut dyn Iterator<Item = &f64>| {
-                side.take_while(|&&v| v <= height)
-                    .copied()
-                    .fold(height, f64::min)
-            };
-            let left = valley(&mut range[..i].iter().rev());
-            let right = valley(&mut range[end..].iter());
-            peaks.push(((i + end - 1) / 2 + 2, height - left.max(right)));
+            let mut left = height;
+            for &v in range[..i].iter().rev() {
+                if v > height {
+                    break;
+                }
+                if v < left {
+                    left = v;
+                }
+            }
+            let mut right = height;
+            for &v in &range[end..] {
+                if v > height {
+                    break;
+                }
+                if v < right {
+                    right = v;
+                }
+            }
+            peaks[len] = ((i + end - 1) / 2 + 2, height - left.max(right));
+            len += 1;
         }
         i = end;
     }
-    if peaks.len() > 10 {
-        peaks.sort_by(|a, b| b.1.total_cmp(&a.1));
-        peaks.truncate(10);
-        peaks.sort_unstable_by_key(|p| p.0);
+    if len > MAX_MOD_PEAKS {
+        // Tie-break by ascending bin index `p.0` to match the stable sort order of the
+        // original ascending-index scan without heap allocation.
+        let by_prominence =
+            |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+        peaks[..len].select_nth_unstable_by(MAX_MOD_PEAKS - 1, by_prominence);
+        len = MAX_MOD_PEAKS;
+        peaks[..len].sort_unstable_by_key(|p| p.0);
     }
-    let highest = peaks.iter().map(|p| spectrum[p.0]).fold(0.0, f64::max);
-    peaks
-        .into_iter()
-        .filter(|p| spectrum[p.0] > 0.05 * highest)
-        .map(|(k, _)| {
-            let [before, at, after] = [spectrum[k - 1], spectrum[k], spectrum[k + 1]];
-            // The vertex of the parabola through the three bins (Formulae 73 to 76).
-            let curvature = (before - 2.0 * at + after) / 2.0;
-            let offset = if curvature.abs() > EPSILON {
-                (before - after) / (4.0 * curvature)
-            } else {
-                0.0
-            };
-            let rate = (k as f64 + offset) * RATE_STEP;
-            (rate + rate_bias(rate), before + at + after)
-        })
-        .collect()
+    let highest = peaks[..len]
+        .iter()
+        .map(|p| spectrum[p.0])
+        .fold(0.0, f64::max);
+    let mut out = [(0.0_f64, 0.0_f64); MAX_MOD_PEAKS];
+    let mut out_len = 0usize;
+    for &(k, _) in &peaks[..len] {
+        if spectrum[k] <= 0.05 * highest {
+            continue;
+        }
+        let [before, at, after] = [spectrum[k - 1], spectrum[k], spectrum[k + 1]];
+        // The vertex of the parabola through the three bins (Formulae 73 to 76).
+        let curvature = (before - 2.0 * at + after) / 2.0;
+        let offset = if curvature.abs() > EPSILON {
+            (before - after) / (4.0 * curvature)
+        } else {
+            0.0
+        };
+        let rate = (k as f64 + offset) * RATE_STEP;
+        out[out_len] = (rate + rate_bias(rate), before + at + after);
+        out_len += 1;
+    }
+    (out, out_len)
 }
 
 /// Bias correction of a fitted modulation rate (Formulae 78 to 81).
@@ -649,13 +764,25 @@ fn hermite_slopes(times: &[f64], values: &[Bands]) -> Vec<Bands> {
 
 /// The 90th percentile of R(l50) after the settling time (7.1.10).
 fn single_value(mut roughness: Vec<f64>) -> f64 {
-    if roughness.len() > SETTLING {
-        roughness.drain(..SETTLING);
-    }
-    roughness.sort_unstable_by(f64::total_cmp);
-    let position = 0.9 * (roughness.len() - 1) as f64;
-    let lower = roughness[position.floor() as usize];
-    let upper = roughness[position.ceil() as usize];
+    let slice = if roughness.len() > SETTLING {
+        &mut roughness[SETTLING..]
+    } else {
+        &mut roughness[..]
+    };
+    let position = 0.9 * (slice.len() - 1) as f64;
+    let lo = position.floor() as usize;
+    let hi = position.ceil() as usize;
+    let (_, lower_ref, right) = slice.select_nth_unstable_by(lo, f64::total_cmp);
+    let lower = *lower_ref;
+    let upper = if hi == lo {
+        lower
+    } else {
+        right
+            .iter()
+            .copied()
+            .min_by(f64::total_cmp)
+            .unwrap_or(lower)
+    };
     lower + (upper - lower) * position.fract()
 }
 
@@ -669,14 +796,14 @@ mod tests {
         let rms = 20e-6 * 10f64.powf(60.0 / 20.0);
         // The modulated tone's mean square is (1 + 1/2) / 2.
         let amplitude = rms / 0.75_f64.sqrt();
-        let tone = (0..4 * 48_000)
+        let tone: Vec<Float> = (0..4 * 48_000)
             .map(|n| {
                 let phase = 2.0 * PI * f64::from(n) / RATE;
                 let envelope = 1.0 + (70.0 * phase).sin();
                 (amplitude * envelope * (1000.0 * phase).sin()) as Float
             })
             .collect();
-        let roughness = roughness_ecma(tone).unwrap();
+        let roughness = roughness_ecma(&tone).unwrap();
         assert!((roughness - 1.0).abs() <= 0.02, "{roughness} asper");
     }
 }

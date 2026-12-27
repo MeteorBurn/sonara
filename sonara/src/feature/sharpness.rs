@@ -10,11 +10,14 @@
 //! signal. The ringing of the filters after the end of the signal is counted with it.
 
 use std::f64::consts::PI;
+use std::sync::{Arc, OnceLock};
 
 use num_complex::Complex;
+use rayon::prelude::*;
+use realfft::RealToComplex;
 
 use crate::core::fft;
-use crate::error::Result;
+use crate::error::{Result, SonaraError};
 use crate::types::Float;
 
 /// Window of the averaged spectrum at 48 kHz, 1.5 Hz per bin: the 25 Hz band is 6 Hz wide.
@@ -299,36 +302,107 @@ const SLOPES: [[f64; 8]; 18] = [
     [0.06, 0.05, 0.03, 0.02, 0.02, 0.02, 0.02, 0.02],
 ];
 
+struct SharpnessTables {
+    window: Vec<Float>,
+    /// Power response `filter_power(band, omega)` for all 28 third-octave bands × `HOP + 1` bins.
+    filter_power: Vec<[f64; HOP + 1]>,
+    fft_plan: Arc<dyn RealToComplex<Float>>,
+}
+
+fn sharpness_tables() -> &'static SharpnessTables {
+    static TABLES: OnceLock<SharpnessTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let window: Vec<Float> = (0..WINDOW)
+            .map(|i| (PI * (i as f64 + 0.5) / WINDOW as f64).sin() as Float)
+            .collect();
+        let filter_power: Vec<[f64; HOP + 1]> = (0..28)
+            .map(|band| {
+                std::array::from_fn(|bin| {
+                    let omega = 2.0 * PI * bin as f64 / WINDOW as f64;
+                    filter_power(band, omega)
+                })
+            })
+            .collect();
+        let fft_plan = fft::plan_forward(WINDOW);
+        SharpnessTables {
+            window,
+            filter_power,
+            fft_plan,
+        }
+    })
+}
+
 /// Sharpness in acum of a sound pressure signal in pascals at 48 kHz; 0 when nothing is audible.
 pub(crate) fn sharpness_din(pressure: &[Float]) -> Result<Float> {
-    let levels = third_octave_levels(&mean_power_spectrum(pressure)?);
+    let tables = sharpness_tables();
+    let levels = third_octave_levels(&mean_power_spectrum(pressure, tables)?, tables);
     Ok(sharpness_from_specific(&specific_loudness(&core_loudness(&levels))) as Float)
 }
 
 /// Mean square per FFT bin, one-sided. The squared sine windows add up to one at every sample.
-fn mean_power_spectrum(pressure: &[Float]) -> Result<Vec<f64>> {
-    let window: Vec<Float> = (0..WINDOW)
-        .map(|i| (PI * (i as f64 + 0.5) / WINDOW as f64).sin() as Float)
-        .collect();
+fn mean_power_spectrum(pressure: &[Float], tables: &SharpnessTables) -> Result<Vec<f64>> {
     let mut power = vec![0.0_f64; HOP + 1];
-    let mut frame = vec![0.0 as Float; WINDOW];
-    let mut spectrum = vec![Complex::new(0.0 as Float, 0.0); HOP + 1];
     // The first window starts half a window before the signal, the last one ends after it.
     let windows = pressure.len().div_ceil(HOP) + 1;
-    for t in 0..windows {
-        for (i, (out, &w)) in frame.iter_mut().zip(&window).enumerate() {
-            let sample = (t * HOP + i)
-                .checked_sub(HOP)
-                .and_then(|at| pressure.get(at))
-                .copied()
-                .unwrap_or(0.0);
-            *out = sample * w;
+    let fft_plan = &tables.fft_plan;
+    let window = &tables.window;
+
+    let compute_window =
+        |(frame, spectrum, scratch): &mut (
+            Vec<Float>,
+            Vec<Complex<Float>>,
+            Vec<Complex<Float>>,
+        ),
+         t: usize|
+         -> Result<Vec<Float>> {
+            // Window `t` maps `frame[i]` to `pressure[t * HOP + i - HOP]` when in bounds.
+            let win_start = (t * HOP) as isize - HOP as isize;
+            let lo = (-win_start).max(0) as usize;
+            let hi = ((pressure.len() as isize - win_start).clamp(0, WINDOW as isize)) as usize;
+            frame[..lo.min(WINDOW)].fill(0.0);
+            if lo < hi {
+                let src_start = (win_start + lo as isize) as usize;
+                let src = &pressure[src_start..src_start + (hi - lo)];
+                for ((out, &s), &w) in frame[lo..hi].iter_mut().zip(src).zip(&window[lo..hi]) {
+                    *out = s * w;
+                }
+            }
+            if hi < WINDOW {
+                frame[hi..].fill(0.0);
+            }
+            fft_plan
+                .process_with_scratch(frame, spectrum, scratch)
+                .map_err(|e| SonaraError::Fft(e.to_string()))?;
+            Ok(spectrum.iter().map(|bin| bin.norm_sqr()).collect())
+        };
+
+    // Bounded chunks cap intermediate per-window spectra (~2 MB per track) while
+    // keeping strictly ascending `f64` accumulation order across windows.
+    const WIN_CHUNK: usize = 32;
+    let mut base = 0;
+    while base < windows {
+        let end = (base + WIN_CHUNK).min(windows);
+        let chunk_powers: Vec<Vec<Float>> = (base..end)
+            .into_par_iter()
+            .map_init(
+                || {
+                    (
+                        vec![0.0 as Float; WINDOW],
+                        vec![Complex::new(0.0 as Float, 0.0); HOP + 1],
+                        fft_plan.make_scratch_vec(),
+                    )
+                },
+                compute_window,
+            )
+            .collect::<Result<_>>()?;
+        for win_pwr in chunk_powers {
+            for (sum, p) in power.iter_mut().zip(win_pwr) {
+                *sum += f64::from(p);
+            }
         }
-        fft::rfft(&mut frame, &mut spectrum)?;
-        for (sum, bin) in power.iter_mut().zip(&spectrum) {
-            *sum += f64::from(bin.norm_sqr());
-        }
+        base = end;
     }
+
     // Two sides of the spectrum, Parseval's 1/WINDOW, and the mean over the signal.
     let scale = 2.0 / (WINDOW as f64 * pressure.len().max(1) as f64);
     power.iter_mut().for_each(|p| *p *= scale);
@@ -336,15 +410,12 @@ fn mean_power_spectrum(pressure: &[Float]) -> Result<Vec<f64>> {
 }
 
 /// Levels in dB of the 28 third-octave bands (Tables A.1 and A.2).
-fn third_octave_levels(power: &[f64]) -> [f64; 28] {
+fn third_octave_levels(power: &[f64], tables: &SharpnessTables) -> [f64; 28] {
     std::array::from_fn(|band| {
         let mean_square: f64 = power
             .iter()
-            .enumerate()
-            .map(|(bin, p)| {
-                let omega = 2.0 * PI * bin as f64 / WINDOW as f64;
-                p * filter_power(band, omega)
-            })
+            .zip(&tables.filter_power[band])
+            .map(|(&p, &fp)| p * fp)
             .sum();
         10.0 * ((mean_square + TINY_INTENSITY) / REFERENCE_INTENSITY).log10()
     })

@@ -31,7 +31,9 @@ pub(crate) fn sharpness_roughness(
     let resampled = audio::resample(mono, sr, ROUGHNESS_SAMPLE_RATE)?;
     let (mut pressure, _) = resampled.into_raw_vec_and_offset();
     pressure.iter_mut().for_each(|sample| *sample *= pascals);
-    Ok((sharpness_din(&pressure)?, roughness_ecma(pressure)?))
+    let (sharpness, roughness) =
+        rayon::join(|| sharpness_din(&pressure), || roughness_ecma(&pressure));
+    Ok((sharpness?, roughness?))
 }
 
 #[cfg(test)]
