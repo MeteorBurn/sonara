@@ -428,14 +428,14 @@ fn name_runs(mut runs: Vec<Run<Force>>) -> Vec<Run<Option<SectionName>>> {
 }
 
 /// Geometric over arithmetic mean of the mid power in the frames of one bar, the spectral
-/// flatness taken over time: 1 for a steady sound, near 0 for bare hits.
+/// flatness taken over time: 1 for a steady sound or no frame, near 0 for bare hits.
 fn steadiness(frames: &[[f64; 3]]) -> f64 {
-    let n = frames.len().max(1) as f64;
+    let n = frames.len() as f64;
     let (sum, log_sum) = frames.iter().fold((0.0, 0.0), |(sum, log_sum), &[_, mid, _]| {
         let power = (POWER_SCALE * mid).max(STEADINESS_FLOOR);
         (sum + power, log_sum + power.ln())
     });
-    (log_sum / n).exp() / (sum / n)
+    if frames.is_empty() { 1.0 } else { (log_sum / n).exp() / (sum / n) }
 }
 
 /// Step 6 of "Names" in the module docs. `is_full` tells whether a stretch of bars is in
@@ -1034,5 +1034,11 @@ mod tests {
             assert_eq!(r.segments, [SegmentEvent { start_sec: 0.0, end_sec: 28.0, name: None }]);
             assert_eq!((r.intro_end_sec, r.outro_start_sec), (0.0, 28.0));
         }
+    }
+
+    // A downbeat can lie past the last frame, so the last bar can be empty.
+    #[test]
+    fn test_steadiness_of_a_bar_without_a_frame_stays_in_range() {
+        assert_eq!(steadiness(&[]), 1.0);
     }
 }
