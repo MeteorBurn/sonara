@@ -233,6 +233,24 @@ class TrackAnalysis(Dict[str, Any]):
 # (<0.45) on ambient/rubato/sparse material. A trust signal, not a probability.
 # It also carries "bpm_raw" (tempo before range folding) and "n_beats" (len(beats)).
 #
+# Also in every result dict:
+#   bpm_candidates:         List[Tuple[float, float]]  # (bpm, score), up to five, best first
+#   onset_frames:           List[int]  # frame indices; seconds = frame * hop_length / sample_rate
+#   onset_density:          float      # onsets per second of the whole track
+#   rms_mean, rms_max:      float      # mean and highest frame level, linear
+#   dynamic_range_db:       float      # 95th minus 5th percentile of the frame level, dB
+#   spectral_centroid_mean: float      # Hz, center of mass of the spectrum
+#   zero_crossing_rate:     float      # share of samples where the waveform changes sign
+# With their feature (playlist/full modes or features=[...]):
+#   spectral_bandwidth_mean:   float        # Hz, spread of the spectrum around its centroid
+#   spectral_rolloff_mean:     float        # Hz, 85 % of the spectrum lies below
+#   spectral_flatness_mean:    float        # 0..1, near 0 for tones, higher for noise
+#   spectral_contrast_mean:    List[float]  # 7: log10 of peak to valley in 6 bands, then the level
+#   chroma_mean:               List[float]  # 12 pitch classes from C, each frame's largest = 1
+#   key_confidence:            float        # 0..1, lead of the best key over the second best
+#   time_signature_confidence: float        # 0..1, distance between the duple and triple readings;
+#                                           # absent with too few beats
+#
 # Every result dict carries a "provenance" sub-dict describing how it was
 # produced (self-describing time + stale-record detection):
 #   provenance: Dict — {
