@@ -292,6 +292,12 @@ All notable changes to sonara are documented in this file.
   an invalid tempo range raises one `ValueError`.
 - Single Python calls (`analyze_file`, `analyze_signal`, `augment_analysis`,
   `load`) release the GIL while the Rust code runs.
+- `analyze_batch` with `progress` no longer hangs when another thread calls a
+  function such as `stft` at the same time. `progress` is now called in the
+  thread that called `analyze_batch`, not in a worker thread, and `done`
+  arrives in order. `KeyboardInterrupt` and other exceptions that are not an
+  `Exception` are raised after the last file, in place of the results;
+  ordinary ones are still ignored.
 - `import sonara` no longer imports matplotlib; `sonara.display` loads on
   first use.
 - Memory: loading no longer keeps spare copies of the audio. The peak working

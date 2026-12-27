@@ -120,12 +120,12 @@ def analyze_batch(paths, *, sr=22050, mode="compact", features=None, bpm_min=Non
     without ``bpm_max`` (or an invalid range).
 
     ``progress``, if given, must be callable and is invoked as
-    ``progress(done, total)`` after **each** file finishes (success or failure).
-    ``done`` counts completions in *completion order* (not input order) and
-    ``total == len(paths)``. A raising/broken callback never aborts the batch —
-    its exception is swallowed (per-file isolation is a contract). Passing
-    ``progress=None`` (the default) runs the original zero-overhead path. Both
-    paths release the GIL while the files are analysed.
+    ``progress(done, total)`` in the calling thread after **each** file finishes (success or
+    failure). ``done`` counts 1, 2, 3 up to ``total == len(paths)`` in *completion order* (not
+    input order). A raising/broken callback never aborts the batch — its ``Exception`` is
+    swallowed (per-file isolation is a contract); any other, such as ``KeyboardInterrupt``,
+    ends the calls and is raised after the last file, without the results. ``progress=None`` (the
+    default) runs the original zero-overhead path. Both paths release the GIL during the analysis.
     """
     return [
         TrackAnalysis(r)

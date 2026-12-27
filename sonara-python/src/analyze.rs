@@ -1,9 +1,11 @@
 use crate::array::AudioIn;
 use numpy::ndarray::Axis;
+use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use crate::error::{error_kind, IntoPyResult};
 use crate::record_dict::{analysis_from_dict, result_to_dict};
@@ -152,11 +154,13 @@ fn batch_results_to_dicts<'py>(
 /// `bpm_min` / `bpm_max` range.
 ///
 /// `progress`, if given, must be callable and is invoked as `progress(done,
-/// total)` after **each** file finishes (success or failure), where `done`
-/// counts completions in completion order (not input order) and `total ==
-/// len(paths)`. A raising/broken callback never aborts the batch — its error is
-/// swallowed (per-file isolation). `progress=None` (the default) takes exactly
-/// the original code path with zero overhead.
+/// total)` in the calling thread after **each** file finishes (success or
+/// failure), where `done` counts 1, 2, 3 up to `total == len(paths)` in
+/// completion order (not input order). A raising/broken callback never aborts
+/// the batch — its `Exception` is swallowed (per-file isolation). Any other
+/// exception, such as `KeyboardInterrupt`, ends the calls and is raised in
+/// place of the results once the remaining files are finished. `progress=None`
+/// (the default) takes exactly the original code path with zero overhead.
 #[pyfunction]
 #[pyo3(name = "analyze_batch", signature = (paths, *, sr=22050, mode="compact", features=None, bpm_min=None, bpm_max=None, grid_mode="sonara", progress=None))]
 #[allow(clippy::too_many_arguments)]
@@ -185,21 +189,44 @@ pub fn py_analyze_batch<'py>(
                     "progress must be callable: progress(done: int, total: int) -> None",
                 ));
             }
-            // A thread-shareable (`Send`) handle to the callback for the workers.
             let cb_py: Py<PyAny> = cb.unbind();
-            // Release the GIL around the parallel batch; workers re-attach only
-            // to fire the callback. `config`/`path_refs` are plain Rust data.
-            // The core owns the parallel map + completion counter; the closure
-            // just re-attaches to Python and forwards (done, total).
-            py.detach(|| {
-                rs::analyze_batch_with(&path_refs, sr, &config, |n, total| {
-                    // Per-file isolation: a raising callback must never abort
-                    // the batch — drop its error (the `Err` carries + clears it).
-                    Python::attach(|py| {
-                        let _ = cb_py.call1(py, (n, total));
+            let (results, interruption) = py.detach(|| {
+                std::thread::scope(|scope| {
+                    let (tx, rx) = mpsc::channel();
+                    let (path_refs, config) = (&path_refs, &config);
+                    // The workers only send: one that waited for the GIL would
+                    // deadlock with a binding that holds it and waits for the pool.
+                    let batch = scope.spawn(move || {
+                        rs::analyze_batch_with(path_refs, sr, config, |_, _| {
+                            // Fails only when nobody listens any more, after an interruption.
+                            let _ = tx.send(());
+                        })
                     });
+                    let mut interruption = None;
+                    // Counted here: the workers' own numbers can arrive out of order.
+                    for (i, ()) in rx.into_iter().enumerate() {
+                        interruption = Python::attach(|py| {
+                            // Per-file isolation: an ordinary exception of the callback is
+                            // dropped. Ctrl+C surfaces here too and must not be lost.
+                            cb_py
+                                .call1(py, (i + 1, paths.len()))
+                                .err()
+                                .filter(|e| !e.is_instance_of::<PyException>(py))
+                        });
+                        if interruption.is_some() {
+                            break;
+                        }
+                    }
+                    let results = batch
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                    (results, interruption)
                 })
-            })
+            });
+            if let Some(err) = interruption {
+                return Err(err);
+            }
+            results
         }
     };
 

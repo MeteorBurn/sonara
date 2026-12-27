@@ -11,6 +11,7 @@ import math
 import os
 import pathlib
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -45,6 +46,68 @@ def write_sine_wav(path, freq=440.0, sr=22050, seconds=2.0):
             v = int(32767 * 0.5 * math.sin(2 * math.pi * freq * i / sr))
             frames += struct.pack("<h", v)
         w.writeframes(bytes(frames))
+
+
+# Far above the normal duration of a child, up to 5 s: only a hang reaches it.
+CHILD_TIMEOUT = 60
+
+CHILD_SETUP = """
+import sys, threading
+import numpy as np
+import sonara
+
+paths = [sys.argv[1]] * 512
+# 30 s: stft uses the thread pool only from 32 frames.
+signal = np.sin(np.arange(30 * 22050, dtype=np.float32) * 0.1)
+done = []
+"""
+
+STFT_IN_ANOTHER_THREAD = CHILD_SETUP + """
+started, stop = threading.Event(), threading.Event()
+finished = []
+
+def loop():
+    while not stop.is_set():
+        sonara.stft(signal)
+        finished.append(1)
+        started.set()
+
+other = threading.Thread(target=loop, daemon=True)
+other.start()
+assert started.wait(30)
+before = len(finished)
+try:
+    results = sonara.analyze_batch(paths, progress=lambda d, t: done.append(d))
+finally:
+    stop.set()
+    other.join()
+assert len(results) == len(done) == len(paths)
+assert len(finished) > before
+"""
+
+STFT_INSIDE_PROGRESS = CHILD_SETUP + """
+def progress(d, t):
+    sonara.stft(signal)
+    done.append(d)
+
+results = sonara.analyze_batch(paths, progress=progress)
+assert len(results) == len(done) == len(paths)
+"""
+
+
+def child_finishes(code, *args):
+    """Run `code` in its own process: a hang or an abort cannot be handled from inside."""
+    start = time.perf_counter()
+    try:
+        child = subprocess.run([sys.executable, "-c", code, *args],
+                               capture_output=True, text=True, timeout=CHILD_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        print(f"    child hung: no end after {CHILD_TIMEOUT} s")
+        return False
+    print(f"    child ended after {time.perf_counter() - start:.1f}s")
+    if child.returncode != 0:
+        print(f"    exit code {child.returncode}: {child.stderr}")
+    return child.returncode == 0
 
 
 def main():
@@ -127,12 +190,17 @@ def main():
           all(t == len(paths) for _, t in calls))
     check("progress done reports each completion exactly once",
           sorted(d for d, _ in calls) == list(range(1, len(paths) + 1)))
+    check("progress calls arrive as (1, n) to (n, n) in order",
+          calls == [(i, len(paths)) for i in range(1, len(paths) + 1)])
     check("progress run returns one entry per path", len(prog_results) == len(paths))
     check("progress run entries all carry 'path'",
           all(r.get("path") for r in prog_results))
 
     # 8. A raising callback must never abort the batch nor propagate.
+    boom_calls = []
+
     def boom(d, t):
+        boom_calls.append(d)
         raise ZeroDivisionError("callback intentionally broken")
 
     try:
@@ -140,6 +208,7 @@ def main():
         check("raising callback does not propagate", True)
         check("raising callback still returns all entries",
               len(raising_results) == len(paths))
+        check("raising callback is still called for every file", len(boom_calls) == len(paths))
     except Exception as e:  # noqa: BLE001
         check("raising callback does not propagate", False)
         print(f"    unexpected exception: {e!r}")
@@ -189,6 +258,52 @@ def main():
     mid_ticks = [s for s in stamps if start + quarter < s < end - quarter]
     print(f"    batch {end - start:.3f}s, ticks in its middle half: {len(mid_ticks)}")
     check("analyze_batch without progress releases the GIL", len(mid_ticks) > 0)
+
+    # 12. No deadlock with a function that holds the GIL while it waits for the pool.
+    check("batch with progress finishes beside stft in another thread",
+          child_finishes(STFT_IN_ANOTHER_THREAD, corrupt_mp3))
+    check("batch finishes with stft inside progress",
+          child_finishes(STFT_INSIDE_PROGRESS, corrupt_mp3))
+
+    # 13. progress runs in the thread that called analyze_batch, main or not.
+    def callback_threads():
+        threads = []
+        sonara.analyze_batch(paths, progress=lambda d, t: threads.append(threading.get_ident()))
+        return threads
+
+    check("progress runs in the calling main thread",
+          callback_threads() == [threading.get_ident()] * len(paths))
+    seen = {}
+
+    def call_from_thread():
+        seen["callback"] = callback_threads()
+        seen["caller"] = threading.get_ident()
+
+    caller = threading.Thread(target=call_from_thread)
+    caller.start()
+    caller.join()
+    check("progress runs in the calling non-main thread",
+          seen.get("callback") == [seen.get("caller")] * len(paths))
+
+    # 14. No paths: no call and no entries.
+    empty_calls = []
+    empty = sonara.analyze_batch([], progress=lambda d, t: empty_calls.append((d, t)))
+    check("empty batch returns [] without calling progress", empty == [] and empty_calls == [])
+
+    # 15. An interruption inside progress is raised, and progress is not called again.
+    interrupted_calls = []
+
+    def interrupt(d, t):
+        interrupted_calls.append(d)
+        if len(interrupted_calls) == 2:
+            raise KeyboardInterrupt
+
+    try:
+        sonara.analyze_batch(paths, progress=interrupt)
+        check("KeyboardInterrupt in progress is raised by analyze_batch", False)
+    except KeyboardInterrupt:
+        check("KeyboardInterrupt in progress is raised by analyze_batch", True)
+    check("progress is not called after an interruption", len(interrupted_calls) == 2)
 
     print(f"\n{'='*60}")
     print(f"  RESULTS: {passed} PASSED, {failed} FAILED")

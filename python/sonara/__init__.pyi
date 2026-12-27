@@ -288,9 +288,9 @@ def analyze_batch(paths: Sequence[PathArg], *, sr: int = 22050, mode: str = "com
 # "io", "unsupported_format") instead of feature fields.
 # A bad whole-call setting (mode, grid_mode, feature name, bpm range) raises
 # ValueError before any file is read.
-# `progress`, if given, is called as progress(done, total) after each completed
-# file — `done` counts completions in COMPLETION order (not input order),
-# `total == len(paths)`. Callback exceptions are ignored (never abort the batch).
+# `progress`, if given, is called in the calling thread as progress(done, total) after each
+# completed file — `done` counts 1, 2, 3 up to `total == len(paths)` in COMPLETION order. Its
+# `Exception`s are ignored; any other (KeyboardInterrupt) is raised after the last file, without results.
 
 # ============================================================
 # Augment lane — recompute features onto a cached analysis dict
