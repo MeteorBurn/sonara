@@ -2,7 +2,13 @@
 
 All notable changes to sonara are documented in this file.
 
-## [Unreleased]
+## [0.3.8] - 2026-12-28
+
+Analysis schema 8 (`ANALYSIS_SCHEMA_VERSION = 8`, `SIMILARITY_VERSION = 2`,
+`FINGERPRINT_VERSION = 1`), pure MIT licensing with no bundled ML models or
+vendored decoders, a unified native-channel analysis path with EBU R128
+loudness and 54+ new descriptor fields, repaired toolbox implementations, and
+a two-stage compute and decoding performance overhaul.
 
 ### Changed
 
@@ -146,6 +152,13 @@ All notable changes to sonara are documented in this file.
 
 ### Added
 
+- **Native RIFF/WAV reader (`default = ["native-wav"]`).** Built-in 240 KiB
+  block WAV parser and reader supporting 8/16/24/32-bit PCM, 24-in-32
+  `WAVE_FORMAT_EXTENSIBLE` (validating `valid_bits_per_sample`), 32/64-bit IEEE
+  float, odd-length RIFF chunk padding, and arbitrary-length `fact` chunks, with
+  automatic fallback to Symphonia 0.6.1 for compressed WAVs.
+  Disable at compile time with `--no-default-features` or override at runtime
+  with `SONARA_WAV_DECODER=symphonia`.
 - **More in `TrackAnalysis.print()`.** The summary also shows the tuning, the
   rhythm levels, the percussive share, sharpness, roughness, the stereo width,
   the sample peak, the crest factor, the original year and the tempo range. A
@@ -200,6 +213,9 @@ All notable changes to sonara are documented in this file.
 
 ### Removed
 
+- **Vendored Hound (`vendor/hound-3.5.1`).** Replaced by the built-in native
+  RIFF/WAV reader; `[patch.crates-io]` overrides and Hound license/sdist
+  entries are removed.
 - **Breaking: descriptors whose formulas had no published source.** Requesting a
   removed feature by name is an unknown-feature error. Gone are:
   - the features `energy`, `danceability`, `valence`, `acousticness`, `vocalness`,
@@ -380,6 +396,70 @@ All notable changes to sonara are documented in this file.
 - `load` reads to the end of the file for an `offset` with an infinite or very
   large `duration`. `interval_to_fjs`, `hz_to_fjs` and `pythagorean_intervals`
   always return.
+
+### Performance
+
+- **Audio decoding & planar channel pipeline (Stage 2):**
+  - Replaced interleaved decoding with crate-private planar `DecodedChannels`,
+    copying Symphonia's natively planar packets directly via
+    `copy_to_slice_planar` through a 256 KiB buffered `MediaSource` and a cached
+    metadata-free `Probe`.
+  - Original-channel measures (`ebur128`, `true_peak_db`, `native_dynamics`,
+    `stereo_field`) read contiguous stride-1 channel slices; mono mixing folds
+    in place inside channel 0 without extra allocation.
+  - Added chunked parallel FLAC packet decoding (`CODEC_ID_FLAC`) on single-file
+    calls outside an active Rayon worker (`analyze_batch` stays sequential per
+    worker to avoid oversubscription), merging planes and error counters in
+    exact stream order: 7 real FLAC tracks drop from **2,859 ms** to
+    **1,108 ms** (**2.58× faster**, bit-identical).
+  - Native 240 KiB block WAV decoding reads 303 MiB of 16-bit stereo WAV in
+    **329.4 ms** (**920 MiB/s**, 1.15× faster than Symphonia) and 412 MiB of
+    mixed real 16/24-bit and float WAVs in **282.6 ms** vs **409.4 ms**
+    Symphonia (1.45×) and **1,330.6 ms** former Hound (4.71×).
+  - `get_duration` and `get_samplerate` count Symphonia packet frames on
+    non-WAV files without allocating or converting a full-track PCM buffer.
+- **Track analysis compute (Stage 1, Phases 1A–1C):**
+  - Parallel per-channel `ebur128` with interleaved stereo fast path, cached
+    `OnceLock` Blackman-sinc polyphase filter and strided block processing in
+    `true_peak_db`, monotonic two-pointer scan in `native_dynamics`, single-pass
+    `stereo_field` with `select_nth`, zero-copy/cached `rubato::Fft` plans, and
+    parallelized `decimate_half`.
+  - Per-worker `FrameScratch` reuse (`map_init`) and fixed-size mel columns in
+    `frame_pass`, lock-free `FftCache` hits, branch-free `k = 31` sorting-network
+    time median in `HpssStream`, single-pass block `frame_zero_crossing_rates`,
+    cache-friendly MFCC and onset envelope loops, and process-wide shared
+    `Arc<AnalysisTables>`.
+  - Cached `OnceLock` filter power / FFT plans and parallel window accumulation
+    in `sharpness` and `roughness`.
+- **Toolbox compute & Python GIL release (Stage 1, Phase 1D):**
+  - Cache-friendly 2-vector `viterbi` with transposed contiguous transitions and
+    branchless default-step `dtw`; FFT-based CMNDF and banded Viterbi in `yin`,
+    `pyin`, and `melody_separate` (with bounded harmonic mask); sliding-window
+    parallel `median_filter_2d` in `hpss`; parallel dot-product `nn_filter`,
+    `recurrence_matrix`, and `cross_similarity`; fixed `decompose_nmf`
+    associativity; tiled `stft`/`istft`, sparse-row `cqt`/`chroma_stft`, and
+    parallel `melspectrogram`, `onset_strength_method`, `hpcp`, and `dissonance`.
+  - 34 heavy Python toolbox bindings (including `load`, `resample`, `stft`,
+    `istft`, `cqt`/`vqt`, `yin`/`pyin`, `melspectrogram`, `mfcc`, `beat_track`,
+    `hpcp`, `dissonance`, and `melody_separate`) now release the Python GIL via
+    `py.detach` while executing in Rust.
+- **Measured throughput (Intel Core i9-10900K 10C/20T, Windows x64, release
+  `lto = "fat"`, Python 3.12, `sr=22050`):**
+  - 15 real tracks (79.38 min: 7 FLAC, 5 WAV, 2 AIFF, 1 M4A, 44.1/48/96 kHz):
+    `compact` **5.11 s** seq (down from 9.82 s, **1.92×**) / **1.21 s** batch
+    (**3,950× RT**); `playlist` **6.18 s** seq (down from 11.11 s, **1.80×**) /
+    **1.86 s** batch (**2,550× RT**); `full` **11.88 s** seq (down from
+    16.36 s, **1.38×**) / **5.74 s** batch (**830× RT**).
+  - Python toolbox vs `librosa`: `melspectrogram` 5 s **10.8×**, `mfcc` 5 s
+    **8.1×**, `istft` 1 s **7.7×**, `chroma_stft` 1 s **6.8×**, `stft` 1 s
+    **4.1×**, cold start (`import` + `stft` + `mel` + `mfcc`) **12.9×**
+    (121 ms vs 1,562 ms).
+  - Rust Criterion microbenchmarks (before vs after Stage 1): `cqt` 1 s 36 bins
+    `9.61 ms` → **660 µs** (**14.6×**), `cqt` 5 s 84 bins `8.25 ms` →
+    **2.79 ms** (**2.95×**), `dtw` 500×500 `1.23 ms` → **618 µs** (**2.00×**),
+    `viterbi` 100×1000 `8.24 ms` → **4.34 ms** (**1.90×**), `istft` 5 s
+    `806 µs` → **457 µs** (**1.76×**), `stft` 30 s `8.53 ms` → **5.83 ms**
+    (**1.46×**).
 
 ## [0.3.7-bpm-precision-20261005] - 2026-10-05
 

@@ -46,7 +46,7 @@ Search ignored local trees (`docs/`, `openspec/`) with `rg --no-ignore`.
 | Docs, instructions, `openspec/`, `docs/` | None (run the 4 checks in `docs/technical/CONVENTIONS.md` only if you edited `docs/technical/`) | **No** |
 | Comment-only / doc-comment edits in `.rs` | `cargo check -p sonara` | **No** |
 | Tests, scripts, examples, benches, or Python-only edits that cannot change Track analysis / Toolbox values | Affected test(s) (`cargo test ...` or `.\.venv\Scripts\python.exe tests/python/test_<name>.py`) + `scripts/check_clippy.py` (if `.rs`). Optional fast gate: `.\.venv\Scripts\python.exe scripts/run_gate.py --no-tracks` | **No** |
-| Executable code that can change Track analysis or Toolbox values (`sonara/src/`, `sonara-python/src/`, `Cargo.toml`, `Cargo.lock`, `vendor/`) | While editing: `cargo check -p sonara` and targeted `cargo test -p sonara --lib <filter>`. Once per finished group: `.\.venv\Scripts\python.exe scripts/check_tracks.py` *(local)*. Once when the whole task is ready: `.\.venv\Scripts\python.exe scripts/run_gate.py` | **Yes (once at the end)** |
+| Executable code that can change Track analysis or Toolbox values (`sonara/src/`, `sonara-python/src/`, `Cargo.toml`, `Cargo.lock`) | While editing: `cargo check -p sonara` and targeted `cargo test -p sonara --lib <filter>`. Once per finished group: `.\.venv\Scripts\python.exe scripts/check_tracks.py` *(local)*. Once when the whole task is ready: `.\.venv\Scripts\python.exe scripts/run_gate.py` | **Yes (once at the end)** |
 | Tempo, beats, beat grid, or onset envelopes changed | Also, once per group: `cargo test -p sonara --test bpm_accuracy -- --ignored --nocapture` | Yes (with above) |
 | Fields, public API, or signatures changed | Also: `cargo check --workspace --all-targets`, `cargo check -p sonara --all-targets --features bench-internals`, `cargo check --manifest-path bench/bpm-grid/runner/Cargo.toml` | Yes (with above) |
 
@@ -103,7 +103,7 @@ Mandatory project stack: `openspec`, `mattpocock-skills`, `karpathy-guidelines`,
 Keep `## graphify` verbatim at the very end of this file (its installer refreshes it in place). Local notes:
 
 - **Call:** `graphify <command>` from repo root (`C:\Utils\tools\graphify\bin` on PATH). If missing, search sources directly.
-- **Not in graph:** `tests/`, `sonara/tests/`, `bench/`, `docs/`, `vendor/`. Search directly and skip `graphify tests`.
+- **Not in graph:** `tests/`, `sonara/tests/`, `bench/`, `docs/`. Search directly and skip `graphify tests`.
 - **Ambiguous name:** exit code 3 lists candidates; rerun as `FILE:NAME`.
 - **Do not** install/upgrade graphify or run `/graphify .` (code-only graph; use `graphify update .` after code edits).
 

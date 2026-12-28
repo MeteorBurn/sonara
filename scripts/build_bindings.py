@@ -17,8 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # What the last build was made from and what it produced
 BUILT = ROOT / "target" / "bindings_built.json"
-SOURCES = ("Cargo.toml", "Cargo.lock", "pyproject.toml", "sonara/Cargo.toml", "sonara/src", "sonara/models",
-           "sonara-python/Cargo.toml", "sonara-python/src", "vendor")
+SOURCES = ("Cargo.toml", "Cargo.lock", "pyproject.toml", "sonara/Cargo.toml", "sonara/src",
+           "sonara-python/Cargo.toml", "sonara-python/src")
 
 
 def state():
