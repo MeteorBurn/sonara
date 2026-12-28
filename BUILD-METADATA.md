@@ -1,35 +1,41 @@
-# MeteorBurn SONARA 0.3.8.dev1 development build
+# MeteorBurn SONARA 0.3.8 build
 
-- Build date: 2026-11-29. A local build of branch `dev-mir`. It has no GitHub tag or release and is not on PyPI or crates.io.
-- Package version: `0.3.8.dev1` in `pyproject.toml`; `sonara/Cargo.toml`, `sonara-python/Cargo.toml` and `Cargo.lock` spell the same version `0.3.8-dev1`, as Cargo requires. `sonara.__version__` reads `0.3.8-dev1`.
+- Build date: 2026-12-28. A local build of branch `rework-stage1`. It has no GitHub tag or release and is not on PyPI or crates.io.
+- Package version: `0.3.8` in `pyproject.toml`, `sonara/Cargo.toml`, `sonara-python/Cargo.toml` and `Cargo.lock`. `sonara.__version__` reads `0.3.8`.
 - `ANALYSIS_SCHEMA_VERSION` is `8`, `SIMILARITY_VERSION` `2`, `FINGERPRINT_VERSION` `1`.
-- Wheel source: the commit that adds this section, whose parent is `9e714ba`. Of the wheel's inputs it changes only the version lines in the two `Cargo.toml` files and `Cargo.lock`, and `README.md` (the package description). No library code differs from `9e714ba`.
+- Wheel source commit: `65c9294a6dd7ddf3bb6ce7d4930fa324d5ad9b54`, built from a clean checkout. This file is not a wheel input.
 - Last published fork release: `v0.3.7-bpm-precision-20261005`, recorded below.
 
 ## What this build contains
 
-Everything under "Unreleased" in [CHANGELOG.md](CHANGELOG.md), on top of the 0.3.7 release: analysis schema 8, EBU R128 loudness measured on the input's channels, 54 new result fields (frame statistics, `spectral_shape`, `spectral_texture`, `mel_bands`, `tuning`, `rhythm_levels`, `hpss`, `stereo_field`, `native_dynamics`, `amplitude_envelope`, `loudness_short_term_max_db`, `native_sample_rate`, `native_channels`) and the removal of `rhythmic_regularity` and `onset_bands` (6 fields).
+Everything under "0.3.8" in [CHANGELOG.md](CHANGELOG.md), on top of the 0.3.7 release. In short: analysis schema 8, EBU R128 loudness measured on the input's own channels, new descriptors and frame statistics, named sections, repaired toolbox functions, a native WAV reader and faster decoding and analysis. The bundled models and the descriptors without a published formula are removed.
+
+## Decoders
+
+- Symphonia is pinned to exactly `0.6.1`.
+- The built-in WAV reader (default feature `native-wav`) decodes PCM and float WAV files; Symphonia retries a file that it rejects. Compressed WAV files are read this way. Truncated and RF64 files are read by neither.
+- Hound and `vendor/` are gone; no dependency is patched.
 
 ## Build artifact
 
 | Asset | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `sonara-0.3.8.dev1-cp310-abi3-win_amd64.whl` | 2,504,045 | `9b6a64ed6c87c8732790fd66dfe6f2c0e16105beb0610829c526a3eec9e99174` |
+| `sonara-0.3.8-cp310-abi3-win_amd64.whl` | 2,663,638 | `975237568065136875ad29ef22933984ea39362f8e19bd9878d5c2dcf06dac54` |
 
-- The wheel supports Windows x64 and CPython 3.10+ (abi3). Its metadata reads `Version: 0.3.8.dev1`, `Requires-Python: >=3.10`, `numpy>=1.23,<3`.
-- The native module inside the wheel is 6,252,032 bytes, SHA-256 `4167520806d1cb142258df1dd2f7705884131064b23887764aae7a42bb86ed08`.
-- Built with `maturin build --release --locked`. Toolchain: Rust/Cargo 1.97.1, Maturin 1.16.0, Python 3.13.5, target `x86_64-pc-windows-msvc`. Release profile: `opt-level = 3`, fat LTO, one codegen unit.
-- Decoder overlay as in the 0.3.7 release: Symphonia exactly `0.6.1`, vendored Hound `3.5.1` (`cargo tree --locked -p sonara`).
+- The wheel supports Windows x64 and CPython 3.10+ (abi3). Its metadata reads `Version: 0.3.8`, `Requires-Python: >=3.10`, `numpy>=1.23,<3`, `License-Expression: MIT`.
+- The native module inside the wheel is 6,706,176 bytes, SHA-256 `3cc1036b4d6fcb5c48a5b6620282ac87da1b2e2233c69954344a8992be6742fd`. It is byte-identical to the module that ran every Python check below.
+- Built with `maturin build --release --locked`. Toolchain: Rust/Cargo 1.100.1, Maturin 1.16.0, Python 3.12.12, target `x86_64-pc-windows-msvc`. Release profile: `opt-level = 3`, fat LTO, one codegen unit; no `target-cpu` override.
 - No `.rlib` and no sdist were built.
 
-## Verification on 2026-11-29
+## Verification on 2026-12-28
 
 | Check | Result |
 | --- | --- |
-| `python scripts/run_gate.py` on this source | Passed: core tests in both build configurations, bindings build with the same command line and profile as the wheel, Python suites, fidelity gates |
-| 60-track value snapshot in `playlist`, `full` and an explicit feature list | Identical on 60 of 60 tracks in all three; run on `9e714ba`, before the version lines changed |
-| `cargo tree --locked -p sonara` | No `pyo3` or `numpy` in the core crate; `ferricml` and `sha2` only with `--features aggression` |
-| The wheel itself | Read as an archive (metadata, tag, native module); not installed and not run |
+| `python scripts/run_gate.py` on this source | Passed: clippy, core tests, bindings build, Python suites, real tracks |
+| Real tracks (`scripts/check_tracks.py`, part of the gate) | 0 of 114 fields moved on 20 tracks against the saved reference; `compact` and `playlist` agree with `full` |
+| `cargo tree --locked -p sonara -e normal` | Symphonia 0.6.1; no `pyo3`, `numpy`, `hound`, `ferricml` or `sha2` in the core crate |
+| WAV files through the native module | 16-bit PCM is read; a truncated and an RF64 file raise `OSError` |
+| The wheel itself | Read as an archive (metadata, tag, native module); not installed in a fresh environment |
 
 ---
 
