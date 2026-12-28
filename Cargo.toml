@@ -1,6 +1,5 @@
 [workspace]
 members = ["sonara", "sonara-python"]
-exclude = ["vendor/hound-3.5.1"]
 resolver = "2"
 
 [workspace.dependencies]
@@ -13,7 +12,6 @@ rayon = "1.11"
 thiserror = "2"
 approx = "0.5"
 symphonia = { version = "=0.6.1", default-features = false, features = ["all", "opt-simd"] }
-hound = "3.5"
 rubato = "5.1.1"
 
 [workspace.dependencies.pyo3]
@@ -27,6 +25,3 @@ version = "0.28"
 lto = "fat"
 codegen-units = 1
 opt-level = 3
-
-[patch.crates-io]
-hound = { path = "vendor/hound-3.5.1" }

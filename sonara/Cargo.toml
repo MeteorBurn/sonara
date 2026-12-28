@@ -18,12 +18,12 @@ rustfft = { workspace = true }
 rayon = { workspace = true }
 thiserror = { workspace = true }
 symphonia = { workspace = true }
-hound = { workspace = true }
 rubato = { workspace = true }
 blas-src = { version = "0.14", optional = true }
 
 [features]
-default = []
+default = ["native-wav"]
+native-wav = []
 accelerate = ["ndarray/blas", "blas-src/accelerate"]
 bench-internals = []
 

@@ -93,16 +93,36 @@ pub(crate) fn stereo_field(channels: ArrayView2<Float>, sr: u32) -> StereoField 
         2 => (channels.row(0), channels.row(1)),
         _ => return StereoField::default(),
     };
-    let fs = sr as f64;
     let interleaved_stereo = if channels.nrows() == 2 && channels.strides() == [1, 2] {
         channels.as_slice_memory_order()
     } else {
         None
     };
+    stereo_field_pair(left, right, channels.nrows(), interleaved_stereo, sr)
+}
+
+/// [`stereo_field`] over a slice of planar channel views.
+pub(crate) fn stereo_field_views(channels: &[ndarray::ArrayView1<'_, Float>], sr: u32) -> StereoField {
+    let (left, right) = match channels {
+        [only] => (*only, *only),
+        [left, right] => (*left, *right),
+        _ => return StereoField::default(),
+    };
+    stereo_field_pair(left, right, channels.len(), None, sr)
+}
+
+fn stereo_field_pair(
+    left: ndarray::ArrayView1<'_, Float>,
+    right: ndarray::ArrayView1<'_, Float>,
+    n_channels: usize,
+    interleaved_stereo: Option<&[Float]>,
+    sr: u32,
+) -> StereoField {
+    let fs = sr as f64;
     // Each channel's mean comes off before the low-pass: left in, a constant
     // offset would reach the filter as a step and read as bass.
     let n_f = left.len() as f64;
-    let (mean_l, mean_r) = if channels.nrows() == 1 {
+    let (mean_l, mean_r) = if n_channels == 1 {
         let sum = match left.as_slice() {
             Some(s) => s.iter().map(|&v| v as f64).sum::<f64>(),
             None => left.iter().map(|&v| v as f64).sum::<f64>(),
@@ -112,6 +132,13 @@ pub(crate) fn stereo_field(channels: ArrayView2<Float>, sr: u32) -> StereoField 
     } else if let Some(interleaved) = interleaved_stereo {
         let (mut sum_l, mut sum_r) = (0.0_f64, 0.0_f64);
         for &[l, r] in interleaved.as_chunks::<2>().0 {
+            sum_l += l as f64;
+            sum_r += r as f64;
+        }
+        (sum_l / n_f, sum_r / n_f)
+    } else if let (Some(ls), Some(rs)) = (left.as_slice(), right.as_slice()) {
+        let (mut sum_l, mut sum_r) = (0.0_f64, 0.0_f64);
+        for (&l, &r) in ls.iter().zip(rs) {
             sum_l += l as f64;
             sum_r += r as f64;
         }
@@ -182,6 +209,10 @@ pub(crate) fn stereo_field(channels: ArrayView2<Float>, sr: u32) -> StereoField 
     };
     if let Some(interleaved) = interleaved_stereo {
         for &[l, r] in interleaved.as_chunks::<2>().0 {
+            process_pair(l as f64, r as f64);
+        }
+    } else if let (Some(ls), Some(rs)) = (left.as_slice(), right.as_slice()) {
+        for (&l, &r) in ls.iter().zip(rs) {
             process_pair(l as f64, r as f64);
         }
     } else {
@@ -436,5 +467,46 @@ mod tests {
             );
         }
         assert_eq!(stereo_field_fields(&without), [None; 4]);
+    }
+
+    #[test]
+    fn test_stereo_field_views_matches_contiguous_and_interleaved_bit_for_bit() {
+        let sr = 44_100;
+        let contig = stereo_pair(sr, 2.0, |t| (two_tones(t) + 0.03, 0.6 * wave(333.0, t)));
+        let n = contig.ncols();
+        let mut interleaved = Vec::with_capacity(2 * n);
+        for i in 0..n {
+            interleaved.push(contig[[0, i]]);
+            interleaved.push(contig[[1, i]]);
+        }
+        let inter_view = ArrayView2::from_shape((n, 2), &interleaved)
+            .unwrap()
+            .reversed_axes();
+        assert_eq!(inter_view.strides(), &[1, 2]);
+
+        let views = [contig.row(0), contig.row(1)];
+        let from_views = stereo_field_views(&views, sr);
+        let from_contig = stereo_field(contig.view(), sr);
+        let from_inter = stereo_field(inter_view, sr);
+        assert_eq!(from_views, from_contig);
+        assert_eq!(from_views, from_inter);
+
+        // Mono and >2 channels match as well.
+        let mono_arr = contig.slice(s![..1, ..]).to_owned();
+        assert_eq!(
+            stereo_field_views(&[mono_arr.row(0)], sr),
+            stereo_field(mono_arr.view(), sr)
+        );
+        let three_views = [contig.row(0), contig.row(1), contig.row(0)];
+        assert_eq!(stereo_field_fields_raw(stereo_field_views(&three_views, sr)), [None; 4]);
+    }
+
+    fn stereo_field_fields_raw(sf: StereoField) -> [Option<Float>; 4] {
+        [
+            sf.side_ratio,
+            sf.side_ratio_low,
+            sf.correlation_mean,
+            sf.correlation_p05,
+        ]
     }
 }

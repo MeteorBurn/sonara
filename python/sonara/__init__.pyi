@@ -644,7 +644,7 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #                 # only when that tag exists. Keys: "title", "artist", "album",
 #                 # "genre" (str), "year", "original_year", "track_no" (int). Read
 #                 # from symphonia containers (FLAC/Vorbis, MP3/ID3v2, MP4, ...);
-#                 # WAV (hound fast path) carries no tags. Never set by
+#                 # WAV carries no tags. Never set by
 #                 # analyze_signal.
 #                 # "year" is the file/edition date; "original_year" the original
 #                 # release year (ID3 TDOR/TORY/TXXX:originalyear, Vorbis

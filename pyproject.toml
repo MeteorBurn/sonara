@@ -9,7 +9,7 @@ description = "High-performance audio analysis and music information retrieval i
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.23,<3"]
 license = "MIT"
-license-files = ["LICENSE", "THIRD-PARTY.md", "vendor/hound-3.5.1/license"]
+license-files = ["LICENSE", "THIRD-PARTY.md"]
 readme = "README.md"
 keywords = [
     "audio",
@@ -51,7 +51,3 @@ manifest-path = "sonara-python/Cargo.toml"
 python-source = "python"
 module-name = "sonara._sonara"
 features = ["pyo3/extension-module"]
-include = [
-    # Fork: the root Cargo.toml patches hound to this path, so the sdist must carry it.
-    { path = "vendor/hound-3.5.1/**/*", format = "sdist" },
-]

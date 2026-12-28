@@ -10,9 +10,9 @@ mod signal;
 mod stream;
 mod tags;
 
-pub(crate) use self::decode::{decode_interleaved, downmix_interleaved};
+pub(crate) use self::decode::decode_planar;
 pub use self::decode::{get_duration, get_samplerate, load, load_with_tags};
-pub(crate) use self::resample::resample_rubato;
+pub(crate) use self::resample::{resample_rubato, to_mono_views};
 pub use self::resample::{resample, to_mono};
 pub use self::signal::{
     autocorrelate, chirp, clicks, lpc, mu_compress, mu_expand, tone, zero_crossings,

@@ -298,10 +298,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hound"
-version = "3.5.1"
-
-[[package]]
 name = "itertools"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -753,7 +749,6 @@ dependencies = [
  "approx",
  "blas-src",
  "criterion",
- "hound",
  "ndarray",
  "num-complex",
  "num-traits",

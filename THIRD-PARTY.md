@@ -28,11 +28,3 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
-
-## Hound
-
-`vendor/hound-3.5.1` is a modified copy of [Hound](https://github.com/ruuda/hound) 3.5.1, the WAV
-reader by Ruud van Asseldonk. One thing is changed: the reader skips the pad byte after an unknown
-RIFF chunk of odd length. It is compiled into the library.
-
-Licence: [Apache License 2.0](vendor/hound-3.5.1/license).

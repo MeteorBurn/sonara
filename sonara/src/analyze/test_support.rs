@@ -75,28 +75,69 @@ pub(crate) fn feature_config(names: &[&str]) -> AnalysisConfig {
 
 pub(crate) const SR: u32 = 22050;
 
+fn write_wav_bytes(
+    path: &Path,
+    format_tag: u16,
+    channels: u16,
+    sample_rate: u32,
+    bits_per_sample: u16,
+    data: &[u8],
+) {
+    let block_align = channels * (bits_per_sample / 8);
+    let byte_rate = sample_rate * u32::from(block_align);
+    let data_len = data.len() as u32;
+    let riff_len = 36 + data_len;
+    let mut bytes = Vec::with_capacity(44 + data.len());
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&riff_len.to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&format_tag.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&byte_rate.to_le_bytes());
+    bytes.extend_from_slice(&block_align.to_le_bytes());
+    bytes.extend_from_slice(&bits_per_sample.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    bytes.extend_from_slice(data);
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// Write a standard 16-bit integer PCM WAV file from interleaved samples.
+pub(crate) fn write_wav_i16(path: &Path, channels: u16, sample_rate: u32, samples: &[i16]) {
+    let mut data = Vec::with_capacity(samples.len() * 2);
+    for &s in samples {
+        data.extend_from_slice(&s.to_le_bytes());
+    }
+    write_wav_bytes(path, 0x0001, channels, sample_rate, 16, &data);
+}
+
+/// Write a standard 32-bit IEEE float WAV file from interleaved samples.
+pub(crate) fn write_wav_f32(path: &Path, channels: u16, sample_rate: u32, samples: &[f32]) {
+    let mut data = Vec::with_capacity(samples.len() * 4);
+    for &s in samples {
+        data.extend_from_slice(&s.to_le_bytes());
+    }
+    write_wav_bytes(path, 0x0003, channels, sample_rate, 32, &data);
+}
+
 /// Deterministic 2 s pulsed-tone WAV at native 44.1 kHz for fallback tests.
 pub(crate) fn write_augment_wav(path: &Path) {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 44_100,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(path, spec).unwrap();
-    for index in 0..44_100 * 2 {
-        let t = index as Float / 44_100.0;
-        let beat_phase = (t * 2.0).fract();
-        let env = 0.3 + 0.7 * (-9.0 * beat_phase).exp();
-        let sample = env
-            * (0.4 * (2.0 * PI * 220.0 * t).sin()
-                + 0.25 * (2.0 * PI * 523.25 * t).sin()
-                + 0.15 * (2.0 * PI * 2_093.0 * t).sin());
-        writer
-            .write_sample((sample * i16::MAX as Float) as i16)
-            .unwrap();
-    }
-    writer.finalize().unwrap();
+    let samples: Vec<i16> = (0..44_100 * 2)
+        .map(|index| {
+            let t = index as Float / 44_100.0;
+            let beat_phase = (t * 2.0).fract();
+            let env = 0.3 + 0.7 * (-9.0 * beat_phase).exp();
+            let sample = env
+                * (0.4 * (2.0 * PI * 220.0 * t).sin()
+                    + 0.25 * (2.0 * PI * 523.25 * t).sin()
+                    + 0.15 * (2.0 * PI * 2_093.0 * t).sin());
+            (sample * i16::MAX as Float) as i16
+        })
+        .collect();
+    write_wav_i16(path, 1, 44_100, &samples);
 }
 
 /// A click every half second, the first at 0.25 s.
@@ -143,21 +184,13 @@ pub(crate) fn write_stereo_field_wav(tag: &str) -> std::path::PathBuf {
         "sonara-stereo-field-{tag}-{}.wav",
         std::process::id()
     ));
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: 48_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+    let mut samples = Vec::with_capacity(48_000 * 3 * 2);
     for i in 0..48_000 * 3 {
         let x = two_tones(i as f64 / 48_000.0);
         for level in [1.0, 0.5] {
-            writer
-                .write_sample((level * x * 32768.0).round() as i16)
-                .unwrap();
+            samples.push((level * x * 32768.0).round() as i16);
         }
     }
-    writer.finalize().unwrap();
+    write_wav_i16(&path, 2, 48_000, &samples);
     path
 }

@@ -7,7 +7,7 @@
 //!
 //! Pure functions: no file access, no dependence on the analysis sample rate.
 
-use ndarray::{s, ArrayView2, Axis};
+use ndarray::{s, ArrayView2};
 use rayon::prelude::*;
 
 use crate::loudness_ext::true_peak_db;
@@ -160,6 +160,50 @@ fn sub_block_energy_channel(
     out
 }
 
+/// Channel-weighted K-filtered energy of every full 10 ms sub-block from planar
+/// channel views.
+fn sub_block_energy_views(channels: &[ndarray::ArrayView1<'_, Float>], sr: u32) -> Vec<f64> {
+    let n_samples = channels.first().map_or(0, |ch| ch.len());
+    let n_sub = full_sub_blocks(n_samples, sr);
+    if n_sub == 0 {
+        return Vec::new();
+    }
+    let [shelf, high_pass] = k_weighting(sr as f64);
+    let weights = channel_weights(channels.len());
+
+    if channels.len() == 1 {
+        let w = weights[0];
+        if w == 0.0 {
+            return vec![0.0f64; n_sub];
+        }
+        let mut energy = sub_block_energy_channel(channels[0], n_sub, sr, &shelf, &high_pass);
+        if w != 1.0 {
+            for e in &mut energy {
+                *e *= w;
+            }
+        }
+        return energy;
+    }
+
+    // Parallel per-channel filtering; `collect` preserves channel order so the
+    // final weighted accumulation is bit-identical to sequential channel order.
+    let per_channel: Vec<Option<(f64, Vec<f64>)>> = channels
+        .par_iter()
+        .enumerate()
+        .map(|(c, &row)| {
+            let w = weights[c];
+            (w != 0.0).then(|| (w, sub_block_energy_channel(row, n_sub, sr, &shelf, &high_pass)))
+        })
+        .collect();
+    let mut energy = vec![0.0f64; n_sub];
+    for (w, ch) in per_channel.into_iter().flatten() {
+        for (e, &acc) in energy.iter_mut().zip(&ch) {
+            *e += w * acc;
+        }
+    }
+    energy
+}
+
 /// Channel-weighted K-filtered energy of every full 10 ms sub-block. Streams
 /// each channel so memory is 100 values per second, not a filtered copy.
 fn sub_block_energy(channels: ArrayView2<Float>, sr: u32) -> Vec<f64> {
@@ -167,14 +211,12 @@ fn sub_block_energy(channels: ArrayView2<Float>, sr: u32) -> Vec<f64> {
     if n_sub == 0 {
         return Vec::new();
     }
-    let [shelf, high_pass] = k_weighting(sr as f64);
-    let weights = channel_weights(channels.nrows());
-
     // Interleaved stereo fast path (`stride == 2`, weights `[1.0, 1.0]`): read L
     // and R in one sequential RAM pass so both independent biquad chains execute
-    // side-by-side without two strided passes over the file buffer.
+    // side-by-side without two strided passes over an external interleaved matrix.
     if channels.nrows() == 2 && channels.strides() == [1, 2] {
         if let Some(interleaved) = channels.as_slice_memory_order() {
+            let [shelf, high_pass] = k_weighting(sr as f64);
             let mut energy = Vec::with_capacity(n_sub);
             let (mut st_shelf_l, mut st_hp_l) = ([0.0f64; 2], [0.0f64; 2]);
             let (mut st_shelf_r, mut st_hp_r) = ([0.0f64; 2], [0.0f64; 2]);
@@ -196,41 +238,8 @@ fn sub_block_energy(channels: ArrayView2<Float>, sr: u32) -> Vec<f64> {
         }
     }
 
-    if channels.nrows() == 1 {
-        let w = weights[0];
-        if w == 0.0 {
-            return vec![0.0f64; n_sub];
-        }
-        let mut energy = sub_block_energy_channel(channels.row(0), n_sub, sr, &shelf, &high_pass);
-        if w != 1.0 {
-            for e in &mut energy {
-                *e *= w;
-            }
-        }
-        return energy;
-    }
-
-    // Parallel per-channel filtering; `collect` preserves channel order so the
-    // final weighted accumulation is bit-identical to sequential channel order.
-    let per_channel: Vec<Option<(f64, Vec<f64>)>> = (0..channels.nrows())
-        .into_par_iter()
-        .map(|c| {
-            let w = weights[c];
-            (w != 0.0).then(|| {
-                (
-                    w,
-                    sub_block_energy_channel(channels.row(c), n_sub, sr, &shelf, &high_pass),
-                )
-            })
-        })
-        .collect();
-    let mut energy = vec![0.0f64; n_sub];
-    for (w, ch) in per_channel.into_iter().flatten() {
-        for (e, &acc) in energy.iter_mut().zip(&ch) {
-            *e += w * acc;
-        }
-    }
-    energy
+    let views: Vec<ndarray::ArrayView1<'_, Float>> = channels.outer_iter().collect();
+    sub_block_energy_views(&views, sr)
 }
 
 /// Mean square of every `subs`-long window, one position per sub-block.
@@ -285,15 +294,18 @@ fn gate(mean_sq: impl Iterator<Item = f64>, relative_lu: f64) -> Vec<f64> {
     kept
 }
 
-/// Highest true peak over the channels; `None` when every channel is silent.
-fn max_true_peak(channels: ArrayView2<Float>) -> Option<Float> {
+/// Highest true peak over planar channel views; `None` when every channel is silent.
+fn max_true_peak_views(channels: &[ndarray::ArrayView1<'_, Float>]) -> Option<Float> {
     // The channels are independent and `collect` keeps their order, so the
     // fold sees the values in channel order.
-    let peaks: Vec<Float> = (0..channels.nrows())
-        .into_par_iter()
-        .map(|c| channels.row(c))
+    let peaks: Vec<Float> = channels
+        .par_iter()
+        .copied()
         // true_peak_db reports a -70 floor for silence; skip those rows instead.
-        .filter(|row| row.iter().any(|v| v.abs() > SILENCE_PEAK))
+        .filter(|row| match row.as_slice() {
+            Some(s) => s.iter().any(|v| v.abs() > SILENCE_PEAK),
+            None => row.iter().any(|v| v.abs() > SILENCE_PEAK),
+        })
         .map(true_peak_db)
         .collect();
     peaks
@@ -302,6 +314,12 @@ fn max_true_peak(channels: ArrayView2<Float>) -> Option<Float> {
             Some(best.map_or(v, |b| b.max(v)))
         })
         .filter(|v| v.is_finite())
+}
+
+/// Highest true peak over the channels; `None` when every channel is silent.
+fn max_true_peak(channels: ArrayView2<Float>) -> Option<Float> {
+    let views: Vec<ndarray::ArrayView1<'_, Float>> = channels.outer_iter().collect();
+    max_true_peak_views(&views)
 }
 
 /// EBU R128 loudness of a multichannel signal. `channels` is
@@ -313,39 +331,18 @@ pub fn ebur128(channels: ArrayView2<Float>, sr: u32) -> Ebur128 {
 /// Integrated loudness of a mono signal in LUFS. The same sound reads 3 dB more from two
 /// equal channels.
 pub(crate) fn mono_lufs(mono: ndarray::ArrayView1<Float>, sr: u32) -> Option<Float> {
-    ebur128_with(mono.insert_axis(Axis(0)), sr, false).integrated_lufs
+    ebur128_views(&[mono], sr, false).integrated_lufs
 }
 
-/// [`ebur128`]; without `true_peak` the 4x oversampling is skipped and
-/// `true_peak_dbtp` stays `None`.
-pub(crate) fn ebur128_with(channels: ArrayView2<Float>, sr: u32, true_peak: bool) -> Ebur128 {
+fn ebur128_from_energy(energy: Vec<f64>, true_peak_dbtp: Option<Float>, sr: u32) -> Ebur128 {
     let mut out = Ebur128 {
         integrated_lufs: None,
         momentary_max_lufs: None,
         short_term_max_lufs: None,
         range_lu: None,
-        true_peak_dbtp: None,
+        true_peak_dbtp,
         short_term_curve: Vec::new(),
     };
-    if sr == 0 || channels.is_empty() {
-        return out;
-    }
-
-    let (energy, true_peak_dbtp) = rayon::join(
-        || {
-            // BS.1770 weights follow speaker positions; past 5.1 the channel count
-            // alone does not say which channel sits where, so the mono mix is measured
-            // as one channel.
-            if channels.nrows() <= 6 {
-                sub_block_energy(channels, sr)
-            } else {
-                let mono = crate::core::audio::to_mono(channels);
-                sub_block_energy(mono.view().insert_axis(Axis(0)), sr)
-            }
-        },
-        || true_peak.then(|| max_true_peak(channels)).flatten(),
-    );
-    out.true_peak_dbtp = true_peak_dbtp;
     let mut prefix = Vec::with_capacity(energy.len() + 1);
     let mut total = 0.0f64;
     prefix.push(total);
@@ -384,6 +381,69 @@ pub(crate) fn ebur128_with(channels: ArrayView2<Float>, sr: u32, true_peak: bool
     out
 }
 
+/// [`ebur128_with`] over a slice of planar channel views (stride-1 slices when
+/// coming from `DecodedChannels`).
+pub(crate) fn ebur128_views(
+    channels: &[ndarray::ArrayView1<'_, Float>],
+    sr: u32,
+    true_peak: bool,
+) -> Ebur128 {
+    if sr == 0 || channels.is_empty() || channels[0].is_empty() {
+        return Ebur128 {
+            integrated_lufs: None,
+            momentary_max_lufs: None,
+            short_term_max_lufs: None,
+            range_lu: None,
+            true_peak_dbtp: None,
+            short_term_curve: Vec::new(),
+        };
+    }
+
+    let (energy, true_peak_dbtp) = rayon::join(
+        || {
+            if channels.len() <= 6 {
+                sub_block_energy_views(channels, sr)
+            } else {
+                let mono = crate::core::audio::to_mono_views(channels);
+                sub_block_energy_views(&[mono.view()], sr)
+            }
+        },
+        || true_peak.then(|| max_true_peak_views(channels)).flatten(),
+    );
+    ebur128_from_energy(energy, true_peak_dbtp, sr)
+}
+
+/// [`ebur128`]; without `true_peak` the 4x oversampling is skipped and
+/// `true_peak_dbtp` stays `None`.
+pub(crate) fn ebur128_with(channels: ArrayView2<Float>, sr: u32, true_peak: bool) -> Ebur128 {
+    if sr == 0 || channels.is_empty() {
+        return Ebur128 {
+            integrated_lufs: None,
+            momentary_max_lufs: None,
+            short_term_max_lufs: None,
+            range_lu: None,
+            true_peak_dbtp: None,
+            short_term_curve: Vec::new(),
+        };
+    }
+
+    let (energy, true_peak_dbtp) = rayon::join(
+        || {
+            // BS.1770 weights follow speaker positions; past 5.1 the channel count
+            // alone does not say which channel sits where, so the mono mix is measured
+            // as one channel.
+            if channels.nrows() <= 6 {
+                sub_block_energy(channels, sr)
+            } else {
+                let mono = crate::core::audio::to_mono(channels);
+                sub_block_energy_views(&[mono.view()], sr)
+            }
+        },
+        || true_peak.then(|| max_true_peak(channels)).flatten(),
+    );
+    ebur128_from_energy(energy, true_peak_dbtp, sr)
+}
+
 /// Envelope frame length in samples: round(2048 * sr / 22050).
 #[inline]
 fn frame_len(sr: u32) -> usize {
@@ -400,13 +460,23 @@ fn frame_center(k: usize, sr: u32) -> usize {
 /// Peak, crest factor and peak envelope over the signal's own channels (not a
 /// mono mix). `channels` is (n_channels, n_samples) at sample rate `sr`.
 pub fn native_dynamics(channels: ArrayView2<Float>, sr: u32) -> NativeDynamics {
+    let views: Vec<ndarray::ArrayView1<'_, Float>> = channels.outer_iter().collect();
+    native_dynamics_views(&views, sr)
+}
+
+/// [`native_dynamics`] over a slice of planar channel views.
+pub(crate) fn native_dynamics_views(
+    channels: &[ndarray::ArrayView1<'_, Float>],
+    sr: u32,
+) -> NativeDynamics {
     let mut out = NativeDynamics {
         sample_peak_dbfs: None,
         crest_factor_db: None,
         crest_factor_frame_mean_db: None,
         envelope: Vec::new(),
     };
-    let (n_ch, n) = channels.dim();
+    let n_ch = channels.len();
+    let n = channels.first().map_or(0, |ch| ch.len());
     if sr == 0 || n_ch == 0 || n == 0 {
         return out;
     }
@@ -434,7 +504,7 @@ pub fn native_dynamics(channels: ArrayView2<Float>, sr: u32) -> NativeDynamics {
         .windows(2)
         .map(|w| {
             let (mut seg_peak, mut seg_sq) = (0.0 as Float, 0.0f64);
-            for row in channels.outer_iter() {
+            for &row in channels {
                 if let Some(slice) = row.as_slice() {
                     for &x in &slice[w[0]..w[1]] {
                         seg_peak = seg_peak.max(x.abs());
@@ -759,5 +829,46 @@ mod tests {
             .unwrap()
             .reversed_axes();
         assert_eq!(ebur128(six_contig.view(), sr), ebur128(six_inter_view, sr));
+
+        // Planar `&[ArrayView1]` helpers must match `ArrayView2` (contiguous & strided) bit-for-bit.
+        let mono_plane = contig.row(0).to_vec();
+        let mono_arr = Array2::from_shape_vec((1, n), mono_plane.clone()).unwrap();
+        let mono_views = [ndarray::ArrayView1::from(mono_plane.as_slice())];
+        assert_eq!(
+            ebur128_views(&mono_views, sr, true),
+            ebur128(mono_arr.view(), sr)
+        );
+        assert_eq!(
+            ebur128_views(&mono_views, sr, false),
+            ebur128_with(mono_arr.view(), sr, false)
+        );
+        assert_eq!(
+            native_dynamics_views(&mono_views, sr),
+            native_dynamics(mono_arr.view(), sr)
+        );
+
+        let stereo_views: Vec<_> = (0..2).map(|c| contig.row(c)).collect();
+        assert_eq!(
+            ebur128_views(&stereo_views, sr, true),
+            ebur128(inter_view, sr)
+        );
+        assert_eq!(
+            ebur128_views(&stereo_views, sr, false),
+            ebur128_with(inter_view, sr, false)
+        );
+        assert_eq!(
+            native_dynamics_views(&stereo_views, sr),
+            native_dynamics(inter_view, sr)
+        );
+
+        let six_views: Vec<_> = (0..6).map(|c| six_contig.row(c)).collect();
+        assert_eq!(
+            ebur128_views(&six_views, sr, true),
+            ebur128(six_inter_view, sr)
+        );
+        assert_eq!(
+            native_dynamics_views(&six_views, sr),
+            native_dynamics(six_inter_view, sr)
+        );
     }
 }

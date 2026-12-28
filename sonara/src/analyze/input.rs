@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use ndarray::{Array1, ArrayView2};
+use ndarray::{Array1, ArrayView1, ArrayView2};
 use rayon::prelude::*;
 
 use super::config::AnalysisConfig;
@@ -14,7 +14,7 @@ use super::pipeline::{analyze_signal_inner, FRAME_CHUNK};
 use crate::core::audio;
 use crate::error::{Result, SonaraError};
 use crate::feature::psychoacoustics::sharpness_roughness;
-use crate::feature::stereo_field::{stereo_field, StereoField};
+use crate::feature::stereo_field::{stereo_field, stereo_field_views, StereoField};
 use crate::feature::zero_crossing::validated_zero_crossing_rate;
 use crate::types::Float;
 
@@ -129,6 +129,78 @@ pub(crate) fn measure_channels(
     Ok((measured, mono))
 }
 
+/// Validate planar channel views at `sr` and measure what the configuration asks
+/// of them without flattening into a 2D array.
+pub(crate) fn measure_channels_views(
+    channels: &[ArrayView1<'_, Float>],
+    sr: u32,
+    config: &AnalysisConfig,
+) -> Result<(ChannelMeasures, Option<Array1<Float>>)> {
+    if sr == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "sr",
+            reason: "sample rate must be greater than zero".into(),
+        });
+    }
+    if channels.is_empty() || channels[0].is_empty() {
+        return Err(SonaraError::InvalidAudio(
+            "signal must contain at least one sample".into(),
+        ));
+    }
+    let finite = channels.iter().all(|row| match row.as_slice() {
+        Some(samples) => samples.iter().all(|sample| sample.is_finite()),
+        None => row.iter().all(|sample| sample.is_finite()),
+    });
+    if !finite {
+        for &row in channels {
+            validated_zero_crossing_rate(row)?;
+        }
+    }
+    let (loudness, (dynamics, (stereo, mono))) = rayon::join(
+        || crate::native_dynamics::ebur128_views(channels, sr, config.wants("loudness")),
+        || {
+            rayon::join(
+                || {
+                    (config.wants("native_dynamics") || config.wants("amplitude_envelope"))
+                        .then(|| crate::native_dynamics::native_dynamics_views(channels, sr))
+                },
+                || {
+                    rayon::join(
+                        || {
+                            config
+                                .wants("stereo_field")
+                                .then(|| stereo_field_views(channels, sr))
+                        },
+                        || {
+                            let wants_psychoacoustics = config.wants("psychoacoustics");
+                            if !wants_psychoacoustics && !config.wants("structure") {
+                                return Ok((None, None, None));
+                            }
+                            let mono = audio::to_mono_views(channels);
+                            let lufs = crate::native_dynamics::mono_lufs(mono.view(), sr);
+                            wants_psychoacoustics
+                                .then(|| sharpness_roughness(mono.view(), lufs, sr))
+                                .transpose()
+                                .map(|pair| (lufs, pair, Some(mono)))
+                        },
+                    )
+                },
+            )
+        },
+    );
+    let (mono_lufs, sharpness_roughness, mono) = mono?;
+    let measured = ChannelMeasures {
+        channels: channels.len(),
+        sample_rate: sr,
+        loudness,
+        dynamics,
+        stereo,
+        mono_lufs,
+        sharpness_roughness,
+    };
+    Ok((measured, mono))
+}
+
 /// Analyze a track from a file path with the given configuration: the decoded
 /// channels take the path of [`analyze_channels`], plus the file's tags.
 pub fn analyze_file(path: &Path, sr: u32, config: &AnalysisConfig) -> Result<TrackAnalysis> {
@@ -139,26 +211,17 @@ fn analyze_file_unguarded(path: &Path, sr: u32, config: &AnalysisConfig) -> Resu
     config.validate()?;
     // Tags are file-only metadata (see `TrackTags`): read during the decode
     // when requested, at no cost otherwise.
-    let (samples, native_sr, n_channels, tags) =
-        audio::decode_interleaved(path, config.wants("tags"))?;
-    // The decoder's interleaved frames, seen as (n_channels, n_samples): the
-    // channels are measured in place. A mono mix made by the measures lives beside
-    // this buffer until they end; without one the frames are mixed inside the
-    // buffer, so the file is held once.
-    let frames = (samples.len() / n_channels, n_channels);
-    let (measured, mono) = measure_channels(
-        ArrayView2::from_shape(frames, &samples[..frames.0 * frames.1])
-            .expect("the slice holds whole frames")
-            .reversed_axes(),
-        native_sr,
-        config,
-    )?;
+    let (decoded, native_sr, tags) = audio::decode_planar(path, config.wants("tags"))?;
+    // Measure directly on contiguous per-channel slices without copying into a
+    // monolithic 2D buffer. Without a mono mix from the measures, `into_mono`
+    // folds in place inside channel 0 and frees secondary channels immediately.
+    let (measured, mono) = measure_channels_views(&decoded.as_views(), native_sr, config)?;
     let native = match mono {
         Some(mono) => {
-            drop(samples);
+            drop(decoded);
             mono
         }
-        None => audio::downmix_interleaved(samples, n_channels),
+        None => decoded.into_mono(),
     };
     let mut result = analyze_native_mono(native.into(), native_sr, sr, config, measured)?;
     result.tags = tags;
@@ -312,12 +375,13 @@ mod tests {
     use crate::analyze::*;
     use std::collections::HashSet;
 
-    /// A file's channels as (n_channels, n_samples), de-interleaved one sample
-    /// at a time: built apart from the view `analyze_file` measures on.
+    /// A file's channels as (n_channels, n_samples), built apart from the views
+    /// `analyze_file` measures on.
     fn decoded_channels(path: &Path) -> (ndarray::Array2<Float>, u32) {
-        let (samples, sr, n, _) = audio::decode_interleaved(path, false).unwrap();
-        let channels =
-            ndarray::Array2::from_shape_fn((n, samples.len() / n), |(ch, i)| samples[i * n + ch]);
+        let (decoded, sr, _) = audio::decode_planar(path, false).unwrap();
+        let channels = ndarray::Array2::from_shape_fn((decoded.n_channels(), decoded.n_frames()), |(ch, i)| {
+            decoded.plane(ch)[i]
+        });
         (channels, sr)
     }
 
@@ -555,18 +619,12 @@ mod tests {
 
     /// 1 s float WAV at 48 kHz; `nan_at` plants one non-finite sample.
     fn write_float_wav(path: &Path, nan_at: Option<usize>) {
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: 48_000,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let mut writer = hound::WavWriter::create(path, spec).unwrap();
-        for (index, &sample) in sine(440.0, 48000, 1.0).iter().enumerate() {
-            let sample = if Some(index) == nan_at { Float::NAN } else { sample };
-            writer.write_sample(sample).unwrap();
-        }
-        writer.finalize().unwrap();
+        let samples: Vec<f32> = sine(440.0, 48000, 1.0)
+            .iter()
+            .enumerate()
+            .map(|(index, &sample)| if Some(index) == nan_at { Float::NAN } else { sample })
+            .collect();
+        write_wav_f32(path, 1, 48_000, &samples);
     }
 
     // A file the analysis cannot process is that file's error: the rest of the
@@ -664,21 +722,15 @@ mod tests {
             "sonara-native-dynamics-{tag}-{}.wav",
             std::process::id()
         ));
-        let spec = hound::WavSpec {
-            channels: 2,
-            sample_rate: 48_000,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
         let amp = peak_dbfs.map_or(0.0, |db| 10f64.powf(db / 20.0));
-        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        let mut samples = Vec::with_capacity(48_000 * secs * 2);
         for i in 0..48_000 * secs {
             let phase = 2.0 * std::f64::consts::PI * 1000.0 * i as f64 / 48_000.0;
             let sample = (amp * phase.sin() * 32768.0).round() as i16;
-            writer.write_sample(sample).unwrap();
-            writer.write_sample(sample).unwrap();
+            samples.push(sample);
+            samples.push(sample);
         }
-        writer.finalize().unwrap();
+        write_wav_i16(&path, 2, 48_000, &samples);
         path
     }
 

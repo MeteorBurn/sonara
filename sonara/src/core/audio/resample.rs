@@ -14,6 +14,53 @@ pub fn to_mono(y: ndarray::ArrayView2<Float>) -> Array1<Float> {
     y.mean_axis(Axis(0)).unwrap()
 }
 
+/// Convert planar channel views to mono by averaging channels in exact channel
+/// order starting from `0.0`, matching [`to_mono`] bit-for-bit (`I-AUDIO-01`).
+pub(crate) fn to_mono_views(channels: &[ArrayView1<'_, Float>]) -> Array1<Float> {
+    match channels {
+        [] => Array1::from_vec(Vec::new()),
+        [only] => Array1::from_vec(only.iter().map(|&v| 0.0 as Float + v).collect()),
+        [left, right] => {
+            if let (Some(l), Some(r)) = (left.as_slice(), right.as_slice()) {
+                let mut out = Vec::with_capacity(l.len());
+                out.extend(
+                    l.iter()
+                        .zip(r)
+                        .map(|(&a, &b)| ((0.0 as Float + a) + b) / 2.0 as Float),
+                );
+                return Array1::from_vec(out);
+            }
+            let mut out = Vec::with_capacity(left.len());
+            out.extend(
+                left.iter()
+                    .zip(right.iter())
+                    .map(|(&a, &b)| ((0.0 as Float + a) + b) / 2.0 as Float),
+            );
+            Array1::from_vec(out)
+        }
+        chs => {
+            let n = chs[0].len();
+            let mut out = vec![0.0 as Float; n];
+            for ch in chs {
+                if let Some(slice) = ch.as_slice() {
+                    for (dst, &v) in out.iter_mut().zip(slice) {
+                        *dst += v;
+                    }
+                } else {
+                    for (dst, &v) in out.iter_mut().zip(ch.iter()) {
+                        *dst += v;
+                    }
+                }
+            }
+            let denom = chs.len() as Float;
+            for v in &mut out {
+                *v /= denom;
+            }
+            Array1::from_vec(out)
+        }
+    }
+}
+
 /// Resample a signal from `orig_sr` to `target_sr`.
 ///
 /// Fast path for exact 2:1 decimation (e.g., 44100→22050) using a half-band
@@ -411,6 +458,40 @@ mod tests {
                 sum += coeff * (left + right);
             }
             assert_eq!(got[i].to_bits(), sum.to_bits(), "mismatch at output {i}");
+        }
+    }
+
+    #[test]
+    fn test_to_mono_views_matches_to_mono_bit_for_bit() {
+        for n_ch in [1usize, 2, 3, 6, 8] {
+            let n_frames = 131;
+            let contig = Array2::from_shape_fn((n_ch, n_frames), |(c, i)| {
+                if i == 0 {
+                    -0.0
+                } else {
+                    (((i + 1) * (c + 3)) as Float * 0.17).sin() * 0.5
+                }
+            });
+            let mut interleaved = Vec::with_capacity(n_ch * n_frames);
+            for i in 0..n_frames {
+                for c in 0..n_ch {
+                    interleaved.push(contig[[c, i]]);
+                }
+            }
+            let strided = ndarray::ArrayView2::from_shape((n_frames, n_ch), &interleaved)
+                .unwrap()
+                .reversed_axes();
+            let views: Vec<_> = (0..n_ch).map(|c| contig.row(c)).collect();
+            let strided_views: Vec<_> = (0..n_ch).map(|c| strided.row(c)).collect();
+
+            let from_views = to_mono_views(&views);
+            let from_strided_views = to_mono_views(&strided_views);
+            let from_contig = to_mono(contig.view());
+
+            for i in 0..n_frames {
+                assert_eq!(from_views[i].to_bits(), from_contig[i].to_bits());
+                assert_eq!(from_strided_views[i].to_bits(), from_contig[i].to_bits());
+            }
         }
     }
 }

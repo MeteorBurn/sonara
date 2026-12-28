@@ -9,9 +9,10 @@
 /// `Some` only when the file actually carries that tag.
 ///
 /// Tags are read from **symphonia-decoded** containers (FLAC/Vorbis comments,
-/// MP3/AAC ID3v2, MP4, etc.). WAV tries the hound fast path first and falls
-/// back to Symphonia 0.6 only when hound rejects the file or its samples.
-/// Neither WAV path exposes tags, so a `.wav` input always yields `None` here.
+/// MP3/AAC ID3v2, MP4, etc.). WAV tries the native WAV reader first (when the
+/// `native-wav` feature is enabled and `SONARA_WAV_DECODER` is not set to
+/// `symphonia`) and falls back to Symphonia 0.6 when needed. Neither WAV path
+/// exposes tags, so a `.wav` input always yields `None` here.
 ///
 /// Note: `genre` here is the *file's* metadata genre string (e.g. "Electronic").
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
