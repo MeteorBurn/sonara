@@ -52,6 +52,7 @@ Search ignored local trees (`docs/`, `openspec/`) with `rg --no-ignore`.
 
 - **Bindings:** rebuild with `.\.venv\Scripts\python.exe scripts/build_bindings.py` (skips build when Rust sources are unchanged; do not call `maturin` directly).
 - **`check_tracks.py`:** compares 20 real tracks, 3 modes, and similarity against `scripts/tracks.json`. A refactor moves nothing. Otherwise report which fields moved, on how many tracks, and by how much; run `--save` only after owner approval.
+- **`bench/tracks-1000/check.py` *(local)*:** on-demand, non-gating Track analysis check on 1000 real tracks (`full`, `compact`, `playlist`, similarity, and 1-run speed with a `±5%` band) against `bench/tracks-1000/snapshot.jsonl.gz`. Informational only (never blocks commits/pushes; not part of the gate); run `--save` / `--save-speed` only after owner approval.
 - **Tests & Clippy:** Rust unit tests sit at the bottom of their module. Files in `tests/python/` are plain scripts (not pytest); register new files in `scripts/run_python_tests.py` (`STANDARD_TESTS`) and new public functions in `tests/python/test_bindings.py`. Never add warnings to `scripts/clippy_known.txt`; remove ones you fix.
 - **Speed & independent references:** benchmark with `bench/refactor-tools/speed/compare.ps1` *(local)*. Local references: `audio-python` (`C:\Utils\tools\audio`), Essentia (`essentia_streaming_extractor_music`), `ffmpeg`/`ffprobe`, and `audio-python bench/native-dynamics/verify.py {ebu|itu|tracks}`.
 
