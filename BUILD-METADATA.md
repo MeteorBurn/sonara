@@ -1,12 +1,13 @@
-# MeteorBurn SONARA 0.3.8 build
+# MeteorBurn SONARA 0.3.8 release: analysis schema 8
 
-- Build date: 2026-12-28. A local build of branch `rework-stage1`. It has no GitHub tag or release and is not on PyPI or crates.io.
+- Release date: 2026-12-30.
+- GitHub tag: `v0.3.8-schema8-20261230`. Published on GitHub only, not on PyPI or crates.io.
 - Package version: `0.3.8` in `pyproject.toml`, `sonara/Cargo.toml`, `sonara-python/Cargo.toml` and `Cargo.lock`. `sonara.__version__` reads `0.3.8`.
 - `ANALYSIS_SCHEMA_VERSION` is `8`, `SIMILARITY_VERSION` `2`, `FINGERPRINT_VERSION` `1`.
-- Wheel source commit: `65c9294a6dd7ddf3bb6ce7d4930fa324d5ad9b54`, built from a clean checkout. This file is not a wheel input.
-- Last published fork release: `v0.3.7-bpm-precision-20261005`, recorded below.
+- Wheel source commit: `1bfc34e26924cf3d7bf90a0bd3ac04b196775305`, exported with `git archive`; no source patches applied. The tagged commit adds only this file on top of it, and it is not a wheel input.
+- Previous fork release: `v0.3.7-bpm-precision-20261005`, analysis schema 7, recorded below.
 
-## What this build contains
+## What this release contains
 
 Everything under "0.3.8" in [CHANGELOG.md](CHANGELOG.md), on top of the 0.3.7 release. In short: analysis schema 8, EBU R128 loudness measured on the input's own channels, new descriptors and frame statistics, named sections, repaired toolbox functions, a native WAV reader and faster decoding and analysis. The bundled models and the descriptors without a published formula are removed.
 
@@ -16,26 +17,28 @@ Everything under "0.3.8" in [CHANGELOG.md](CHANGELOG.md), on top of the 0.3.7 re
 - The built-in WAV reader (default feature `native-wav`) decodes PCM and float WAV files; Symphonia retries a file that it rejects. Compressed WAV files are read this way. Truncated and RF64 files are read by neither.
 - Hound and `vendor/` are gone; no dependency is patched.
 
-## Build artifact
+## Published artifact
 
 | Asset | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `sonara-0.3.8-cp310-abi3-win_amd64.whl` | 2,663,638 | `975237568065136875ad29ef22933984ea39362f8e19bd9878d5c2dcf06dac54` |
+| `sonara-0.3.8-cp310-abi3-win_amd64.whl` | 2,662,741 | `d43691ade6ea182c2c979de135ac3cbf943c6c8d17fd089c7b8d43ea3e6a9d2e` |
 
 - The wheel supports Windows x64 and CPython 3.10+ (abi3). Its metadata reads `Version: 0.3.8`, `Requires-Python: >=3.10`, `numpy>=1.23,<3`, `License-Expression: MIT`.
-- The native module inside the wheel is 6,706,176 bytes, SHA-256 `3cc1036b4d6fcb5c48a5b6620282ac87da1b2e2233c69954344a8992be6742fd`. It is byte-identical to the module that ran every Python check below.
+- The native module inside the wheel is 6,703,616 bytes, SHA-256 `97f667eed293e96aae32e0cf37d904d6cfa0f11a0cd64d6a418c0ce8600cf05a`.
 - Built with `maturin build --release --locked`. Toolchain: Rust/Cargo 1.100.1, Maturin 1.16.0, Python 3.12.12, target `x86_64-pc-windows-msvc`. Release profile: `opt-level = 3`, fat LTO, one codegen unit; no `target-cpu` override.
 - No `.rlib` and no sdist were built.
 
-## Verification on 2026-12-28
+## Verification on 2026-12-30
 
 | Check | Result |
 | --- | --- |
-| `python scripts/run_gate.py` on this source | Passed: clippy, core tests, bindings build, Python suites, real tracks |
-| Real tracks (`scripts/check_tracks.py`, part of the gate) | 0 of 114 fields moved on 20 tracks against the saved reference; `compact` and `playlist` agree with `full` |
+| `python scripts/run_gate.py` on `f8c0f38`, the parent of the wheel source, which differs only in `CHANGELOG.md` | Passed: clippy, core tests, bindings build, Python suites, real tracks |
 | `cargo tree --locked -p sonara -e normal` | Symphonia 0.6.1; no `pyo3`, `numpy`, `hound`, `ferricml` or `sha2` in the core crate |
-| WAV files through the native module | 16-bit PCM is read; a truncated and an RF64 file raise `OSError` |
-| The wheel itself | Read as an archive (metadata, tag, native module); not installed in a fresh environment |
+| The wheel installed in a fresh Python 3.12.12 environment with NumPy 2.6.0 | Version 0.3.8; the installed native module is the wheel's |
+| The 16 standard Python suites against that installed wheel | 16 of 16 passed |
+| 20 real tracks against that installed wheel | 0 of 114 fields moved against the saved reference; `compact` and `playlist` agree with `full` |
+
+The wheel was not run on other Python versions.
 
 ---
 
