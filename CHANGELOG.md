@@ -2,49 +2,7 @@
 
 All notable changes to sonara are documented in this file.
 
-## [Unreleased]
-
-### Changed
-
-- **Type stubs (`python/sonara/__init__.pyi`, `feature.pyi`).** Removed the
-  runtime-absent `AnalysisResult` alias, prefixed internal stub-only helper
-  aliases with `_`, declared `TrackAnalysis.__repr__`, and widened the
-  documented `"roughness"` record key to `Optional[float]` to match runtime.
-- **Extension exports & manifests.** Removed duplicate top-level registration
-  of 13 `beat`/`onset`/`filters`/`tonal` functions in `sonara-python/src/lib.rs`
-  so `sonara._sonara.__all__` lists every name once, dropped five redundant
-  re-imports in `python/sonara/__init__.py`, removed unused direct `ndarray`
-  and `num-complex` entries from `sonara-python/Cargo.toml` (using
-  `numpy::Complex32`), and removed the redundant `pyo3/extension-module`
-  feature from `pyproject.toml`.
-- **Value-preserving core & bindings hygiene.** Consolidated four identical
-  `NOTE_NAMES` tables into `core::notation::NOTE_NAMES`, shared STFT setup
-  across `onset_strength_{energy,phase,complex}` in `onset.rs`, removed dead
-  locals/branches (`_bin_points`, `_n_oct_bins`, duplicate `sr == FP_SR` check
-  in `fingerprint.rs`, unused `_py` parameters and dead `#[allow]` in
-  `sonara-python`), and corrected stale doc comments. Zero computed descriptor
-  values changed.
-
-### Removed
-
-- **Breaking (Rust):** removed never-constructed `SonaraError::ConvergenceFailed`
-  and `SonaraError::NoPitchDetected` variants and their unreachable match arms
-  in `sonara-python/src/error.rs`.
-- **Breaking (`sonara.display`):** removed unused `NoteFormatter`, three unused
-  imports (`warnings`, `matplotlib.axes`, `LinearSegmentedColormap`), and four
-  redundant `elif` branches in `specshow`; updated `TimeFormatter`, `cmap`, and
-  `specshow` docstrings to state that compatibility parameters (`lag`, `robust`,
-  `fmin`, `fmax`) have no effect while keeping their signatures unchanged.
-- Removed unbuildable orphan `bench/mik-bpm-2026-07/export_bpm_tsv.rs`.
-
-### Fixed
-
-- Added missing `"fractional-known-miss"` handling in
-  `bench/bpm-grid/check_wheel_real.py` and updated
-  `bench/bpm-grid/extract_reference.py` (`PRESET["name"] = "all-features-mik-v2"`)
-  to cover all features in `FEATURE_REGISTRY`.
-
-## [0.3.8] - 2026-12-28
+## [0.3.8] - 2026-12-30
 
 Analysis schema 8 (`ANALYSIS_SCHEMA_VERSION = 8`, `SIMILARITY_VERSION = 2`,
 `FINGERPRINT_VERSION = 1`), pure MIT licensing with no bundled ML models or
@@ -191,6 +149,24 @@ a two-stage compute and decoding performance overhaul.
   and valence, are 0.5 for every track and weigh 0 in both similarity profiles, so
   `similarity` and `embedding_distance` return other scores for the same pair. A
   classifier trained on earlier vectors must be retrained.
+- **Type stubs (`python/sonara/__init__.pyi`, `feature.pyi`).** Removed the
+  runtime-absent `AnalysisResult` alias, prefixed internal stub-only helper
+  aliases with `_`, declared `TrackAnalysis.__repr__`, and widened the
+  documented `"roughness"` record key to `Optional[float]` to match runtime.
+- **Extension exports & manifests.** Removed duplicate top-level registration
+  of 13 `beat`/`onset`/`filters`/`tonal` functions in `sonara-python/src/lib.rs`
+  so `sonara._sonara.__all__` lists every name once, dropped five redundant
+  re-imports in `python/sonara/__init__.py`, removed unused direct `ndarray`
+  and `num-complex` entries from `sonara-python/Cargo.toml` (using
+  `numpy::Complex32`), and removed the redundant `pyo3/extension-module`
+  feature from `pyproject.toml`.
+- **Value-preserving core & bindings hygiene.** Consolidated four identical
+  `NOTE_NAMES` tables into `core::notation::NOTE_NAMES`, shared STFT setup
+  across `onset_strength_{energy,phase,complex}` in `onset.rs`, removed dead
+  locals/branches (`_bin_points`, `_n_oct_bins`, duplicate `sr == FP_SR` check
+  in `fingerprint.rs`, unused `_py` parameters and dead `#[allow]` in
+  `sonara-python`), and corrected stale doc comments. Zero computed descriptor
+  values changed.
 
 ### Added
 
@@ -314,6 +290,15 @@ a two-stage compute and decoding performance overhaul.
   `core::spectrum::power_to_db_1d`; `filters::wavelet_lengths` and
   `filters::mr_frequencies`. No output changes.
 - Rust `PadMode::Symmetric` and `PadMode::LinearRamp`, which never padded.
+- **Breaking (Rust):** removed never-constructed `SonaraError::ConvergenceFailed`
+  and `SonaraError::NoPitchDetected` variants and their unreachable match arms
+  in `sonara-python/src/error.rs`.
+- **Breaking (`sonara.display`):** removed unused `NoteFormatter`, three unused
+  imports (`warnings`, `matplotlib.axes`, `LinearSegmentedColormap`), and four
+  redundant `elif` branches in `specshow`; updated `TimeFormatter`, `cmap`, and
+  `specshow` docstrings to state that compatibility parameters (`lag`, `robust`,
+  `fmin`, `fmax`) have no effect while keeping their signatures unchanged.
+- Removed unbuildable orphan `bench/mik-bpm-2026-07/export_bpm_tsv.rs`.
 
 ### Fixed
 
@@ -438,6 +423,10 @@ a two-stage compute and decoding performance overhaul.
 - `load` reads to the end of the file for an `offset` with an infinite or very
   large `duration`. `interval_to_fjs`, `hz_to_fjs` and `pythagorean_intervals`
   always return.
+- Added missing `"fractional-known-miss"` handling in
+  `bench/bpm-grid/check_wheel_real.py` and updated
+  `bench/bpm-grid/extract_reference.py` (`PRESET["name"] = "all-features-mik-v2"`)
+  to cover all features in `FEATURE_REGISTRY`.
 
 ### Performance
 
