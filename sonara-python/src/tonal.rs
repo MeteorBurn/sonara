@@ -1,6 +1,6 @@
 use crate::array::{ArrayIn1, ArrayIn2};
 use numpy::ndarray::{ArrayView1, ArrayView2};
-use numpy::PyArray2;
+use numpy::{IntoPyArray, PyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -65,13 +65,12 @@ pub fn py_hpcp<'py>(
             max_peaks,
         )
     });
-    Ok(PyArray2::from_owned_array(py, result))
+    Ok(result.into_pyarray(py))
 }
 
 #[pyfunction]
 #[pyo3(name = "chords_from_beats")]
 pub fn py_chords_from_beats<'py>(
-    _py: Python<'py>,
     hpcp: ArrayIn2<'py, Float>,
     beats: Vec<usize>,
 ) -> PyResult<Vec<String>> {
@@ -82,7 +81,6 @@ pub fn py_chords_from_beats<'py>(
 #[pyfunction]
 #[pyo3(name = "chords_from_frames", signature = (hpcp, *, segment_frames=10))]
 pub fn py_chords_from_frames<'py>(
-    _py: Python<'py>,
     hpcp: ArrayIn2<'py, Float>,
     segment_frames: usize,
 ) -> PyResult<Vec<String>> {
@@ -126,8 +124,7 @@ pub fn py_dissonance<'py>(
 
 #[pyfunction]
 #[pyo3(name = "dissonance_from_peaks")]
-pub fn py_dissonance_from_peaks<'py>(
-    _py: Python<'py>,
+pub fn py_dissonance_from_peaks(
     peaks_freq: Vec<Float>,
     peaks_mag: Vec<Float>,
 ) -> PyResult<Float> {

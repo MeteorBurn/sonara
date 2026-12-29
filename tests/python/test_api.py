@@ -6,7 +6,6 @@ common audio analysis workflows.
 """
 
 import sys
-import traceback
 import numpy as np
 
 passed = 0

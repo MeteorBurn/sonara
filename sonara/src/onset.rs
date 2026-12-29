@@ -411,29 +411,30 @@ pub fn onset_strength_method(
 ) -> Result<Array1<Float>> {
     match method {
         OnsetMethod::SpectralFlux => onset_strength(y, sr, hop_length),
-        OnsetMethod::Energy => onset_strength_energy(y, sr, hop_length),
-        OnsetMethod::Phase => onset_strength_phase(y, sr, hop_length),
-        OnsetMethod::Complex => onset_strength_complex(y, sr, hop_length),
+        OnsetMethod::Energy => onset_strength_energy(y, hop_length),
+        OnsetMethod::Phase => onset_strength_phase(y, hop_length),
+        OnsetMethod::Complex => onset_strength_complex(y, hop_length),
     }
 }
 
-/// Energy-based onset strength: half-wave rectified power difference.
-fn onset_strength_energy(
-    y: ArrayView1<Float>,
-    _sr: u32,
-    hop_length: usize,
-) -> Result<Array1<Float>> {
-    let n_fft = 2048;
+/// Shared STFT setup for the non-flux onset strength methods (`n_fft = 2048`, Hann window).
+fn onset_stft(y: ArrayView1<Float>, hop_length: usize) -> Result<Array2<ComplexFloat>> {
     let window = WindowSpec::Named("hann".into());
-    let stft = spectrum::stft(
+    spectrum::stft(
         y,
-        n_fft,
+        2048,
         Some(hop_length),
         None,
         &window,
         true,
         PadMode::Constant,
-    )?;
+    )
+}
+
+/// Energy-based onset strength: half-wave rectified power difference.
+fn onset_strength_energy(y: ArrayView1<Float>, hop_length: usize) -> Result<Array1<Float>> {
+    let n_fft = 2048;
+    let stft = onset_stft(y, hop_length)?;
     let n_frames = stft.ncols();
     let n_bins = stft.nrows();
 
@@ -502,22 +503,9 @@ fn wrap_phase(phase: Float) -> Float {
 }
 
 /// Phase-based onset strength: phase deviation weighted by magnitude.
-fn onset_strength_phase(
-    y: ArrayView1<Float>,
-    _sr: u32,
-    hop_length: usize,
-) -> Result<Array1<Float>> {
+fn onset_strength_phase(y: ArrayView1<Float>, hop_length: usize) -> Result<Array1<Float>> {
     let n_fft = 2048;
-    let window = WindowSpec::Named("hann".into());
-    let stft = spectrum::stft(
-        y,
-        n_fft,
-        Some(hop_length),
-        None,
-        &window,
-        true,
-        PadMode::Constant,
-    )?;
+    let stft = onset_stft(y, hop_length)?;
     let n_frames = stft.ncols();
     let n_bins = stft.nrows();
 
@@ -581,22 +569,9 @@ fn onset_strength_phase(
 }
 
 /// Complex-domain onset strength.
-fn onset_strength_complex(
-    y: ArrayView1<Float>,
-    _sr: u32,
-    hop_length: usize,
-) -> Result<Array1<Float>> {
+fn onset_strength_complex(y: ArrayView1<Float>, hop_length: usize) -> Result<Array1<Float>> {
     let n_fft = 2048;
-    let window = WindowSpec::Named("hann".into());
-    let stft = spectrum::stft(
-        y,
-        n_fft,
-        Some(hop_length),
-        None,
-        &window,
-        true,
-        PadMode::Constant,
-    )?;
+    let stft = onset_stft(y, hop_length)?;
     let n_frames = stft.ncols();
     let n_bins = stft.nrows();
 

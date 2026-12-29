@@ -50,9 +50,6 @@ pub fn mel(
         .map(|&m| convert::mel_to_hz(m, htk))
         .collect();
 
-    // Convert Hz to FFT bin indices (fractional)
-    let _bin_points: Vec<Float> = hz_points.iter().map(|&f| f * n_fft as Float / sr).collect();
-
     // FFT frequencies
     let fft_freqs = convert::fft_frequencies(sr, n_fft);
 

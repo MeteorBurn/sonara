@@ -2,6 +2,48 @@
 
 All notable changes to sonara are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **Type stubs (`python/sonara/__init__.pyi`, `feature.pyi`).** Removed the
+  runtime-absent `AnalysisResult` alias, prefixed internal stub-only helper
+  aliases with `_`, declared `TrackAnalysis.__repr__`, and widened the
+  documented `"roughness"` record key to `Optional[float]` to match runtime.
+- **Extension exports & manifests.** Removed duplicate top-level registration
+  of 13 `beat`/`onset`/`filters`/`tonal` functions in `sonara-python/src/lib.rs`
+  so `sonara._sonara.__all__` lists every name once, dropped five redundant
+  re-imports in `python/sonara/__init__.py`, removed unused direct `ndarray`
+  and `num-complex` entries from `sonara-python/Cargo.toml` (using
+  `numpy::Complex32`), and removed the redundant `pyo3/extension-module`
+  feature from `pyproject.toml`.
+- **Value-preserving core & bindings hygiene.** Consolidated four identical
+  `NOTE_NAMES` tables into `core::notation::NOTE_NAMES`, shared STFT setup
+  across `onset_strength_{energy,phase,complex}` in `onset.rs`, removed dead
+  locals/branches (`_bin_points`, `_n_oct_bins`, duplicate `sr == FP_SR` check
+  in `fingerprint.rs`, unused `_py` parameters and dead `#[allow]` in
+  `sonara-python`), and corrected stale doc comments. Zero computed descriptor
+  values changed.
+
+### Removed
+
+- **Breaking (Rust):** removed never-constructed `SonaraError::ConvergenceFailed`
+  and `SonaraError::NoPitchDetected` variants and their unreachable match arms
+  in `sonara-python/src/error.rs`.
+- **Breaking (`sonara.display`):** removed unused `NoteFormatter`, three unused
+  imports (`warnings`, `matplotlib.axes`, `LinearSegmentedColormap`), and four
+  redundant `elif` branches in `specshow`; updated `TimeFormatter`, `cmap`, and
+  `specshow` docstrings to state that compatibility parameters (`lag`, `robust`,
+  `fmin`, `fmax`) have no effect while keeping their signatures unchanged.
+- Removed unbuildable orphan `bench/mik-bpm-2026-07/export_bpm_tsv.rs`.
+
+### Fixed
+
+- Added missing `"fractional-known-miss"` handling in
+  `bench/bpm-grid/check_wheel_real.py` and updated
+  `bench/bpm-grid/extract_reference.py` (`PRESET["name"] = "all-features-mik-v2"`)
+  to cover all features in `FEATURE_REGISTRY`.
+
 ## [0.3.8] - 2026-12-28
 
 Analysis schema 8 (`ANALYSIS_SCHEMA_VERSION = 8`, `SIMILARITY_VERSION = 2`,

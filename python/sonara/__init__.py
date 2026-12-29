@@ -1,7 +1,6 @@
 """Sonara: High-performance audio analysis library for music information retrieval."""
 
 from sonara._sonara import *  # noqa: F401, F403
-from sonara._sonara import __version__  # noqa: F401 — sourced from Cargo.toml
 from sonara._sonara import (
     analyze_file as _analyze_file,
     analyze_signal as _analyze_signal,
@@ -11,12 +10,6 @@ from sonara._sonara import (
     # --- similarity ---
     similarity as _similarity,
 )
-from sonara._sonara import (  # noqa: F401 — augment lane introspection
-    augment_blocker,
-    can_augment,
-    feature_dependencies,
-)
-from sonara._sonara import fingerprint_match  # noqa: F401 — duplicate detection
 from sonara._result import TrackAnalysis
 
 

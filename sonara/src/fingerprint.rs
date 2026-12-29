@@ -163,14 +163,8 @@ fn fingerprint_tables() -> &'static FingerprintTables {
 /// empty vector for signals too short to yield at least two frames.
 pub fn compute(y: ArrayView1<Float>, sr: u32) -> Vec<u32> {
     // --- Front end: resample to the fixed low analysis rate ---
-    let ys = if sr == FP_SR {
-        // `to_owned` keeps a reversed view's negative stride; `as_slice` below needs it standard.
-        y.as_standard_layout().into_owned()
-    } else {
-        match audio::resample(y, sr, FP_SR) {
-            Ok(r) => r,
-            Err(_) => return Vec::new(),
-        }
+    let Ok(ys) = audio::resample(y, sr, FP_SR) else {
+        return Vec::new();
     };
     let n = ys.len();
     if n < N_FFT {

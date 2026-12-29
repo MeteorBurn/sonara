@@ -1,7 +1,7 @@
 //! IIR (Infinite Impulse Response) digital filter implementations.
 //!
 //! Replaces scipy.signal.lfilter, filtfilt, and sosfiltfilt.
-//! Used for PCEN, preemphasis/deemphasis, and iirt.
+//! Used for preemphasis and deemphasis.
 
 use ndarray::{Array1, ArrayView1};
 

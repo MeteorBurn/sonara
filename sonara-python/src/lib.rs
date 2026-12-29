@@ -16,7 +16,7 @@ mod util;
 
 #[pymodule]
 fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    // Version — sourced from sonara crate's Cargo.toml via env! at compile time
+    // Version — sourced from sonara-python's Cargo.toml via env! at compile time
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
 
     // Register submodules
@@ -155,25 +155,6 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(effects::py_split, m)?)?;
     m.add_function(wrap_pyfunction!(effects::py_split_with_constraints, m)?)?;
     m.add_function(wrap_pyfunction!(effects::py_melody_separate, m)?)?;
-
-    // --- Onset / Beat ---
-    m.add_function(wrap_pyfunction!(onset::py_onset_detect, m)?)?;
-    m.add_function(wrap_pyfunction!(onset::py_onset_strength, m)?)?;
-    m.add_function(wrap_pyfunction!(onset::py_onset_strength_method, m)?)?;
-    m.add_function(wrap_pyfunction!(beat::py_beat_track, m)?)?;
-    m.add_function(wrap_pyfunction!(beat::py_tempo_curve, m)?)?;
-    m.add_function(wrap_pyfunction!(beat::py_tempo_variability, m)?)?;
-
-    // --- Filters ---
-    m.add_function(wrap_pyfunction!(filters::py_mel, m)?)?;
-
-    // --- Tonal ---
-    m.add_function(wrap_pyfunction!(tonal::py_hpcp, m)?)?;
-    m.add_function(wrap_pyfunction!(tonal::py_chords_from_beats, m)?)?;
-    m.add_function(wrap_pyfunction!(tonal::py_chords_from_frames, m)?)?;
-    m.add_function(wrap_pyfunction!(tonal::py_chord_descriptors, m)?)?;
-    m.add_function(wrap_pyfunction!(tonal::py_dissonance, m)?)?;
-    m.add_function(wrap_pyfunction!(tonal::py_dissonance_from_peaks, m)?)?;
 
     // --- Features ---
     m.add_function(wrap_pyfunction!(feature::spectral::py_melspectrogram, m)?)?;

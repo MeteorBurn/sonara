@@ -46,23 +46,17 @@ def check_contract() -> None:
             f"stale={sorted(expected - discovered)}"
         )
 
-    # Local agent rules may not exist in a clean clone. A CLAUDE.md that
-    # imports AGENTS.md (`@AGENTS.md`) inherits its runner rule instead of
-    # repeating it.
-    for relative in ("AGENTS.md", "CLAUDE.md"):
-        path = ROOT / relative
-        if not path.exists():
-            continue
-        text = path.read_text(encoding="utf-8")
-        if relative == "CLAUDE.md" and "@AGENTS.md" in text.split():
-            continue
+    # Local agent rules may not exist in a clean clone.
+    agents_path = ROOT / "AGENTS.md"
+    if agents_path.exists():
+        text = agents_path.read_text(encoding="utf-8")
         if RUNNER_PATH not in text:
-            raise AssertionError(f"{relative} does not use {RUNNER_PATH!r}")
+            raise AssertionError(f"AGENTS.md does not use {RUNNER_PATH!r}")
 
 
 def run_suite() -> None:
     env = os.environ.copy()
-    # Windows hosted runners otherwise inherit a CP1252 console and can crash
+    # Windows consoles otherwise inherit CP1252 and can crash
     # while reporting perfectly valid Unicode test labels.
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"

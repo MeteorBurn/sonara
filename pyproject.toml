@@ -50,4 +50,3 @@ Repository = "https://github.com/MeteorBurn/sonara"
 manifest-path = "sonara-python/Cargo.toml"
 python-source = "python"
 module-name = "sonara._sonara"
-features = ["pyo3/extension-module"]

@@ -125,6 +125,23 @@ def check(call, kind, shape):
 for name, call, kind, shape in CALLS:
     test(name, lambda: check(call, kind, shape))
 
+
+def check_exports():
+    exports = sonara._sonara.__all__
+    dups = sorted({name for name in exports if exports.count(name) > 1})
+    assert not dups, f"duplicate entries in sonara._sonara.__all__: {dups}"
+    for name in (
+        "__version__",
+        "augment_blocker",
+        "can_augment",
+        "feature_dependencies",
+        "fingerprint_match",
+    ):
+        assert hasattr(sonara, name), f"{name!r} missing from sonara"
+
+
+test("_sonara.__all__ unique and exports present", check_exports)
+
 print(f"\n{'='*70}")
 print(f"  RESULTS: {passed} PASSED, {failed} FAILED out of {passed + failed} tests")
 print(f"{'='*70}")

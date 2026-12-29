@@ -764,8 +764,6 @@ dependencies = [
 name = "sonara-python"
 version = "0.3.8"
 dependencies = [
- "ndarray",
- "num-complex",
  "numpy",
  "pyo3",
  "sonara",

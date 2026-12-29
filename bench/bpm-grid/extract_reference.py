@@ -49,7 +49,7 @@ WHEEL = P.SONARA_WHEEL  # README machine paths: sonara_wheel
 # PRESET: every analysis parameter lives here and is recorded in the database.
 # ---------------------------------------------------------------------------
 PRESET = {
-    "name": "all-features-mik-v1",
+    "name": "all-features-mik-v2",
     "sr": 22050,
     # Mixed In Key BPM range, as DJTS SONARA_BPM_PRESETS["mixed-in-key"].
     "bpm_min": 79.0,
@@ -57,14 +57,16 @@ PRESET = {
     # Every feature the Python bindings expose, except `time_signature` (see
     # METER_PASS).
     "features": [
-        # full-mode features
+        # non-opt-in features
         "bpm", "beats", "onsets", "rms", "dynamic_range", "centroid", "zcr",
         "onset_density", "bandwidth", "rolloff", "flatness", "contrast",
-        "mfcc", "chroma", "chords", "dissonance", "key",
-        "tempo_curve",
+        "mfcc", "chroma", "spectral_shape", "spectral_texture", "mel_bands",
+        "tuning", "chords", "dissonance", "key", "tempo_curve",
+        "rhythm_levels",
         # opt-in-only features
-        "beatgrid", "structure",
-        "embedding", "psychoacoustics", "fingerprint", "loudness", "silence",
+        "beatgrid", "hpss", "structure", "bar_levels",
+        "embedding", "psychoacoustics", "fingerprint", "loudness",
+        "native_dynamics", "amplitude_envelope", "stereo_field", "silence",
         "key_candidates", "tags",
     ],
     # Second pass: `time_signature` is requested apart from the main list.

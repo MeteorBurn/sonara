@@ -1,11 +1,10 @@
 use crate::array::{ArrayIn1, ArrayIn2};
-use num_complex::Complex32;
-use numpy::{IntoPyArray, PyArray1, PyArray2};
+use numpy::{Complex32, IntoPyArray, PyArray1, PyArray2};
 use pyo3::prelude::*;
 
 use crate::error::IntoPyResult;
 use sonara::core::spectrum as rs;
-use sonara::types::*;
+use sonara::types::{PadMode, WindowSpec};
 
 /// Short-time Fourier Transform.
 ///

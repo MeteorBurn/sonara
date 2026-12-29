@@ -104,7 +104,7 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         d.set_item("chroma_mean", v.clone())?;
     }
 
-    // Frame statistics (MIR_FEATURES group 1.2): emitted with their base feature.
+    // Frame statistics: emitted with their base feature.
     for (key, value) in [
         ("rms_std", r.rms_std),
         ("rms_delta_mean", r.rms_delta_mean),
@@ -130,7 +130,7 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         ("spectral_flatness_iqr", r.spectral_flatness_iqr),
         ("spectral_flatness_p10", r.spectral_flatness_p10),
         ("spectral_flatness_p90", r.spectral_flatness_p90),
-        // Spectral shape (MIR_FEATURES group 3.1): travel with `spectral_shape`.
+        // Spectral shape: travel with `spectral_shape`.
         ("spectral_skewness_mean", r.spectral_skewness_mean),
         (
             "spectral_kurtosis_excess_mean",
@@ -141,15 +141,15 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
             r.spectral_slope_db_per_octave_mean,
         ),
         ("spectral_decrease_mean", r.spectral_decrease_mean),
-        // Spectral texture (MIR_FEATURES group 3.2): travel with `spectral_texture`.
+        // Spectral texture: travel with `spectral_texture`.
         ("spectral_flux_mean", r.spectral_flux_mean),
         ("spectral_flux_std", r.spectral_flux_std),
         ("spectral_crest_mean", r.spectral_crest_mean),
         ("spectral_entropy_mean", r.spectral_entropy_mean),
         ("spectral_irregularity_mean", r.spectral_irregularity_mean),
-        // Mel bands (MIR_FEATURES group 4.1): travel with `mel_bands`.
+        // Mel bands: travel with `mel_bands`.
         ("mel_bands_floor_db", r.mel_bands_floor_db),
-        // HPSS (MIR_FEATURES group 6.2): opt-in, travels with `hpss`. No
+        // HPSS: opt-in, travels with `hpss`. No
         // abstention: silence reads 0.0, so the key is present exactly when
         // the feature ran.
         ("hpss_percussive_ratio", r.hpss_percussive_ratio),
@@ -176,7 +176,7 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
             d.set_item(key, v.clone())?;
         }
     }
-    // Tuning (MIR_FEATURES group 5.2): travels with `tuning`. Keyed on the
+    // Tuning: travels with `tuning`. Keyed on the
     // confidence, which is present whenever the measure ran: on abstention the
     // offset is emitted as None rather than dropped, so a caller can tell "not
     // measured" from "could not tell".
@@ -185,7 +185,7 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         d.set_item("tuning_confidence", confidence)?;
     }
 
-    // Rhythm (playlist/full modes)
+    // Rhythm (full mode)
     if let Some(ref v) = r.tempo_curve {
         d.set_item("tempo_curve", v.clone())?;
     }
@@ -267,7 +267,7 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         d.set_item("grid_stability", v)?;
     }
 
-    // --- rhythm levels --- (opt-in: features=["rhythm_levels"])
+    // --- rhythm levels ---
     // Keyed on the confidence, which is present whenever the measure ran: on
     // abstention the two ratios are emitted as None rather than dropped, so a
     // caller can tell "not measured" from "could not tell".

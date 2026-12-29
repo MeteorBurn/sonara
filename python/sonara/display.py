@@ -3,15 +3,11 @@
 Pure Python module wrapping matplotlib for spectrogram and waveform visualization.
 """
 
-import warnings
-
 import numpy as np
 
 try:
     import matplotlib.pyplot as plt
-    import matplotlib.axes as mplaxes
     import matplotlib.ticker as mplticker
-    from matplotlib.colors import LinearSegmentedColormap
 
     HAS_MATPLOTLIB = True
 except ImportError:
@@ -33,7 +29,10 @@ def _check_matplotlib():
 if HAS_MATPLOTLIB:
 
     class TimeFormatter(mplticker.Formatter):
-        """Format time values in seconds to human-readable strings."""
+        """Format time values in seconds to human-readable strings.
+
+        ``lag`` is accepted for librosa compatibility and has no effect.
+        """
 
         def __init__(self, lag=False):
             self.lag = lag
@@ -50,22 +49,6 @@ if HAS_MATPLOTLIB:
             else:
                 s = f"{sign}{x:.2f}"
             return s
-
-    class NoteFormatter(mplticker.Formatter):
-        """Format Hz values as note names."""
-
-        def __init__(self, octave=True, major=True):
-            self.octave = octave
-            self.major = major
-
-        def __call__(self, x, pos=None):
-            if x <= 0:
-                return ""
-            try:
-                from sonara._sonara import hz_to_note
-                return hz_to_note(float(x))
-            except Exception:
-                return f"{x:.0f}"
 
     class ChromaFormatter(mplticker.Formatter):
         """Format chroma bin indices as note names."""
@@ -101,7 +84,7 @@ def cmap(data=None, robust=True, cmap_seq="magma", cmap_div="coolwarm"):
     data : array-like, optional
         If provided, choose diverging cmap if data has both positive and negative values.
     robust : bool
-        If True, use percentile-based limits.
+        Accepted for librosa compatibility; has no effect.
     cmap_seq : str
         Sequential colormap name.
     cmap_div : str
@@ -153,6 +136,8 @@ def specshow(
         Sample rate.
     hop_length : int
         Hop length for time axis.
+    fmin, fmax : float, optional
+        Accepted for librosa compatibility; have no effect.
     ax : matplotlib.axes.Axes, optional
         Axes to plot on.
     **kwargs
@@ -181,23 +166,12 @@ def specshow(
             x_coords = np.arange(n_x + 1) * hop_length / sr
         elif x_axis == "ms":
             x_coords = np.arange(n_x + 1) * hop_length / sr * 1000
-        elif x_axis == "frames":
-            x_coords = np.arange(n_x + 1)
         else:
             x_coords = np.arange(n_x + 1)
 
     if y_coords is None:
-        if y_axis in ("linear", "hz", "log"):
-            if n_fft is not None:
-                y_coords = np.linspace(0, sr / 2, n_y + 1)
-            else:
-                y_coords = np.arange(n_y + 1)
-        elif y_axis == "mel":
-            y_coords = np.arange(n_y + 1)
-        elif y_axis == "chroma":
-            y_coords = np.arange(n_y + 1)
-        elif y_axis == "tonnetz":
-            y_coords = np.arange(n_y + 1)
+        if y_axis in ("linear", "hz", "log") and n_fft is not None:
+            y_coords = np.linspace(0, sr / 2, n_y + 1)
         else:
             y_coords = np.arange(n_y + 1)
 

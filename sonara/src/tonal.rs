@@ -17,6 +17,7 @@
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use rayon::prelude::*;
 
+use crate::core::notation::NOTE_NAMES;
 use crate::feature::frame_stats::sounding_frames;
 use crate::types::Float;
 
@@ -32,11 +33,6 @@ const C_REF: Float = 261.6256; // C4
 // roughest, and the one from which they are smooth.
 const CBW_ROUGHEST: Float = 0.25;
 const CBW_CUTOFF: Float = 1.2;
-
-/// Note names for chord labels.
-const NOTE_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
 
 // ============================================================
 // Spectral peak detection
@@ -380,15 +376,6 @@ fn format_chord(root: usize, quality: &str) -> String {
     }
 }
 
-/// Detect chords from an HPCP, aligned to beat boundaries.
-///
-/// Averages HPCP within each beat interval, then matches against
-/// major/minor chord templates via correlation.
-///
-/// - `hpcp`: Harmonic Pitch Class Profile (12, n_frames)
-/// - `beats`: Beat frame indices from beat tracker
-///
-/// Returns chord label per beat segment.
 /// Frame boundaries of the per-beat chord segments: `[0?] + beats + [n_frames?]`.
 /// `chords_from_beats` labels the windows between consecutive boundaries, so
 /// `boundaries.len() == labels.len() + 1`. Shared with the typed
@@ -446,7 +433,6 @@ pub fn chords_from_beats(hpcp: ArrayView2<Float>, beats: &[usize]) -> Vec<String
 
 /// Detect chords from an HPCP using fixed-length segments.
 ///
-/// Falls back to this when beat information is unavailable.
 /// Uses segments of `segment_frames` frames (default ~0.5s). `hpcp` needs 12 rows.
 pub fn chords_from_frames(hpcp: ArrayView2<Float>, segment_frames: usize) -> Vec<String> {
     let n_frames = hpcp.ncols();

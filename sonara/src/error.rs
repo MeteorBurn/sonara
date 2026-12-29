@@ -27,16 +27,10 @@ pub enum SonaraError {
     #[error("FFT error: {0}")]
     Fft(String),
 
-    #[error("Convergence failed after {iterations} iterations")]
-    ConvergenceFailed { iterations: usize },
-
     #[error("Numerical error: {0}")]
     Numerical(String),
 
     // ---- Feature extraction ----
-    #[error("No pitch detected in signal")]
-    NoPitchDetected,
-
     #[error("Insufficient data: need at least {needed} samples, got {got}")]
     InsufficientData { needed: usize, got: usize },
 }

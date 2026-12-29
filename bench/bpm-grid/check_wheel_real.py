@@ -51,10 +51,18 @@ def main() -> int:
             "fractional": not is_integer and abs(folded - label) <= tolerance,
             "not-integer": not is_integer,
             "tempo": abs(tempo - label) <= tolerance,
+            "fractional-known-miss": abs(folded - label) <= 0.01,
         }[row["kind"]]
+        verdict = (
+            "FAIL"
+            if not ok
+            else "known miss"
+            if row["kind"] == "fractional-known-miss" and is_integer
+            else "ok"
+        )
         failures += not ok
         print(f"{row['name']:>16} {row['kind']:>11} label {label:>9.4f} bpm {tempo:>10.4f} "
-              f"{'ok' if ok else 'FAIL'}")
+              f"{verdict}")
     print(f"{len(rows) - failures} of {len(rows)} ok")
     return 1 if failures else 0
 

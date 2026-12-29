@@ -346,9 +346,7 @@ fn grid_regularity(beats: &[usize]) -> Float {
     (1.0 - cv).clamp(0.0, 1.0)
 }
 
-const NOTE_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
+use crate::core::notation::NOTE_NAMES;
 
 /// Parse a key string ("C major", "A minor", "F# minor") into (pitch_class,
 /// is_major). Returns `None` if unparseable.

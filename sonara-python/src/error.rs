@@ -43,10 +43,7 @@ pub fn error_kind(err: &SonaraError) -> &'static str {
         // Audio decoded but was too short for the requested analysis.
         SonaraError::InsufficientData { .. } => "insufficient_data",
         // Downstream numerical/DSP computation failure.
-        SonaraError::Fft(_)
-        | SonaraError::ConvergenceFailed { .. }
-        | SonaraError::Numerical(_)
-        | SonaraError::NoPitchDetected => "compute",
+        SonaraError::Fft(_) | SonaraError::Numerical(_) => "compute",
     }
 }
 

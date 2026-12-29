@@ -366,7 +366,6 @@ fn dict_blocker(cached: &Bound<'_, PyDict>, feature: &str) -> PyResult<Option<rs
 /// wrapper in `python/sonara/__init__.py` documents the surface.
 #[pyfunction]
 #[pyo3(name = "augment_analysis", signature = (cached, features=None, *, audio_path=None, bpm_min=None, bpm_max=None))]
-#[allow(clippy::too_many_arguments)]
 pub fn py_augment_analysis<'py>(
     py: Python<'py>,
     cached: &Bound<'py, PyDict>,

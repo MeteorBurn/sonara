@@ -10,7 +10,7 @@ use crate::types::Float;
 // Western key/scale functions
 // ============================================================
 
-const NOTE_NAMES: [&str; 12] = [
+pub(crate) const NOTE_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 const NOTE_NAMES_FLAT: [&str; 12] = [

@@ -129,7 +129,6 @@ pub fn vqt(
             continue;
         }
 
-        let _n_oct_bins = bin_end - bin_start;
         let oct_freqs = freqs.slice(s![bin_start..bin_end]).to_owned();
 
         // Build filterbank for this octave

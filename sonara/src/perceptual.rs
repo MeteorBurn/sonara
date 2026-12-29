@@ -3,6 +3,7 @@
 //! Derived from the chroma the fused analysis pipeline already computed. No
 //! additional FFT work.
 
+use crate::core::notation::NOTE_NAMES;
 use crate::types::Float;
 
 // ============================================================
@@ -18,10 +19,6 @@ pub struct KeyResult {
     /// Pearson correlation strength (0.0 - 1.0). Higher = more confident.
     pub confidence: Float,
 }
-
-const NOTE_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
 
 // Key profiles "bgate": medians over electronic dance music with the four least
 // relevant degrees set to 0. Á. Faraldo, S. Jordà, P. Herrera, "A Multi-Profile
