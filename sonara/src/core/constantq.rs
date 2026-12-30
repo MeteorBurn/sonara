@@ -198,13 +198,13 @@ pub fn vqt_with_intervals(
     // Number of octaves to process
     let n_octaves = (n_bins as Float / bins_per_octave as Float).ceil() as usize;
 
-    let longest_by = longest_by(sr_f, fmin, filter_scale, tuning, bins_per_octave);
+    let longest_by = longest_by(fmin, filter_scale, tuning, bins_per_octave);
     let check_filters = |freqs: ArrayView1<Float>, alphas: &[Float], sr, len: usize, hop: usize| {
         let longest = filter_lengths(freqs, sr, filter_scale, gamma, alphas)
             .into_iter()
             .fold(0.0, Float::max) as usize;
         check_size(&[(longest_by, longest), octave_rows])?;
-        check_spectra(longest_by, longest, len, hop)
+        check_spectra(longest_by, longest, len, hop, sr)
     };
     // At the lowest rate the hop allows, so that a hopeless call ends before the first octave.
     let halvings = hop_length.trailing_zeros();
@@ -422,7 +422,7 @@ pub fn icqt(
     let alpha = 2.0_f32.powf(1.0 / bins_per_octave as Float) - 1.0;
     let alphas = vec![alpha; n_bins];
     let lengths = filter_lengths(freqs.view(), sr_f, filter_scale, 0.0, &alphas);
-    let longest_by = longest_by(sr_f, fmin, filter_scale, 0.0, bins_per_octave);
+    let longest_by = longest_by(fmin, filter_scale, 0.0, bins_per_octave);
     check_size(&[(longest_by, lengths.iter().sum::<Float>() as usize)])?;
     let atoms: Vec<Array2<Float>> = lengths
         .iter()
@@ -613,12 +613,22 @@ fn cqt_response(
     Ok(output)
 }
 
-/// Refuse filters longer than the signal whose spectra, one of the filter's length per frame, would
-/// exceed `4 * MAX_TABLE_VALUES`. A real clip of 1 s at hop 1 with 36 rows per octave needs 0.77e9
-/// values and about 11 GB, which is left to the user; cents passed as `tuning` on a track need more.
-fn check_spectra(longest_by: &'static str, longest: usize, len: usize, hop: usize) -> Result<()> {
+/// Refuse filters longer than the signal or than ten seconds whose spectra, one of the filter's
+/// length per frame, would exceed `4 * MAX_TABLE_VALUES`. No musical row needs ten seconds, C1 with
+/// 120 rows per octave has 5.3 s, so the length of the audio never limits normal arguments. A real
+/// clip of 1 s at hop 1 with 36 rows per octave needs 0.77e9 values and about 11 GB, which is left
+/// to the user; cents passed as `tuning` on a track need more.
+fn check_spectra(
+    longest_by: &'static str,
+    longest: usize,
+    len: usize,
+    hop: usize,
+    sr: Float,
+) -> Result<()> {
     let frames = len / hop;
-    if longest > len && longest.saturating_mul(frames) > 4 * MAX_TABLE_VALUES {
+    if longest > len.min((10.0 * sr) as usize)
+        && longest.saturating_mul(frames) > 4 * MAX_TABLE_VALUES
+    {
         return Err(SonaraError::InvalidParameter {
             param: longest_by,
             reason: format!("asks for {frames} spectra of {longest} values, too many"),
@@ -744,20 +754,19 @@ fn half_lobe(freq: Float, alpha: Float, filter_scale: Float, gamma: Float) -> Fl
     2.0 * (alpha * freq + gamma) / filter_scale
 }
 
-/// The argument that lengthens the filters most, for the error when they are too long.
+/// The argument that lengthens the filters most against its usual value, for the error when they are
+/// too long.
 fn longest_by(
-    sr: Float,
     fmin: Float,
     filter_scale: Float,
     tuning: Float,
     bins_per_octave: usize,
 ) -> &'static str {
-    let step = 1.0 / bins_per_octave as f64;
     [
-        ("fmin", f64::from(sr / fmin)),
+        ("fmin", f64::from(DEFAULT_CQT_FMIN / fmin)),
         ("filter_scale", f64::from(filter_scale)),
-        ("tuning", (-f64::from(tuning) * step).exp2()),
-        ("bins_per_octave", 1.0 / (step.exp2() - 1.0)),
+        ("tuning", (-f64::from(tuning) / bins_per_octave as f64).exp2()),
+        ("bins_per_octave", bins_per_octave as f64 / 12.0),
     ]
     .into_iter()
     .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -1149,26 +1158,29 @@ mod tests {
         for (sr, len) in [(22050.0, 22050), (48000.0, 12000)] {
             let longest = filter_lengths(c1.view(), sr, 1.0, 0.0, &alphas)[0] as usize;
             assert!(longest > len);
-            assert!(check_spectra("fmin", longest, len, 1).is_ok(), "{len} samples at {sr} Hz");
+            assert!(check_spectra("fmin", longest, len, 1, sr).is_ok(), "{len} samples at {sr} Hz");
         }
 
-        // Cents passed as tuning, on a second and on whole tracks.
-        for (seconds, tuning) in [
-            (1, -300.0),
-            (1, -1000.0),
-            (300, -150.0),
-            (300, -300.0),
-            (300, -1000.0),
-            (600, -150.0),
-            (600, -300.0),
-            (600, -1000.0),
+        // Cents passed as `tuning`, on a second and on whole tracks. At hop 441 the filters are
+        // shorter than the track.
+        for (seconds, hop, tuning) in [
+            (1, 512, -300.0),
+            (1, 512, -1000.0),
+            (300, 512, -150.0),
+            (300, 512, -300.0),
+            (300, 512, -1000.0),
+            (600, 512, -150.0),
+            (600, 512, -300.0),
+            (600, 512, -1000.0),
+            (300, 441, -60.0),
+            (300, 441, -100.0),
         ] {
             let y = Array1::<Float>::zeros(22050 * seconds);
             let result =
-                vqt_with_intervals(y.view(), 22050, 512, None, 84, 12, 1.0, 0.0, tuning, VqtIntervals::Equal);
+                vqt_with_intervals(y.view(), 22050, hop, None, 12, 12, 1.0, 0.0, tuning, VqtIntervals::Equal);
             assert!(
                 matches!(result, Err(SonaraError::InvalidParameter { param: "tuning", .. })),
-                "tuning {tuning} on {seconds} s"
+                "tuning {tuning} on {seconds} s at hop {hop}"
             );
         }
     }

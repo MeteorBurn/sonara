@@ -290,7 +290,7 @@ fn resolve_filterbank_spectrogram(
     }
 }
 
-/// Return `tuning`, or estimate it from `y` when it is `None`.
+/// Return the tuning offset, or estimate it from `y` when it is `None`.
 fn resolve_tuning(
     tuning: Option<Float>,
     y: Option<ArrayView1<Float>>,
@@ -309,7 +309,7 @@ fn resolve_tuning(
         ),
         (None, None) => Err(SonaraError::InvalidParameter {
             param: "tuning",
-            reason: "tuning is estimated from y only; pass a number such as 0.0 with S".into(),
+            reason: "the tuning offset is estimated from y only; pass a number such as 0.0 with S".into(),
         }),
     }
 }
@@ -317,8 +317,9 @@ fn resolve_tuning(
 /// Compute a logarithmic-frequency spectrogram by projecting an STFT spectrogram through
 /// [`filters::logfrequency`].
 ///
-/// Mirrors `librosa.feature.logfrequency_spectrogram` (1.1.0). When `tuning` is `None`, it
-/// is estimated from `y` via [`pitch::estimate_tuning`]; with `S` alone, pass a number.
+/// Mirrors `librosa.feature.logfrequency_spectrogram` (1.1.0). When `tuning` is `None`,
+/// the tuning offset is estimated from `y` via [`pitch::estimate_tuning`]; with `S` alone, pass a
+/// number.
 ///
 /// # Errors
 ///
@@ -358,9 +359,9 @@ pub fn logfrequency_spectrogram(
 /// Compute a musical pitch-anchored spectrogram by projecting an STFT spectrogram through
 /// [`filters::pitch_filterbank`] (Müller FMP C3S1 / `librosa.feature.pitch_spectrogram`).
 ///
-/// When `tuning` is `None` and `intervals` is [`VqtIntervals::Equal`], tuning is estimated from
-/// `y` via [`pitch::estimate_tuning`]; with `S` alone, pass a number. For other `intervals`,
-/// `None` means `0.0`.
+/// When `tuning` is `None` and `intervals` is [`VqtIntervals::Equal`], the tuning offset is
+/// estimated from `y` via [`pitch::estimate_tuning`]; with `S` alone, pass a number. For other
+/// `intervals`, `None` means `0.0`.
 ///
 /// # Errors
 ///

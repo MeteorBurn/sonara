@@ -1066,7 +1066,7 @@ pub fn logfrequency(
     let f_top = f64::from(sr) * 0.5;
     if !f_min.is_finite() || f_min <= 0.0 || f_min >= f_top {
         return Err(SonaraError::InvalidParameter {
-            param: "fmin",
+            param: if fmin_raw < f_top { "tuning" } else { "fmin" },
             reason: format!("tuned fmin ({f_min}) must be > 0 and < Nyquist ({f_top})"),
         });
     }
@@ -1424,7 +1424,8 @@ pub fn pitch_basis(
 
     if custom_harmonics.is_none() {
         let total: f64 = (0..n_pitches).map(|j| n_harmonics(fundamental(j))).sum();
-        if total * n_freq as f64 > MAX_HARMONIC_STEPS {
+        // At least 256 per harmonic, for the memory of the list of harmonics.
+        if total * n_freq.max(256) as f64 > MAX_HARMONIC_STEPS {
             let (param, _) = [
                 ("fmin", f_top / fmin_f64),
                 ("tuning", (-f64::from(tuning) / bpo).exp2()),
@@ -2094,6 +2095,11 @@ mod tests {
 
     #[test]
     fn test_filterbank_invalid_args() {
+        for (fmin, tuning, named) in [(None, -20000.0, "tuning"), (Some(12000.0), 0.0, "fmin")] {
+            let (window, norm) = (FilterBankWindow::Triangle, FilterBankNorm::Slaney);
+            let result = logfrequency(22050.0, 2048, None, 12, fmin, tuning, window, norm);
+            assert!(matches!(result, Err(SonaraError::InvalidParameter { param, .. }) if param == named));
+        }
         assert!(logfrequency(
             0.0,
             2048,

@@ -2,6 +2,69 @@
 
 All notable changes to sonara are documented in this file.
 
+## [Unreleased]
+
+Track analysis is unchanged: no field of a record moves. Everything below is
+about toolbox functions.
+
+### Added
+
+- **Chroma and tonal space:** `chroma_cqt`, `chroma_cens`, `chroma_vqt`,
+  `tonnetz` and `pitch_to_chroma`. `cqt` and `vqt` take `tuning`, in fractions
+  of a bin; `vqt` also takes `intervals` (`"equal"`, `"pythagorean"`, `"ji3"`,
+  `"ji5"`, `"ji7"` or a list of ratios).
+- **Structure and sequence:** `recurrence_matrix`, `cross_similarity`,
+  `recurrence_to_lag`, `lag_to_recurrence`, `timelag_filter`, `path_enhance`,
+  `diagonal_filter`, `checkerboard_kernel`, `diagonal_convolve`,
+  `recurrence_novelty`, `agglomerative`, `subsegment`, `dtw`,
+  `dtw_backtracking`, `path_to_steps`, `fill_off_diagonal`, `rqa`, `viterbi`,
+  `viterbi_discriminative`, `viterbi_binary`, the four `transition_*`
+  matrices, `delta`, `stack_memory` and `shear`.
+- **Rhythm and onsets:** `tempogram`, `fourier_tempogram`, `hybrid_tempogram`,
+  `tempogram_ratio`, `plp`, `onset_strength_multi` and `peak_pick`, with the
+  methods `"greedy"`, `"dp_value"` and `"dp_count"`. `onset_strength` takes
+  `lag`, `max_size` and `detrend`; its default result is unchanged.
+- **Pitch spectrograms and decomposition:** `frequency_filterbank`,
+  `logfrequency`, `pitch_filterbank`, `logfrequency_spectrogram`,
+  `pitch_spectrogram`, `pitch_basis`, `semitone_filterbank`, `iirt` and the
+  module `sonara.decompose` with `hpss`, `decompose_nmf`, `pitch_nmf` and
+  `nn_filter`.
+
+### Changed
+
+- **Breaking (Rust): new signatures** of `recurrence_matrix`,
+  `cross_similarity`, `recurrence_to_lag`, `lag_to_recurrence`, `path_enhance`,
+  `subsegment`, `rqa`, `diagonal_filter`, `nn_filter`, `semitone_filterbank`,
+  `iirt`, `tonnetz` and `cq_to_chroma`. `tempogram_ratio` loses `sr` and
+  `hop_length`, which had no effect.
+- **`cqt` and `vqt` refuse a row above the Nyquist frequency** with
+  `ValueError`; its sound used to fold down.
+- **Absurd arguments raise `ValueError`** in the toolbox functions whose
+  memory or time follows from an argument, such as cents passed as `tuning`.
+  They used to panic, end the process or run without end. The length of the
+  audio is not limited.
+- **Differences from librosa** that are meant to stay: linked identical frames
+  have affinity 1, `cqt` and `vqt` follow their definition for bands that reach
+  below 0 Hz, and `logfrequency_spectrogram` and `pitch_spectrogram` need a
+  number for `tuning` when only `S` is given.
+
+### Fixed
+
+- `vqt` with a large `gamma`, or with few notes per octave, returned a wrong
+  level in the low rows: up to three times too much at `gamma=400`. The usual
+  grids are bit-identical.
+- Rust `iirt` and `semitone_filterbank` did not filter; they are now a
+  multi-rate bank of elliptic filters. `dsp::iir::sosfiltfilt` and `filtfilt`
+  run the whole cascade with steady initial conditions.
+- Rust `tonnetz` follows Harte, Sandler and Gasser (2006), `cq_to_chroma`
+  respects `bins_per_octave` and `fmin`, `subsegment` looks at the data, and
+  `recurrence_to_lag` and `lag_to_recurrence` undo each other.
+- Rust `decompose_nmf` reconstructs quiet input: below a maximum of about
+  `1e-8` it returned nothing useful. The result no longer depends on the level.
+- Rust `transition_cycle` with one state gives a row that sums to 1.
+- Rust `viterbi` refuses a `log_init` of the wrong length instead of
+  panicking.
+
 ## [0.3.8] - 2026-12-30
 
 Analysis schema 8 (`ANALYSIS_SCHEMA_VERSION = 8`, `SIMILARITY_VERSION = 2`,

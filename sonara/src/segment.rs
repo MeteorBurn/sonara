@@ -52,7 +52,8 @@ pub enum DistanceMetric {
     Euclidean,
     /// Squared Euclidean distance (yields exact Zelnik-Manor & Perona 2004 with [`BandwidthMode::GMeanK`]).
     SqEuclidean,
-    /// Cosine distance `1 - cos(u, v)` clamped to `[0, 2]` (zero vector has distance `1.0`).
+    /// Cosine distance `1 - cos(u, v)` clamped to `[0, 2]`. A zero vector has distance `1.0` to any
+    /// other and `0.0` to another zero vector.
     Cosine,
 }
 
@@ -571,7 +572,8 @@ fn pairwise_distance(
     metric: DistanceMetric,
 ) -> f64 {
     if metric == DistanceMetric::Cosine && (na == 0.0 || nb == 0.0) {
-        return 1.0;
+        // Two silent frames are identical; silence and sound have no angle between them.
+        return if na == nb { 0.0 } else { 1.0 };
     }
     let (d, scale) = match metric {
         DistanceMetric::Cosine => ((1.0 - dot / (na * nb)).clamp(0.0, 2.0), 1.0),
@@ -1487,6 +1489,34 @@ mod tests {
             assert!(pairwise_distance((&a, &b), dot, 1.0, 1.0, 1.0, 1.0, metric) > 0.0);
             assert_eq!(pairwise_distance((&a, &a), dot, 1.0, 1.0, 1.0, 1.0, metric), 0.0);
         }
+    }
+
+    #[test]
+    fn silent_frames_are_identical_with_cosine() {
+        let (metric, bandwidth) = (DistanceMetric::Cosine, BandwidthMode::MedKScalar);
+        let silence = Array2::<Float>::zeros((12, 20));
+        let affinity = RecurrenceMode::Affinity;
+        let rec = recurrence_matrix(
+            silence.view(), Some(5), 1, metric, false, affinity, bandwidth, false,
+        )
+        .unwrap();
+        let cross = cross_similarity(
+            silence.view(), silence.view(), Some(5), metric, affinity, bandwidth,
+        )
+        .unwrap();
+        for m in [rec, cross] {
+            for column in m.columns() {
+                assert_eq!(column.iter().filter(|&&v| v == 1.0).count(), 5);
+                assert_eq!(column.sum(), 5.0);
+            }
+        }
+
+        let sound = Array2::<Float>::ones((12, 20));
+        let dist = cross_similarity(
+            silence.view(), sound.view(), Some(5), metric, RecurrenceMode::Distance, bandwidth,
+        )
+        .unwrap();
+        assert_eq!(dist.iter().filter(|&&v| v == 1.0).count(), 100);
     }
 
     #[test]
