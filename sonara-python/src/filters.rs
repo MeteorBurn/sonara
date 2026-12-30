@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 
 use crate::error::IntoPyResult;
 use sonara::filters as rs;
+use sonara::types::WindowSpec;
 
 /// Parse a `base` argument for `pitch_to_chroma`: integer `0..12` or pitch-class name (`"C"`, `"F#"`, `"Bb"`, ...).
 fn parse_chroma_base(base: &Bound<'_, PyAny>) -> PyResult<usize> {
@@ -87,8 +88,43 @@ pub fn py_pitch_to_chroma<'py>(
     Ok(fb.into_pyarray(py))
 }
 
+/// Create an `n × n` Foote checkerboard kernel (`var=None` for boxcar).
+#[pyfunction]
+#[pyo3(name = "checkerboard_kernel", signature = (n, *, var=0.5, normalize=true))]
+pub fn py_checkerboard_kernel<'py>(
+    py: Python<'py>,
+    n: usize,
+    var: Option<f32>,
+    normalize: bool,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let k = py
+        .detach(|| rs::checkerboard_kernel(n, var, normalize))
+        .into_pyresult()?;
+    Ok(k.into_pyarray(py))
+}
+
+/// Build an exact closed-form rotated diagonal filter kernel (`scipy.ndimage.rotate` order=5).
+#[pyfunction]
+#[pyo3(name = "diagonal_filter", signature = (window, n, *, slope=1.0, angle=None, zero_mean=false))]
+pub fn py_diagonal_filter<'py>(
+    py: Python<'py>,
+    window: &str,
+    n: usize,
+    slope: f32,
+    angle: Option<f32>,
+    zero_mean: bool,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let spec = WindowSpec::Named(window.to_string());
+    let k = py
+        .detach(|| rs::diagonal_filter(&spec, n, slope, angle, zero_mean))
+        .into_pyresult()?;
+    Ok(k.into_pyarray(py))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_mel, m)?)?;
     m.add_function(wrap_pyfunction!(py_pitch_to_chroma, m)?)?;
+    m.add_function(wrap_pyfunction!(py_checkerboard_kernel, m)?)?;
+    m.add_function(wrap_pyfunction!(py_diagonal_filter, m)?)?;
     Ok(())
 }

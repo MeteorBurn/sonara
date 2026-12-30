@@ -68,8 +68,26 @@ fn functions(path: &std::path::Path) -> Vec<Line> {
     let chroma = spectral::chroma_stft(None, Some(pow.view()), 22050.0, 2048, 512, 12, 0.0).unwrap();
     let (bpm, beats) = beat::beat_track(Some(w), None, 22050, 512, 120.0, 100.0, true).unwrap();
     let onsets = extrema::argrelmax(env.view(), 5);
-    let rec = segment::recurrence_matrix(chroma.view(), 5, "euclidean", true).unwrap();
-    let cost = segment::cross_similarity(chroma.view(), chroma.slice(s![.., ..200]), "euclidean").unwrap();
+    let rec = segment::recurrence_matrix(
+        chroma.view(),
+        Some(5),
+        1,
+        segment::DistanceMetric::Euclidean,
+        true,
+        segment::RecurrenceMode::Connectivity,
+        segment::BandwidthMode::MedKScalar,
+        false,
+    )
+    .unwrap();
+    let cost = segment::cross_similarity(
+        chroma.view(),
+        chroma.slice(s![.., ..200]),
+        Some(5),
+        segment::DistanceMetric::Euclidean,
+        segment::RecurrenceMode::Affinity,
+        segment::BandwidthMode::MedKScalar,
+    )
+    .unwrap();
     // Two states, quiet and loud: a frame of the mean level is as likely one as the other.
     let level = mag.map_axis(ndarray::Axis(0), |f| f.sum());
     let mean = level.mean().unwrap();
@@ -147,19 +165,19 @@ fn functions(path: &std::path::Path) -> Vec<Line> {
         "filters::window_bandwidth" => filters::window_bandwidth("hann", 1000),
         "filters::window_sumsquare" => filters::window_sumsquare(&hann, 100, 512, 2048, 2048),
         "filters::cq_to_chroma" => filters::cq_to_chroma(84, 12, 12, None),
-        "filters::diagonal_filter" => filters::diagonal_filter(9, 3),
+        "filters::diagonal_filter" => filters::diagonal_filter(&hann, 9, 1.0, None, false),
         "filters::semitone_filterbank" => filters::semitone_filterbank(22050.0, 2048, 85, 32.7),
         "onset::onset_strength_multi" => onset::onset_strength_multi(y, 22050, 512, 1, None),
         "onset::onset_backtrack" => onset::onset_backtrack(&onsets, env.view()),
-        "segment::recurrence_matrix" => segment::recurrence_matrix(chroma.view(), 5, "euclidean", true),
-        "segment::cross_similarity" => segment::cross_similarity(chroma.view(), chroma.slice(s![.., ..200]), "euclidean"),
-        "segment::recurrence_to_lag" => segment::recurrence_to_lag(rec.view(), true),
-        "segment::lag_to_recurrence" => segment::lag_to_recurrence(segment::recurrence_to_lag(rec.view(), true).view()),
-        "segment::path_enhance" => segment::path_enhance(rec.view(), 9),
-        "segment::subsegment" => segment::subsegment(chroma.view(), &gate, 4).len(),
+        "segment::recurrence_matrix" => segment::recurrence_matrix(chroma.view(), Some(5), 1, segment::DistanceMetric::Euclidean, true, segment::RecurrenceMode::Connectivity, segment::BandwidthMode::MedKScalar, false),
+        "segment::cross_similarity" => segment::cross_similarity(chroma.view(), chroma.slice(s![.., ..200]), Some(5), segment::DistanceMetric::Euclidean, segment::RecurrenceMode::Affinity, segment::BandwidthMode::MedKScalar),
+        "segment::recurrence_to_lag" => segment::recurrence_to_lag(rec.view(), true, 1),
+        "segment::lag_to_recurrence" => segment::lag_to_recurrence(segment::recurrence_to_lag(rec.view(), true, 1).unwrap().view(), 1),
+        "segment::path_enhance" => segment::path_enhance(rec.view(), 9, &hann, 2.0, None, 7, false, true),
+        "segment::subsegment" => segment::subsegment(chroma.view(), &gate, 4).map(|v| v.len()),
         "sequence::dtw" => sequence::dtw(cost.view(), None).map(|r| r.0),
         "sequence::dtw_backtracking" => sequence::dtw_backtracking(sequence::dtw(cost.view(), None).unwrap().0.view(), &[(1, 1), (0, 1), (1, 0)]).map(|p| p.len()),
-        "sequence::rqa" => sequence::rqa(rec.view()),
+        "sequence::rqa" => sequence::rqa(rec.view(), 1.0, 1.0, true, true).map(|r| r.0),
         "sequence::viterbi" => sequence::viterbi(logp.view(), logt.view(), None),
         "sequence::viterbi_discriminative" => sequence::viterbi_discriminative(logp.view(), logt.view(), None),
         "sequence::viterbi_binary" => sequence::viterbi_binary(logp.view(), logt.view()),

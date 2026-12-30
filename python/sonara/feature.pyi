@@ -6,8 +6,8 @@ from numpy.typing import ArrayLike
 
 from . import _AudioInput, _SpectrogramArray, _SpectrogramInput
 from . import chroma_cens as chroma_cens, chroma_cqt as chroma_cqt, chroma_stft as chroma_stft
-from . import chroma_vqt as chroma_vqt, melspectrogram as melspectrogram, mfcc as mfcc
-from . import rms as rms, spectral_centroid as spectral_centroid, tonnetz as tonnetz
+from . import chroma_vqt as chroma_vqt, delta as delta, melspectrogram as melspectrogram, mfcc as mfcc
+from . import rms as rms, spectral_centroid as spectral_centroid, stack_memory as stack_memory, tonnetz as tonnetz
 
 # tempo and metrogram take the signal `y` or its onset envelope.
 def tempo(*, y: Optional[_AudioInput] = None, onset_envelope: Optional[ArrayLike] = None, sr: int = 22050, hop_length: int = 512, start_bpm: float = 120.0, max_tempo: float = 320.0) -> float: ...

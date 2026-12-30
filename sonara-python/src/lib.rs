@@ -10,6 +10,8 @@ mod feature;
 mod filters;
 mod onset;
 mod record_dict;
+mod segment;
+mod sequence;
 mod similarity;
 mod tonal;
 mod util;
@@ -27,6 +29,8 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
     feature::register(m)?;
     filters::register(m)?;
     onset::register(m)?;
+    segment::register(m)?;
+    sequence::register(m)?;
     similarity::register(m)?;
     tonal::register(m)?;
     util::register(m)?;
@@ -169,6 +173,12 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_function(wrap_pyfunction!(feature::spectral::py_rms, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::utils::py_delta, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::utils::py_stack_memory, m)?)?;
+
+    // --- Util ---
+    m.add_function(wrap_pyfunction!(util::py_shear, m)?)?;
+    m.add_function(wrap_pyfunction!(util::py_fill_off_diagonal, m)?)?;
 
     Ok(())
 }

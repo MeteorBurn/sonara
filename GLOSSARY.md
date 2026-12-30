@@ -143,7 +143,7 @@ _Avoid_: drums, kick
 
 **Segment**:
 One large section of a club track, with a start, an end and a name: intro, drop, breakdown or outro. A segment without a name is undecided.
-_Avoid_: part (on its own), phrase
+_Avoid_: boundary (for a raw frame cut), part (on its own), phrase
 
 **Intro**:
 The start of a track, until the full beat or all instruments enter or the first breakdown begins.
@@ -173,7 +173,7 @@ _Avoid_: body, drop (one section of it)
 
 **Similarity**:
 How alike two different tracks sound, from 0 to 1.
-_Avoid_: match
+_Avoid_: match, affinity (for a frame pair)
 
 **Fingerprint**:
 A compact trace of a recording that identifies copies of that same recording.
@@ -186,3 +186,51 @@ _Avoid_: similarity vector, fingerprint
 **Similarity profile**:
 A choice of how much each part of the embedding counts in a comparison.
 _Avoid_: mode, preset
+
+### Harmony and tonal space
+
+**Chroma**:
+Energy folded across octaves into pitch classes, usually twelve starting at a base pitch class.
+_Avoid_: pitch, notes, pitch class (for the whole vector)
+
+**CENS**:
+Chroma energy normalized, quantized into coarse levels, and smoothed over time for robustness to tempo and timbre changes.
+_Avoid_: smoothed chroma, normalized chroma
+
+**Tonnetz**:
+A six-dimensional coordinate representation of harmonic content on three tonal circles: fifths, minor thirds, and major thirds.
+_Avoid_: tonal centroid (on its own), chord vector
+
+### Structure and sequence
+
+**Novelty curve**:
+A frame-by-frame series measuring how sharply local musical content or self-similarity changes around each frame.
+_Avoid_: strength, onset envelope
+
+**Segment boundary**:
+A frame index marking the left start of a contiguous, unlabeled region in a feature sequence, as returned by clustering.
+_Avoid_: segment (for the index itself), section
+
+**Recurrence matrix**:
+A square frame-by-frame matrix showing which frames within one sequence resemble each other, as links, distances, or affinities.
+_Avoid_: track similarity, self-correlation
+
+**Cross-similarity**:
+A frame-by-frame matrix comparing each frame of one sequence against the frames of a reference sequence.
+_Avoid_: similarity (without "cross"), distance matrix (when linked or affinity-weighted)
+
+**Affinity**:
+A frame-pair likeness score in `[0, 1]` derived from distance, where linked identical frames score 1.
+_Avoid_: similarity (for a frame pair), connectivity
+
+**Time-lag matrix**:
+A recurrence matrix sheared so rows index the time lag between frames rather than absolute time, turning repeated diagonals into horizontal lines.
+_Avoid_: lag spectrogram, autocorrelation matrix
+
+**Warping path**:
+An ordered sequence of `(row, col)` frame pairs aligning two sequences from start to end.
+_Avoid_: alignment curve, step map
+
+**Subsequence alignment**:
+Aligning a query anywhere inside a longer target without pinning the path to the target's start or end.
+_Avoid_: partial DTW, banded DTW

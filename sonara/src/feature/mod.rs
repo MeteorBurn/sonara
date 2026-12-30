@@ -18,4 +18,5 @@ pub(crate) mod spectral_shape;
 pub(crate) mod spectral_texture;
 pub(crate) mod stereo_field;
 pub(crate) mod tuning;
+pub mod utils;
 pub(crate) mod zero_crossing;

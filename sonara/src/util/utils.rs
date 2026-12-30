@@ -2,7 +2,7 @@
 //!
 //! Frame, pad_center, normalize, peak_pick, and other core utilities.
 
-use ndarray::{s, Array1, Array2, ArrayView1, Axis};
+use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2, Axis};
 use num_complex::Complex;
 use num_traits::Float as NumFloat;
 
@@ -408,6 +408,95 @@ pub fn sync(data: &Array2<Float>, frames: &[usize], aggregate: &str) -> Result<A
     Ok(result)
 }
 
+/// Shear a 2-D matrix cyclically along one axis (FMP 4.4.2; librosa `util.shear`).
+///
+/// - `axis == 1`: column `c` is rolled down by `factor * c` (modulo `nrows`).
+/// - `axis == 0`: row `r` is rolled right by `factor * r` (modulo `ncols`).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `axis > 1`.
+pub fn shear(x: ArrayView2<Float>, factor: isize, axis: usize) -> Result<Array2<Float>> {
+    if axis > 1 {
+        return Err(SonaraError::InvalidParameter {
+            param: "axis",
+            reason: format!("must be 0 or 1, got {axis}"),
+        });
+    }
+    let (nrows, ncols) = x.dim();
+    let mut out = Array2::<Float>::zeros((nrows, ncols));
+    if nrows == 0 || ncols == 0 {
+        return Ok(out);
+    }
+    if axis == 1 {
+        let nr = nrows as isize;
+        for c in 0..ncols {
+            let shift = (factor * c as isize).rem_euclid(nr) as usize;
+            for r in 0..nrows {
+                let dst_r = (r + shift) % nrows;
+                out[(dst_r, c)] = x[(r, c)];
+            }
+        }
+    } else {
+        let nc = ncols as isize;
+        for r in 0..nrows {
+            let shift = (factor * r as isize).rem_euclid(nc) as usize;
+            for c in 0..ncols {
+                let dst_c = (c + shift) % ncols;
+                out[(r, dst_c)] = x[(r, c)];
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Fill entries outside an inclusive Sakoe–Chiba diagonal band (Sakoe & Chiba 1978 eq. 8).
+///
+/// With `r = round_ties_even(radius * min(N, M))`:
+/// - When `N <= M`, keeps `-r <= j - i <= r + (M - N)`.
+/// - When `N > M`, keeps `-r - (N - M) <= j - i <= r`.
+///
+/// Entries outside the band are replaced by `value` (typically `Float::INFINITY`).
+/// The main diagonal and `(N - 1, M - 1)` are always kept for any `radius >= 0`.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `radius` is `NaN` or `< 0.0`.
+pub fn fill_off_diagonal(
+    x: ArrayView2<Float>,
+    radius: Float,
+    value: Float,
+) -> Result<Array2<Float>> {
+    if radius.is_nan() || radius < 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "radius",
+            reason: format!("must be >= 0 and not NaN, got {radius}"),
+        });
+    }
+    let (n, m) = x.dim();
+    let mut out = x.to_owned();
+    if n == 0 || m == 0 || radius >= 1.0 {
+        return Ok(out);
+    }
+    let min_dim = n.min(m) as Float;
+    let r = (radius * min_dim).round_ties_even() as isize;
+    let (lo, hi) = if n <= m {
+        (-r, r + (m - n) as isize)
+    } else {
+        (-r - (n - m) as isize, r)
+    };
+    for i in 0..n {
+        let ii = i as isize;
+        for j in 0..m {
+            let diff = j as isize - ii;
+            if diff < lo || diff > hi {
+                out[(i, j)] = value;
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,5 +736,38 @@ mod tests {
         let x = array![1.0, 2.0, 3.0];
         let result = expand_to(x.view(), 3, -2).unwrap();
         assert_eq!(result.shape(), &[1, 3, 1]);
+    }
+
+    #[test]
+    fn test_shear_roundtrip() {
+        let x = Array2::from_shape_fn((6, 4), |(r, c)| (r * 10 + c) as Float);
+        let s = shear(x.view(), -1, 1).unwrap();
+        let back = shear(s.view(), 1, 1).unwrap();
+        assert_eq!(x, back);
+
+        let s0 = shear(x.view(), 2, 0).unwrap();
+        let back0 = shear(s0.view(), -2, 0).unwrap();
+        assert_eq!(x, back0);
+        assert!(shear(x.view(), 1, 2).is_err());
+    }
+
+    #[test]
+    fn test_fill_off_diagonal_inclusive_band() {
+        let x = Array2::ones((10, 10));
+        let b0 = fill_off_diagonal(x.view(), 0.05, 0.0).unwrap();
+        for i in 0..10 {
+            assert_eq!(b0[(i, i)], 1.0);
+            if i + 1 < 10 {
+                assert_eq!(b0[(i, i + 1)], 0.0);
+            }
+        }
+        let rect = Array2::ones((8, 12));
+        let br = fill_off_diagonal(rect.view(), 0.25, 0.0).unwrap();
+        assert_eq!(br[(0, 6)], 1.0);
+        assert_eq!(br[(0, 7)], 0.0);
+        assert_eq!(br[(2, 0)], 1.0);
+        assert_eq!(br[(3, 0)], 0.0);
+        assert!(fill_off_diagonal(x.view(), -0.1, 0.0).is_err());
+        assert!(fill_off_diagonal(x.view(), Float::NAN, 0.0).is_err());
     }
 }

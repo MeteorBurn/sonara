@@ -360,20 +360,242 @@ pub fn cq_to_chroma(
     pitch_to_chroma(n_input, bins_per_octave, n_chroma, fmin, 0)
 }
 
-/// Create a diagonal filter matrix.
+/// Create a checkerboard kernel for structural novelty detection (Foote 2000; FMP 4.4.1).
 ///
-/// Returns an identity-like sparse filter of shape `(n, n)` with bandwidth `width`.
-pub fn diagonal_filter(n: usize, width: usize) -> Array2<Float> {
-    let mut filt = Array2::<Float>::zeros((n, n));
-    let half = width / 2;
+/// Builds an `n × n` matrix `K(k, l) = sgn(k) * sgn(l) * w(k) * w(l)` where `k, l` are
+/// measured from `(n - 1) / 2`. When `var` is `Some(v)`, `w(k) = exp(-k^2 / (2 * s^2))`
+/// with `s = v * (n - 1) / 2` (default `Some(0.5)`); when `var` is `None`, `w(k) = 1`
+/// (boxcar). When `normalize` is true, divides by `sum |K|` (for `n == 1`, returns `[[0]]`).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `n == 0` or `var` is `Some(v)` with
+/// `!v.is_finite() || v <= 0.0`.
+pub fn checkerboard_kernel(n: usize, var: Option<Float>, normalize: bool) -> Result<Array2<Float>> {
+    if n == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n",
+            reason: "must be > 0".into(),
+        });
+    }
+    if let Some(v) = var {
+        if !v.is_finite() || v <= 0.0 {
+            return Err(SonaraError::InvalidParameter {
+                param: "var",
+                reason: format!("must be finite and > 0, got {v}"),
+            });
+        }
+    }
+    if n == 1 {
+        return Ok(Array2::zeros((1, 1)));
+    }
 
+    let half = (n - 1) as f64 * 0.5;
+    let sigma = var.map(|v| f64::from(v) * half);
+    let mut vec = Vec::with_capacity(n);
     for i in 0..n {
-        for j in i.saturating_sub(half)..=(i + half).min(n - 1) {
-            filt[(i, j)] = 1.0 / width as Float;
+        let x = i as f64 - half;
+        let sgn = if x < 0.0 {
+            -1.0
+        } else if x > 0.0 {
+            1.0
+        } else {
+            0.0
+        };
+        let w = match sigma {
+            Some(s) => (-(x * x) / (2.0 * s * s)).exp(),
+            None => 1.0,
+        };
+        vec.push(sgn * w);
+    }
+
+    let mut k_f64 = Array2::<f64>::zeros((n, n));
+    let mut abs_sum = 0.0_f64;
+    for i in 0..n {
+        for j in 0..n {
+            let val = vec[i] * vec[j];
+            k_f64[(i, j)] = val;
+            abs_sum += val.abs();
         }
     }
 
-    filt
+    if normalize && abs_sum > 0.0 {
+        let inv = 1.0 / abs_sum;
+        k_f64.mapv_inplace(|v| v * inv);
+    }
+
+    Ok(k_f64.mapv(|v| v as Float))
+}
+
+/// Quintic B-spline basis function `b5(x)` with support `(-3, 3)`.
+#[inline]
+fn quintic_bspline(x: f64) -> f64 {
+    let a = x.abs();
+    if a < 1.0 {
+        let a2 = a * a;
+        let a4 = a2 * a2;
+        (66.0 - 60.0 * a2 + 30.0 * a4 - 10.0 * a4 * a) / 120.0
+    } else if a < 2.0 {
+        let a2 = a * a;
+        let a3 = a2 * a;
+        let a4 = a2 * a2;
+        let a5 = a4 * a;
+        (51.0 + 75.0 * a - 210.0 * a2 + 150.0 * a3 - 45.0 * a4 + 5.0 * a5) / 120.0
+    } else if a < 3.0 {
+        let d = 3.0 - a;
+        let d2 = d * d;
+        (d2 * d2 * d) / 120.0
+    } else {
+        0.0
+    }
+}
+
+/// Mirror index `q` into `0..n` without repeating the edge (period `2 * (n - 1)`).
+#[inline]
+fn mirror_index(q: isize, n: usize) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    let period = (2 * (n - 1)) as isize;
+    let r = q.rem_euclid(period) as usize;
+    if r >= n {
+        2 * (n - 1) - r
+    } else {
+        r
+    }
+}
+
+/// Build an exact closed-form rotated diagonal filter kernel (`Q-039` item 10 repair).
+///
+/// Places a symmetric window of length `n` on the main diagonal and evaluates its exact
+/// quintic B-spline rotation (`scipy.ndimage.rotate(order=5, prefilter=False)` closed form)
+/// at `slope` (rows per column, default `1.0`) or `angle` (radians, overrides `slope`),
+/// clips negative values, normalizes to unit sum, and optionally subtracts the mean
+/// (`zero_mean`).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `n == 0`, `slope <= 0` or non-finite (when
+/// `angle` is `None`), `angle` is non-finite, the window is invalid, or the window sums to
+/// zero (e.g., Hann with `n == 2`).
+pub fn diagonal_filter(
+    window: &WindowSpec,
+    n: usize,
+    slope: Float,
+    angle: Option<Float>,
+    zero_mean: bool,
+) -> Result<Array2<Float>> {
+    if n == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n",
+            reason: "must be > 0".into(),
+        });
+    }
+    let theta = match angle {
+        Some(a) => {
+            if !a.is_finite() {
+                return Err(SonaraError::InvalidParameter {
+                    param: "angle",
+                    reason: format!("must be finite, got {a}"),
+                });
+            }
+            std::f64::consts::FRAC_PI_4 - f64::from(a)
+        }
+        None => {
+            if !slope.is_finite() || slope <= 0.0 {
+                return Err(SonaraError::InvalidParameter {
+                    param: "slope",
+                    reason: format!("must be finite and > 0, got {slope}"),
+                });
+            }
+            std::f64::consts::FRAC_PI_4 - f64::from(slope).atan()
+        }
+    };
+
+    let win = windows::get_window(window, n, false)?;
+    let w: Vec<f64> = win.iter().map(|&v| f64::from(v)).collect();
+    let w_sum: f64 = w.iter().sum();
+    if !w_sum.is_finite() || w_sum <= 1e-12 {
+        return Err(SonaraError::InvalidParameter {
+            param: "window",
+            reason: format!("window of length {n} has non-positive sum ({w_sum})"),
+        });
+    }
+
+    let mut k_f64 = if theta.abs() < 1.1e-5 {
+        let mut mat = Array2::<f64>::zeros((n, n));
+        for i in 0..n {
+            mat[(i, i)] = w[i];
+        }
+        mat
+    } else {
+        let c = theta.cos();
+        let s = theta.sin();
+        let m = (n as f64 * (c.abs() + s.abs()) + 0.5).floor() as usize;
+        let mh = (m - 1) as f64 * 0.5;
+        let h = (n - 1) as f64 * 0.5;
+        let max_coord = (n - 1) as f64;
+        let mut mat = Array2::<f64>::zeros((m, m));
+
+        for yi in 0..m {
+            let y = yi as f64 - mh;
+            for xi in 0..m {
+                let x = xi as f64 - mh;
+                let u = c * y + s * x + h;
+                let v = -s * y + c * x + h;
+                if u < 0.0 || u > max_coord || v < 0.0 || v > max_coord {
+                    continue;
+                }
+                // `quintic_bspline(z - q)` is non-zero only for `|z - q| < 3` (at most 6 q).
+                let u0 = u.floor() as isize - 2;
+                let v0 = v.floor() as isize - 2;
+                let mut u_taps = [(0usize, 0.0_f64); 6];
+                let mut v_taps = [(0usize, 0.0_f64); 6];
+                for step in 0..6 {
+                    let qu = u0 + step as isize;
+                    let qv = v0 + step as isize;
+                    u_taps[step] = (mirror_index(qu, n), quintic_bspline(u - qu as f64));
+                    v_taps[step] = (mirror_index(qv, n), quintic_bspline(v - qv as f64));
+                }
+                let mut val = 0.0_f64;
+                for &(ku, bu) in &u_taps {
+                    if bu == 0.0 {
+                        continue;
+                    }
+                    let wbu = w[ku] * bu;
+                    for &(kv, bv) in &v_taps {
+                        if kv == ku {
+                            val += wbu * bv;
+                        }
+                    }
+                }
+                mat[(yi, xi)] = val;
+            }
+        }
+        mat
+    };
+
+    let mut total = 0.0_f64;
+    for v in k_f64.iter_mut() {
+        if *v < 0.0 {
+            *v = 0.0;
+        }
+        total += *v;
+    }
+    if total <= 0.0 || !total.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "window",
+            reason: "rotated diagonal filter summed to zero".into(),
+        });
+    }
+    let inv = 1.0 / total;
+    k_f64.mapv_inplace(|v| v * inv);
+    if zero_mean {
+        let mean = 1.0 / (k_f64.len() as f64);
+        k_f64.mapv_inplace(|v| v - mean);
+    }
+
+    Ok(k_f64.mapv(|v| v as Float))
 }
 
 /// Create a semitone filter bank.
@@ -581,13 +803,61 @@ mod tests {
 
     #[test]
     fn test_diagonal_filter() {
-        let filt = diagonal_filter(5, 3);
+        let hann = WindowSpec::Named("hann".into());
+        // Slope 1.0 -> exact diagonal Hann window normalized to unit sum.
+        let filt = diagonal_filter(&hann, 5, 1.0, None, false).unwrap();
         assert_eq!(filt.shape(), &[5, 5]);
-        // Center diagonal should have value 1/3
-        assert_abs_diff_eq!(filt[(2, 2)], 1.0 / 3.0, epsilon = 1e-5);
-        // Neighbors should also have value
-        assert_abs_diff_eq!(filt[(2, 1)], 1.0 / 3.0, epsilon = 1e-5);
-        assert_abs_diff_eq!(filt[(2, 3)], 1.0 / 3.0, epsilon = 1e-5);
+        assert_abs_diff_eq!(filt.sum(), 1.0, epsilon = 1e-6);
+        assert_abs_diff_eq!(filt[(2, 2)], 0.5, epsilon = 1e-6);
+        assert_abs_diff_eq!(filt[(1, 1)], 0.25, epsilon = 1e-6);
+        assert_eq!(filt[(2, 1)], 0.0);
+
+        // Slope 2.0 with n=51 -> shape (65, 65), unit sum, zero-mean option.
+        let f2 = diagonal_filter(&hann, 51, 2.0, None, false).unwrap();
+        assert_eq!(f2.shape(), &[65, 65]);
+        assert_abs_diff_eq!(f2.sum(), 1.0, epsilon = 1e-5);
+        let f2_zm = diagonal_filter(&hann, 51, 2.0, None, true).unwrap();
+        assert_abs_diff_eq!(f2_zm.sum(), 0.0, epsilon = 1e-5);
+
+        // Invalid args: n=0, slope<=0, Hann n=2 (zero-sum window).
+        assert!(diagonal_filter(&hann, 0, 1.0, None, false).is_err());
+        assert!(diagonal_filter(&hann, 5, 0.0, None, false).is_err());
+        assert!(diagonal_filter(&hann, 2, 1.0, None, false).is_err());
+    }
+
+    #[test]
+    fn test_checkerboard_kernel() {
+        // n=1 -> [[0.0]] without NaN.
+        let k1 = checkerboard_kernel(1, Some(0.5), true).unwrap();
+        assert_eq!(k1.shape(), &[1, 1]);
+        assert_eq!(k1[(0, 0)], 0.0);
+
+        // n=2 boxcar -> [[0.25, -0.25], [-0.25, 0.25]].
+        let k2 = checkerboard_kernel(2, None, true).unwrap();
+        assert_abs_diff_eq!(k2[(0, 0)], 0.25, epsilon = 1e-6);
+        assert_abs_diff_eq!(k2[(0, 1)], -0.25, epsilon = 1e-6);
+        assert_abs_diff_eq!(k2[(1, 0)], -0.25, epsilon = 1e-6);
+        assert_abs_diff_eq!(k2[(1, 1)], 0.25, epsilon = 1e-6);
+
+        // Odd n=33 Gaussian -> L1 norm 1, center row/col 0, zero sum.
+        let k33 = checkerboard_kernel(33, Some(0.5), true).unwrap();
+        assert_eq!(k33.shape(), &[33, 33]);
+        assert_abs_diff_eq!(
+            k33.iter().map(|&v| f64::from(v.abs())).sum::<f64>(),
+            1.0,
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(k33.sum(), 0.0, epsilon = 1e-6);
+        for i in 0..33 {
+            assert_eq!(k33[(16, i)], 0.0);
+            assert_eq!(k33[(i, 16)], 0.0);
+        }
+
+        // Invalid args
+        assert!(checkerboard_kernel(0, Some(0.5), true).is_err());
+        assert!(checkerboard_kernel(5, Some(0.0), true).is_err());
+        assert!(checkerboard_kernel(5, Some(-1.0), true).is_err());
+        assert!(checkerboard_kernel(5, Some(Float::NAN), true).is_err());
     }
 
     #[test]
