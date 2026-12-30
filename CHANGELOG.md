@@ -39,7 +39,8 @@ toolbox functions.
   `key_candidates` and `embedding` do not change. Stored values cannot be
   compared with new ones, the schema version does not tell them apart, and
   thresholds need new numbers. With the first two scores `s1` and `s2` of
-  `key_candidates` the old value is `(s1 - s2) / s1`, or 0 when `s1` is 0.
+  `key_candidates` the old value is `(s1 - s2) / s1`, or 0 when `s1` is 0. The
+  `confidence` that Rust `detect_key` returns changes in the same way.
 - **Breaking (Rust): new signatures** of `recurrence_matrix`,
   `cross_similarity`, `recurrence_to_lag`, `lag_to_recurrence`, `path_enhance`,
   `subsegment`, `rqa`, `diagonal_filter`, `nn_filter`, `semitone_filterbank`,
@@ -69,6 +70,8 @@ toolbox functions.
   `recurrence_to_lag` and `lag_to_recurrence` undo each other.
 - Rust `decompose_nmf` reconstructs quiet input: below a maximum of about
   `1e-8` it returned nothing useful. The result no longer depends on the level.
+- Rust `onset_strength_multi` with an even `max_size` took the maximum over one
+  band too many. `max_size` of 0 is now an error; it used to have no effect.
 - Rust `transition_cycle` with one state gives a row that sums to 1.
 - Rust `viterbi` refuses a `log_init` of the wrong length instead of
   panicking.
