@@ -16,7 +16,8 @@ pub struct KeyResult {
     pub key: &'static str,
     /// "major" or "minor"
     pub mode: &'static str,
-    /// Pearson correlation strength (0.0 - 1.0). Higher = more confident.
+    /// Pearson correlation of the chroma with the profile of this key, clamped to `[0, 1]`:
+    /// the `strength` of Essentia's `Key`.
     pub confidence: Float,
 }
 
@@ -38,7 +39,7 @@ const KEY_PROFILE_MINOR: [Float; 12] = [
 /// Detect musical key from a chroma vector using the Krumhansl-Schmuckler algorithm.
 ///
 /// The chroma vector should have 12 elements (C, C#, D, ..., B).
-/// Returns the best-matching key, mode (major/minor), and correlation confidence.
+/// Returns the best-matching key, its mode (major/minor) and its correlation.
 pub fn detect_key(chroma: &[Float]) -> KeyResult {
     if chroma.len() != 12 {
         return KeyResult {
@@ -51,41 +52,27 @@ pub fn detect_key(chroma: &[Float]) -> KeyResult {
     let mut best_key = 0usize;
     let mut best_mode = "major";
     let mut best_corr: Float = -2.0;
-    let mut second_best: Float = -2.0;
 
     for shift in 0..12 {
         let corr_major = pearson_correlation(chroma, &KEY_PROFILE_MAJOR, shift);
         if corr_major > best_corr {
-            second_best = best_corr;
             best_corr = corr_major;
             best_key = shift;
             best_mode = "major";
-        } else if corr_major > second_best {
-            second_best = corr_major;
         }
 
         let corr_minor = pearson_correlation(chroma, &KEY_PROFILE_MINOR, shift);
         if corr_minor > best_corr {
-            second_best = best_corr;
             best_corr = corr_minor;
             best_key = shift;
             best_mode = "minor";
-        } else if corr_minor > second_best {
-            second_best = corr_minor;
         }
     }
-
-    // Confidence: how much the best key stands out from the second best
-    let confidence = if best_corr > -1.0 {
-        ((best_corr - second_best) / best_corr.abs().max(0.001)).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
 
     KeyResult {
         key: NOTE_NAMES[best_key],
         mode: best_mode,
-        confidence,
+        confidence: best_corr.clamp(0.0, 1.0),
     }
 }
 
@@ -162,7 +149,7 @@ pub(crate) fn key_fields(kr: &KeyResult) -> (String, Float, Option<String>) {
 /// `key` is a human string like `"A minor"`, `camelot` is the Camelot-wheel
 /// code (e.g. `"8A"`) for harmonic mixing, and `score` is the Pearson
 /// correlation of the chroma against that key profile, clamped to `[0, 1]`
-/// (higher = better match). Scores are comparable to `key_confidence` in scale.
+/// (higher = better match). The score of the first candidate equals `key_confidence`.
 pub struct KeyCandidate {
     /// Human-readable key, e.g. "A minor".
     pub key: String,
@@ -368,6 +355,7 @@ mod tests {
             format_key(&dk)
         );
         assert_eq!(cands[0].key, "A minor");
+        assert_eq!(dk.confidence, cands[0].score);
         // Scores strictly descending (non-increasing) and in [0,1]
         for c in &cands {
             assert!(c.score >= 0.0 && c.score <= 1.0 && c.score.is_finite());

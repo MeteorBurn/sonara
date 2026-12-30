@@ -4,8 +4,8 @@ All notable changes to sonara are documented in this file.
 
 ## [Unreleased]
 
-Track analysis is unchanged: no field of a record moves. Everything below is
-about toolbox functions.
+In track analysis only `key_confidence` changes. Everything else below is about
+toolbox functions.
 
 ### Added
 
@@ -32,6 +32,14 @@ about toolbox functions.
 
 ### Changed
 
+- **Breaking: `key_confidence` is the correlation of the track with the profile
+  of its key**, from 0 to 1, and equals the score of the first of
+  `key_candidates`. It was the lead of the best key over the second best, which
+  followed agreement with other programs less well. `key`, `key_camelot`,
+  `key_candidates` and `embedding` do not change. Stored values cannot be
+  compared with new ones, the schema version does not tell them apart, and
+  thresholds need new numbers. With the first two scores `s1` and `s2` of
+  `key_candidates` the old value is `(s1 - s2) / s1`, or 0 when `s1` is 0.
 - **Breaking (Rust): new signatures** of `recurrence_matrix`,
   `cross_similarity`, `recurrence_to_lag`, `lag_to_recurrence`, `path_enhance`,
   `subsegment`, `rqa`, `diagonal_filter`, `nn_filter`, `semitone_filterbank`,

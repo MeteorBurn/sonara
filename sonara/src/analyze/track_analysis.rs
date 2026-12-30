@@ -486,6 +486,9 @@ pub struct TrackAnalysis {
 
     // -- Key (extended or full) --
     pub key: Option<String>,
+    /// Correlation of `chroma_mean` with the profile of `key`, clamped to `[0, 1]`; equals the
+    /// score of the first of `key_candidates`. Low: no key fits well. High proves neither the
+    /// key nor that the track is tonal.
     pub key_confidence: Option<Float>,
     /// Camelot wheel code for the detected key (e.g. "8A" for A minor), for DJ harmonic mixing.
     pub key_camelot: Option<String>,

@@ -331,7 +331,7 @@ class TrackAnalysis(Dict[str, Any]):
 #   spectral_flatness_mean:    float        # 0..1, near 0 for tones, higher for noise
 #   spectral_contrast_mean:    List[float]  # 7: log10 of peak to valley in 6 bands, then the level
 #   chroma_mean:               List[float]  # 12 pitch classes from C, each frame's largest = 1
-#   key_confidence:            float        # 0..1, lead of the best key over the second best
+#   key_confidence:            float        # 0..1, correlation of the track with the profile of its key
 #   time_signature_confidence: float        # 0..1, distance between the duple and triple readings;
 #                                           # absent with too few beats
 #
