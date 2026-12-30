@@ -67,6 +67,10 @@ _Avoid_: cached record, old record
 One measured property of a track's sound, such as tempo, key or loudness.
 _Avoid_: metric, tag
 
+**Field**:
+One named value of a record, such as `bpm` or `beats`. One descriptor can take several fields.
+_Avoid_: key (a musical term here), column
+
 **Derived formula**:
 A descriptor's formula obtained by studying a trained model instead of taken from a publication.
 _Avoid_: distilled model, learned descriptor
@@ -112,6 +116,10 @@ _Avoid_: fallback (for a value), placeholder, default
 **Pulse**:
 A regular repetition in the music, at whatever level it is strongest: the beat, half of it or a multiple.
 _Avoid_: beat (when the level is not chosen), tempo
+
+**Onset envelope**:
+A frame-by-frame series that rises where sound enters.
+_Avoid_: onset curve, novelty curve
 
 **Tempo level**:
 Which of the pulses in the music is counted as the beat, as with 87 or 174 BPM for the same track.

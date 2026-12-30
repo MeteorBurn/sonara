@@ -31,7 +31,6 @@ If UTF-8 text looks corrupted in the console, check its codepoints before editin
 | Active plans & current specs | `openspec/changes/`, `openspec/specs/` *(local)* |
 | Technical reference (formulas, decisions, invariants, questions) | `docs/technical/INDEX.md` *(local)* — pull on demand |
 | New descriptor, `Result fields` checklist, research & skill adapters | `docs/workflows/` *(local)* (`descriptor.md`, `research.md`, `issue-tracker.md`, `domain.md`) |
-| Python user documentation | `docs/user/README.md` *(local)* (rules in `docs/user/CONVENTIONS.md`) |
 | Ideas, research, experiments | `docs/IDEAS.md`, `docs/research/`, `bench/<topic>/` *(local)* |
 | Historical archive | `docs/archive/` *(local)* — **read-only history; never treat as active rules** |
 
@@ -96,7 +95,7 @@ Mandatory project stack: `openspec`, `mattpocock-skills`, `karpathy-guidelines`,
 
 - **Issue tracker:** OpenSpec changes are the tracker. Before a Matt Pocock skill publishes, fetches, or closes a spec/ticket, read `docs/workflows/issue-tracker.md` *(local)*.
 - **Domain docs:** single context. Before writing a term or ADR, read `docs/workflows/domain.md` *(local)*.
-- **Research & user docs:** follow `docs/workflows/research.md` *(local)* for research briefs and `docs/user/CONVENTIONS.md` *(local)* when editing `docs/user/`.
+- **Research:** follow `docs/workflows/research.md` *(local)* for research briefs.
 - **Technical docs:** `docs/technical/` *(local)* is a pull-on-demand reference (`INDEX.md`, `CHANGE_SAFETY.md` for value/formula changes). Update a technical doc only when a change alters behavior, formulas, contracts, or invariants — not on comments, tests, or value-preserving refactors.
 
 ## Code navigation
