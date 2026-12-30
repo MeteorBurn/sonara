@@ -281,19 +281,48 @@ pub fn onset_detect(
     }
 }
 
-/// Compute onset strength envelope.
+/// Compute onset strength envelope with default options (`lag = 1`, `max_size = 1`, `detrend = false`).
 ///
-/// Wrapper for onset_strength_multi that returns a single-channel envelope.
+/// Wrapper for [`onset_strength_with_options`] that returns a single-channel envelope.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0` or `hop_length == 0`.
 pub fn onset_strength(y: ArrayView1<Float>, sr: u32, hop_length: usize) -> Result<Array1<Float>> {
-    let multi = onset_strength_multi(y, sr, hop_length, 1, None)?;
+    onset_strength_with_options(y, sr, hop_length, 1, 1, false)
+}
+
+/// Compute single-channel onset strength envelope with SuperFlux-style frequency max-filtering
+/// (`max_size >= 1`, inspired by Böck & Widmer, DAFx 2013) and optional DC high-pass `detrend`
+/// (`b = [1, -1]`, `a = [1, -0.99]`, Ellis 2007 sec. 3.1 / `librosa`).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0`, `hop_length == 0`, `lag == 0`, or
+/// `max_size == 0`.
+pub fn onset_strength_with_options(
+    y: ArrayView1<Float>,
+    sr: u32,
+    hop_length: usize,
+    lag: usize,
+    max_size: usize,
+    detrend: bool,
+) -> Result<Array1<Float>> {
+    let multi = onset_strength_multi_with_options(y, sr, hop_length, lag, max_size, detrend)?;
     Ok(multi.row(0).to_owned())
 }
 
-/// Compute multi-band onset strength envelope.
+/// Compute multi-band onset strength envelope (`detrend = false`).
 ///
-/// Algorithm: mel spectrogram → log power → spectral flux (positive first-order difference).
+/// Algorithm: mel spectrogram → log power → spectral flux (positive first-order difference),
+/// with optional frequency-axis maximum filter `max_size` (`Some(1)` or `None` disables it).
 ///
-/// Returns shape `(n_channels, n_frames)`.
+/// Returns shape `(1, n_frames)`.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0`, `hop_length == 0`, `lag == 0`, or
+/// `max_size == Some(0)`.
 pub fn onset_strength_multi(
     y: ArrayView1<Float>,
     sr: u32,
@@ -301,6 +330,65 @@ pub fn onset_strength_multi(
     lag: usize,
     max_size: Option<usize>,
 ) -> Result<Array2<Float>> {
+    let ms = match max_size {
+        Some(0) => {
+            return Err(SonaraError::InvalidParameter {
+                param: "max_size",
+                reason: "must be >= 1, got 0".into(),
+            });
+        }
+        Some(v) => v,
+        None => 1,
+    };
+    onset_strength_multi_with_options(y, sr, hop_length, lag, ms, false)
+}
+
+/// Compute onset strength envelope with explicit `lag`, SuperFlux-style frequency max-filter
+/// width `max_size`, and optional DC high-pass `detrend` (`y[n] = x[n] - x[n-1] + 0.99 * y[n-1]`).
+///
+/// Note: 128-mel at ~43 fps uses a wider low-frequency bin step than Böck & Widmer (DAFx 2013)'s
+/// quarter-tone filterbank at 200 fps; this implements the SuperFlux-style maximum filter of
+/// `librosa.onset.onset_strength`.
+///
+/// Returns shape `(1, n_frames)`.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0`, `hop_length == 0`, `lag == 0`, or
+/// `max_size == 0`.
+pub fn onset_strength_multi_with_options(
+    y: ArrayView1<Float>,
+    sr: u32,
+    hop_length: usize,
+    lag: usize,
+    max_size: usize,
+    detrend: bool,
+) -> Result<Array2<Float>> {
+    if sr == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "sr",
+            reason: "must be > 0".into(),
+        });
+    }
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    if lag == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "lag",
+            reason: "must be > 0".into(),
+        });
+    }
+    if max_size == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "max_size",
+            reason: "must be >= 1, got 0".into(),
+        });
+    }
+
     let sr_f = sr as Float;
     let n_fft = 2048;
 
@@ -325,23 +413,24 @@ pub fn onset_strength_multi(
         return Ok(Array2::zeros((1, n_frames)));
     }
 
-    // Reference spectrum (local max filter along frequency axis)
-    let ref_spec = match max_size {
-        Some(ms) if ms > 1 => {
-            let mut filtered = s_db.clone();
-            for t in 0..n_frames {
-                for m in 0..n_mels {
-                    let lo = m.saturating_sub(ms / 2);
-                    let hi = (m + ms / 2 + 1).min(n_mels);
-                    let max_val = (lo..hi)
-                        .map(|k| s_db[(k, t)])
-                        .fold(Float::NEG_INFINITY, Float::max);
-                    filtered[(m, t)] = max_val;
-                }
+    // Reference spectrum (local max filter along frequency axis: [m - s/2, m + s - s/2)).
+    let ref_spec = if max_size > 1 {
+        let half_left = max_size / 2;
+        let half_right = max_size - half_left;
+        let mut filtered = Array2::<Float>::zeros((n_mels, n_frames));
+        for t in 0..n_frames {
+            for m in 0..n_mels {
+                let lo = m.saturating_sub(half_left);
+                let hi = (m + half_right).min(n_mels);
+                let max_val = (lo..hi)
+                    .map(|k| s_db[(k, t)])
+                    .fold(Float::NEG_INFINITY, Float::max);
+                filtered[(m, t)] = max_val;
             }
-            filtered
         }
-        _ => s_db.clone(), // max_size=1: ref = S itself
+        filtered
+    } else {
+        s_db.clone()
     };
 
     // Spectral flux: positive first-order difference
@@ -363,6 +452,20 @@ pub fn onset_strength_multi(
     let mut padded = Array2::<Float>::zeros((1, total_frames));
     for t in 0..out_frames {
         padded[(0, pad_left + t)] = onset_env[(0, t)];
+    }
+
+    // Optional Ellis 2007 / librosa first-order high-pass DC detrend:
+    // y[n] = x[n] - x[n - 1] + 0.99 * y[n - 1], zero initial state.
+    if detrend {
+        let mut prev_x = 0.0_f64;
+        let mut prev_y = 0.0_f64;
+        for t in 0..total_frames {
+            let x = f64::from(padded[(0, t)]);
+            let y_val = x - prev_x + 0.99 * prev_y;
+            padded[(0, t)] = y_val as Float;
+            prev_x = x;
+            prev_y = y_val;
+        }
     }
 
     Ok(padded)
@@ -766,5 +869,54 @@ mod tests {
             let max = env.iter().copied().fold(0.0_f32, Float::max);
             assert!(max > 0.0, "method {:?} max={max}, expected >0", method);
         }
+    }
+
+    #[test]
+    fn test_onset_strength_superflux_vibrato_detrend_and_validation() {
+        let sr = 22050_u32;
+        let n = sr as usize * 2;
+        // Frequency-modulated (vibrato) tone around 880 Hz (±25 Hz @ 6 Hz) after initial attack.
+        let mut phase = 0.0_f64;
+        let mut y = Array1::<Float>::zeros(n);
+        for i in 0..n {
+            let t = i as f64 / sr as f64;
+            let f = 880.0 + 25.0 * (2.0 * std::f64::consts::PI * 6.0 * t).sin();
+            phase += 2.0 * std::f64::consts::PI * f / sr as f64;
+            y[i] = 0.5 * phase.sin() as Float;
+        }
+        let plain = onset_strength_with_options(y.view(), sr, 512, 1, 1, false).unwrap();
+        let plain_default = onset_strength(y.view(), sr, 512).unwrap();
+        assert_eq!(plain, plain_default);
+
+        let sf3 = onset_strength_with_options(y.view(), sr, 512, 1, 3, false).unwrap();
+        let sf2 = onset_strength_with_options(y.view(), sr, 512, 1, 2, false).unwrap();
+        // Sustained vibrato region (skip first 15 frames of onset transient).
+        let plain_sustained: Float = plain.slice(ndarray::s![15..]).iter().sum();
+        let sf3_sustained: Float = sf3.slice(ndarray::s![15..]).iter().sum();
+        let sf2_sustained: Float = sf2.slice(ndarray::s![15..]).iter().sum();
+        assert!(
+            sf3_sustained < plain_sustained,
+            "max_size=3 ({sf3_sustained}) should reduce vibrato flux vs max_size=1 ({plain_sustained})"
+        );
+        // Even max_size=2 (2-bin window) must sit between max_size=1 and max_size=3.
+        assert!(
+            sf3_sustained <= sf2_sustained && sf2_sustained <= plain_sustained,
+            "expected sf3 ({sf3_sustained}) <= sf2 ({sf2_sustained}) <= plain ({plain_sustained})"
+        );
+
+        // Detrend lowers mean toward 0 on a click train.
+        let clicks = click_train(sr, 3.0, 120.0);
+        let raw = onset_strength_with_options(clicks.view(), sr, 512, 1, 1, false).unwrap();
+        let det = onset_strength_with_options(clicks.view(), sr, 512, 1, 1, true).unwrap();
+        let raw_mean = raw.mean().unwrap().abs();
+        let det_mean = det.mean().unwrap().abs();
+        assert!(det_mean < raw_mean, "detrend mean {det_mean} >= raw mean {raw_mean}");
+
+        // Validation
+        assert!(onset_strength_with_options(y.view(), 0, 512, 1, 1, false).is_err());
+        assert!(onset_strength_with_options(y.view(), sr, 0, 1, 1, false).is_err());
+        assert!(onset_strength_with_options(y.view(), sr, 512, 0, 1, false).is_err());
+        assert!(onset_strength_with_options(y.view(), sr, 512, 1, 0, false).is_err());
+        assert!(onset_strength_multi(y.view(), sr, 512, 1, Some(0)).is_err());
     }
 }

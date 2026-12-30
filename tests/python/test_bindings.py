@@ -142,6 +142,14 @@ CALLS = [
     ("transition_loop", lambda: sonara.transition_loop(4, 0.8), np.ndarray, (4, 4)),
     ("transition_cycle", lambda: sonara.transition_cycle(4, 0.8), np.ndarray, (4, 4)),
     ("transition_local", lambda: sonara.transition_local(5, 3), np.ndarray, (5, 5)),
+    # rhythm, onset, peak_pick
+    ("tempogram", lambda: sonara.feature.tempogram(y=y), np.ndarray, (384, None)),
+    ("fourier_tempogram", lambda: sonara.feature.fourier_tempogram(y=y), np.ndarray, (193, None)),
+    ("hybrid_tempogram", lambda: sonara.feature.hybrid_tempogram(y=y), np.ndarray, (193, None)),
+    ("tempogram_ratio", lambda: sonara.feature.tempogram_ratio(sonara.feature.tempogram(y=y)), np.ndarray, (3, None)),
+    ("plp", lambda: sonara.plp(short), np.ndarray, (None,)),
+    ("onset_strength_multi", lambda: sonara.onset_strength_multi(short, max_size=3, detrend=True), np.ndarray, (1, None)),
+    ("peak_pick", lambda: sonara.peak_pick(sonara.onset_strength(short), delta=0.1, method="dp_value"), np.ndarray, (None,)),
 ]
 
 

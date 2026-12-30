@@ -192,6 +192,29 @@ WRONG = [
     "sonara.transition_loop(4, 1.5)",
     "sonara.transition_cycle(4, -0.1)",
     "sonara.transition_local(4, 0)",
+    # rhythm, tempogram, plp, peak_pick, SuperFlux onset
+    "sonara.feature.hybrid_tempogram()",
+    "sonara.feature.hybrid_tempogram(y=y, sr=0)",
+    "sonara.feature.hybrid_tempogram(y=y, hop_length=0)",
+    "sonara.feature.hybrid_tempogram(y=y, win_length=0)",
+    "sonara.feature.hybrid_tempogram(onset_envelope=np.ones(10, np.float32), win_length=384)",
+    "sonara.feature.tempogram(y=y, win_length=0)",
+    "sonara.feature.fourier_tempogram(y=y, win_length=0)",
+    "sonara.feature.tempogram_ratio(np.ones((1, 10), np.float32))",
+    "sonara.plp(y, sr=0)",
+    "sonara.plp(y, tempo_min=0.0)",
+    "sonara.plp(y, tempo_min=200.0, tempo_max=100.0)",
+    "sonara.onset_strength(y, sr=0)",
+    "sonara.onset_strength(y, hop_length=0)",
+    "sonara.onset_strength(y, lag=0)",
+    "sonara.onset_strength(y, max_size=0)",
+    "sonara.onset_strength_multi(y, max_size=0)",
+    "sonara.onset_strength_multi(y, lag=0)",
+    "sonara.peak_pick(np.ones(20, np.float32), method='unknown')",
+    "sonara.peak_pick(np.ones(20, np.float32), delta=-0.1)",
+    "sonara.peak_pick(np.ones(20, np.float32), delta=nan)",
+    "sonara.peak_pick(np.array([0.0, nan, 1.0], np.float32), method='dp_value')",
+    "sonara.peak_pick(np.array([0.0, inf, 1.0], np.float32), method='dp_count')",
 ]
 WRONG_WITHOUT_AN_END = [
     "sonara.cqt(y, bins_per_octave=0)",
@@ -226,6 +249,10 @@ RIGHT = {
     "np.isclose(sonara.rqa(np.eye(20, dtype=np.float32) - np.diag(np.arange(20) == 10), gap_onset=5.0, gap_extend=0.5)[0][-1, -1], 14.0)": False,
     "np.isfinite(sonara.rqa(np.eye(6, dtype=np.float32), gap_onset=1.0, gap_extend=inf)[0]).all()": False,
     "sonara.fill_off_diagonal(np.ones((10, 10), np.float32), radius=0.05, value=0.0)[0, 0] == 1.0": False,
+    "all(callable(getattr(sonara.feature, n)) and callable(getattr(sonara, n)) for n in ('tempogram', 'fourier_tempogram', 'hybrid_tempogram', 'tempogram_ratio'))": False,
+    "callable(sonara.util.peak_pick) and callable(sonara.peak_pick)": False,
+    "list(sonara.peak_pick(np.array([0]*10 + [0.3, 0, 1.0] + [0]*7, np.float32), pre_max=1, post_max=1, pre_avg=1, post_avg=1, delta=0.1, wait=5, method='dp_value')) == [12]": False,
+    "list(sonara.peak_pick(np.array([0]*10 + [0.3, 0, 1.0] + [0]*7, np.float32), pre_max=1, post_max=0, pre_avg=1, post_avg=0, delta=0.1, wait=5, method='dp_value')) == [12]": False,
 }
 
 passed = 0

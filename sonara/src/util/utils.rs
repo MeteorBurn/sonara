@@ -2,6 +2,8 @@
 //!
 //! Frame, pad_center, normalize, peak_pick, and other core utilities.
 
+use std::collections::VecDeque;
+
 use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2, Axis};
 use num_complex::Complex;
 use num_traits::Float as NumFloat;
@@ -297,6 +299,160 @@ pub fn peak_pick(
     }
 
     peaks
+}
+
+/// Peak selection strategy for [`peak_pick_with_method`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeakPickMethod {
+    /// Greedy left-to-right selection (Böck, Krebs & Schedl 2012), bit-identical to [`peak_pick`].
+    Greedy,
+    /// Dynamic programming maximizing peak count (`librosa` `#2125`).
+    DpCount,
+    /// Dynamic programming maximizing summed peak value (`librosa` `#1927`).
+    DpValue,
+}
+
+/// Select peaks using greedy or dynamic-programming (`dp_count`, `dp_value`) optimization.
+///
+/// Uses Sonara's unified inclusive windows `[n - pre_max, n + post_max]` and
+/// `[n - pre_avg, n + post_avg]` with minimum spacing `max(wait, 1)` across all methods
+/// (matching Böck, Krebs & Schedl 2012 and `madmom`; equivalent to `librosa.util.peak_pick`
+/// called with `(post_max + 1, post_avg + 1, max(wait, 1) - 1)`).
+///
+/// DP modes accumulate window means, DP scores, and `delta` comparisons in `f64` to prevent
+/// `f32` running-sum drift on long signals, and break ties strictly in favor of later peaks.
+/// `PeakPickMethod::Greedy` delegates directly to [`peak_pick`] so track-analysis outputs
+/// remain bit-identical.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `delta` is negative or non-finite, or if `x`
+/// contains non-finite values (`NaN`/`±inf`) in `DpCount`/`DpValue` mode.
+#[allow(clippy::too_many_arguments)]
+pub fn peak_pick_with_method(
+    x: ArrayView1<Float>,
+    pre_max: usize,
+    post_max: usize,
+    pre_avg: usize,
+    post_avg: usize,
+    delta: f64,
+    wait: usize,
+    method: PeakPickMethod,
+) -> Result<Vec<usize>> {
+    if !delta.is_finite() || delta < 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "delta",
+            reason: format!("must be finite and >= 0, got {delta}"),
+        });
+    }
+
+    match method {
+        PeakPickMethod::Greedy => Ok(peak_pick(
+            x,
+            pre_max,
+            post_max,
+            pre_avg,
+            post_avg,
+            delta as Float,
+            wait,
+        )),
+        PeakPickMethod::DpCount | PeakPickMethod::DpValue => {
+            if x.iter().any(|&v| !v.is_finite()) {
+                return Err(SonaraError::InvalidParameter {
+                    param: "x",
+                    reason: "must contain only finite values for DP peak picking".into(),
+                });
+            }
+            let n = x.len();
+            if n == 0 {
+                return Ok(Vec::new());
+            }
+
+            // Sequential f64 cumulative sum for drift-free window averages.
+            let mut prefix = Vec::with_capacity(n + 1);
+            prefix.push(0.0_f64);
+            let mut running = 0.0_f64;
+            for &v in x.iter() {
+                running += f64::from(v);
+                prefix.push(running);
+            }
+
+            // O(N) sliding-window maximum over [i - pre_max, min(n, i + post_max + 1)).
+            let mut win_max = vec![Float::NEG_INFINITY; n];
+            let mut deque: VecDeque<usize> = VecDeque::new();
+            let mut right = 0usize;
+            for (i, slot) in win_max.iter_mut().enumerate() {
+                let lo = i.saturating_sub(pre_max);
+                let hi = i.saturating_add(post_max).saturating_add(1).min(n);
+                while right < hi {
+                    let val = x[right];
+                    while let Some(&back) = deque.back() {
+                        if x[back] <= val {
+                            deque.pop_back();
+                        } else {
+                            break;
+                        }
+                    }
+                    deque.push_back(right);
+                    right += 1;
+                }
+                while let Some(&front) = deque.front() {
+                    if front < lo {
+                        deque.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                if let Some(&front) = deque.front() {
+                    *slot = x[front];
+                }
+            }
+
+            // Backwards DP from n - 1 down to 0 in f64; strict `>` favors later peaks on ties.
+            let step = wait.max(1);
+            let mut dp = vec![0.0_f64; n + 1];
+            let mut take = vec![false; n];
+            for i in (0..n).rev() {
+                let xi = x[i];
+                let xi_f64 = f64::from(xi);
+                let eligible = if xi >= win_max[i] {
+                    let avg_lo = i.saturating_sub(pre_avg);
+                    let avg_hi = i.saturating_add(post_avg).saturating_add(1).min(n);
+                    let avg = (prefix[avg_hi] - prefix[avg_lo]) / ((avg_hi - avg_lo) as f64);
+                    xi_f64 >= avg + delta
+                } else {
+                    false
+                };
+                if eligible {
+                    let reward = match method {
+                        PeakPickMethod::DpCount => 1.0_f64,
+                        PeakPickMethod::DpValue => xi_f64,
+                        PeakPickMethod::Greedy => unreachable!(),
+                    };
+                    let next = i.saturating_add(step).min(n);
+                    let cand = reward + dp[next];
+                    if cand > dp[i + 1] {
+                        dp[i] = cand;
+                        take[i] = true;
+                        continue;
+                    }
+                }
+                dp[i] = dp[i + 1];
+            }
+
+            let mut peaks = Vec::new();
+            let mut i = 0usize;
+            while i < n {
+                if take[i] {
+                    peaks.push(i);
+                    i = i.saturating_add(step);
+                } else {
+                    i += 1;
+                }
+            }
+            Ok(peaks)
+        }
+    }
 }
 
 /// Compute a soft mask for signal separation.
@@ -769,5 +925,60 @@ mod tests {
         assert_eq!(br[(3, 0)], 0.0);
         assert!(fill_off_diagonal(x.view(), -0.1, 0.0).is_err());
         assert!(fill_off_diagonal(x.view(), Float::NAN, 0.0).is_err());
+    }
+
+    #[test]
+    fn test_peak_pick_dp_modes_and_validation() {
+        // Weak peak at 10 (0.3) followed by strong peak at 12 (1.0), post_max=1, wait=5:
+        // greedy takes 10 (skipping 12); dp_value takes 12.
+        let mut sig = Array1::<Float>::zeros(20);
+        sig[10] = 0.3;
+        sig[12] = 1.0;
+        let g = peak_pick_with_method(sig.view(), 1, 1, 1, 1, 0.1, 5, PeakPickMethod::Greedy)
+            .unwrap();
+        let dv = peak_pick_with_method(sig.view(), 1, 1, 1, 1, 0.1, 5, PeakPickMethod::DpValue)
+            .unwrap();
+        let dc = peak_pick_with_method(sig.view(), 1, 1, 1, 1, 0.1, 5, PeakPickMethod::DpCount)
+            .unwrap();
+        assert_eq!(g, vec![10]);
+        assert_eq!(dv, vec![12]);
+        assert_eq!(dc, vec![12]);
+
+        // post_max = 0 and post_avg = 0 are valid (causal / real-time window).
+        let p0 = peak_pick_with_method(sig.view(), 1, 0, 1, 0, 0.1, 5, PeakPickMethod::DpValue)
+            .unwrap();
+        assert_eq!(p0, vec![12]);
+
+        // Non-positive signal with delta = 0: dp_value returns empty, dp_count still picks.
+        let zeros = Array1::<Float>::zeros(6);
+        assert!(
+            peak_pick_with_method(zeros.view(), 1, 0, 1, 0, 0.0, 2, PeakPickMethod::DpValue)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            peak_pick_with_method(zeros.view(), 1, 0, 1, 0, 0.0, 2, PeakPickMethod::DpCount)
+                .unwrap(),
+            vec![1, 3, 5]
+        );
+
+        // Long f32 signal: f64 prefix sums prevent running-sum drift.
+        let mut long = Array1::from_elem(200_000, 1.0_f32);
+        long[199_950] = 1.1;
+        let pl = peak_pick_with_method(long.view(), 2, 2, 4, 4, 0.05, 5, PeakPickMethod::DpValue)
+            .unwrap();
+        assert_eq!(pl, vec![199_950]);
+
+        // NaN rejected in DP modes; negative delta rejected everywhere.
+        let bad = array![0.0, Float::NAN, 1.0];
+        assert!(
+            peak_pick_with_method(bad.view(), 1, 1, 1, 1, 0.1, 1, PeakPickMethod::DpValue).is_err()
+        );
+        assert!(
+            peak_pick_with_method(bad.view(), 1, 1, 1, 1, 0.1, 1, PeakPickMethod::DpCount).is_err()
+        );
+        assert!(
+            peak_pick_with_method(sig.view(), 1, 1, 1, 1, -0.1, 1, PeakPickMethod::Greedy).is_err()
+        );
     }
 }

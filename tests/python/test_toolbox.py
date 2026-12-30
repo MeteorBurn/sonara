@@ -193,6 +193,13 @@ CALLS = {
     "transition_loop": lambda s, i: s.transition_loop(4, 0.8),
     "transition_cycle": lambda s, i: s.transition_cycle(4, 0.8),
     "transition_local": lambda s, i: s.transition_local(5, 3),
+    "tempogram": lambda s, i: s.feature.tempogram(y=i.whole),
+    "fourier_tempogram": lambda s, i: abs(s.feature.fourier_tempogram(y=i.whole)),
+    "hybrid_tempogram": lambda s, i: s.feature.hybrid_tempogram(y=i.whole),
+    "tempogram_ratio": lambda s, i: s.feature.tempogram_ratio(s.feature.tempogram(y=i.whole)),
+    "plp": lambda s, i: s.plp(i.y),
+    "onset_strength_multi": lambda s, i: s.onset_strength_multi(i.y, max_size=3, detrend=True),
+    "peak_pick": lambda s, i: s.peak_pick(s.onset_strength(i.y), delta=0.1, method="dp_value"),
 }
 
 # The same with librosa, where it has such a function
@@ -331,6 +338,11 @@ LIBROSA = {
     "transition_loop": lambda L, sf, i: L.sequence.transition_loop(4, 0.8),
     "transition_cycle": lambda L, sf, i: L.sequence.transition_cycle(4, 0.8),
     "transition_local": lambda L, sf, i: L.sequence.transition_local(5, 3),
+    "tempogram": lambda L, sf, i: L.feature.tempogram(y=i.whole, sr=SR),
+    "fourier_tempogram": lambda L, sf, i: abs(L.feature.fourier_tempogram(y=i.whole, sr=SR)),
+    "tempogram_ratio": lambda L, sf, i: L.feature.tempogram_ratio(tg=L.feature.tempogram(y=i.whole, sr=SR), sr=SR),
+    "plp": lambda L, sf, i: L.beat.plp(y=i.y, sr=SR),
+    "onset_strength_multi": lambda L, sf, i: L.onset.onset_strength_multi(y=i.y, sr=SR, max_size=3, detrend=True),
 }
 MAY_REFUSE = {"stft, pad_mode=symmetric"}  # a ValueError that names the argument is an answer
 HAS_GAPS = {"yin", "pyin"}  # NaN where a frame has no pitch, on some tracks in all of them

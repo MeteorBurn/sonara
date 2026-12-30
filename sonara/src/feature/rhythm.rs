@@ -22,9 +22,38 @@ use crate::onset;
 use crate::types::*;
 use crate::util::utils;
 
+/// Validate shared tempogram parameters.
+fn validate_tempogram_args(sr: u32, hop_length: usize, win_length: usize) -> Result<()> {
+    if sr == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "sr",
+            reason: "must be > 0".into(),
+        });
+    }
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    if win_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "win_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    Ok(())
+}
+
 /// Compute autocorrelation tempogram.
 ///
-/// Returns shape `(win_length, n_frames)` — lag × time.
+/// Returns shape `(win_length, n_frames)` — lag × time (uncentered, `n - win_length + 1` frames).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0`, `hop_length == 0`, `win_length == 0`,
+/// or neither `y` nor `onset_envelope` is provided; returns [`SonaraError::InsufficientData`]
+/// if the onset envelope is shorter than `win_length`.
 pub fn tempogram(
     y: Option<ArrayView1<Float>>,
     onset_envelope: Option<ArrayView1<Float>>,
@@ -32,6 +61,7 @@ pub fn tempogram(
     hop_length: usize,
     win_length: usize,
 ) -> Result<Array2<Float>> {
+    validate_tempogram_args(sr, hop_length, win_length)?;
     let oenv = match onset_envelope {
         Some(env) => env.to_owned(),
         None => {
@@ -83,7 +113,13 @@ pub fn tempogram(
 
 /// Compute Fourier tempogram.
 ///
-/// Returns complex-valued shape `(win_length/2 + 1, n_frames)`.
+/// Returns complex-valued shape `(win_length / 2 + 1, n_frames)` (uncentered).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0`, `hop_length == 0`, `win_length == 0`,
+/// or neither `y` nor `onset_envelope` is provided; returns [`SonaraError::InsufficientData`]
+/// if the onset envelope is shorter than `win_length`.
 pub fn fourier_tempogram(
     y: Option<ArrayView1<Float>>,
     onset_envelope: Option<ArrayView1<Float>>,
@@ -91,6 +127,7 @@ pub fn fourier_tempogram(
     hop_length: usize,
     win_length: usize,
 ) -> Result<Array2<ComplexFloat>> {
+    validate_tempogram_args(sr, hop_length, win_length)?;
     let oenv = match onset_envelope {
         Some(env) => env.to_owned(),
         None => {
@@ -132,6 +169,93 @@ pub fn fourier_tempogram(
     }
 
     Ok(ftgram)
+}
+
+/// Compute hybrid tempogram combining Fourier and autocorrelation tempograms.
+///
+/// Evaluates `H[k, t] = sqrt(max(0, |T_F[k, t]| * |T_A_interp[k, t]|))` on the uncentered
+/// Fourier tempo frequency grid `bpm_k = 60 * sr * k / (hop_length * win_length)` using direct
+/// linear interpolation of `|T_A|` along the BPM axis (`librosa 1.1.0`; product idea: Peeters,
+/// ISMIR 2005 *"Rhythm Classification Using Spectral Rhythm Patterns"*). Rows `0` and `1` are
+/// always `0.0` (out of the finite autocorrelation lag range `1..win_length - 1`).
+///
+/// Returns non-negative shape `(win_length / 2 + 1, n - win_length + 1)`.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0`, `hop_length == 0`, `win_length == 0`,
+/// or neither `y` nor `onset_envelope` is provided; returns [`SonaraError::InsufficientData`]
+/// if the onset envelope is shorter than `win_length`.
+pub fn hybrid_tempogram(
+    y: Option<ArrayView1<Float>>,
+    onset_envelope: Option<ArrayView1<Float>>,
+    sr: u32,
+    hop_length: usize,
+    win_length: usize,
+) -> Result<Array2<Float>> {
+    validate_tempogram_args(sr, hop_length, win_length)?;
+    let oenv = match onset_envelope {
+        Some(env) => env.to_owned(),
+        None => {
+            let y = y.ok_or(SonaraError::InvalidParameter {
+                param: "y",
+                reason: "provide y or onset_envelope".into(),
+            })?;
+            onset::onset_strength(y, sr, hop_length)?
+        }
+    };
+
+    let n = oenv.len();
+    if n < win_length {
+        return Err(SonaraError::InsufficientData {
+            needed: win_length,
+            got: n,
+        });
+    }
+
+    let tf = fourier_tempogram(None, Some(oenv.view()), sr, hop_length, win_length)?;
+    let ta = tempogram(None, Some(oenv.view()), sr, hop_length, win_length)?;
+    let n_bins = tf.nrows();
+    let n_frames = tf.ncols().min(ta.ncols());
+
+    // Direct BPM-axis linear interpolation of |T_A| onto Fourier frequency bins k.
+    // Row k >= 2 corresponds to fractional lag win_length / k between l and l + 1;
+    // rows 0 and 1 lie outside the finite ACF lag range [1, win_length - 1] and stay 0.
+    let win_f = win_length as f64;
+    let mut taps: Vec<Option<(usize, f64)>> = Vec::with_capacity(n_bins);
+    for k in 0..n_bins {
+        if k < 2 {
+            taps.push(None);
+            continue;
+        }
+        let l = win_length / k;
+        if l >= 1 && l + 1 < win_length {
+            let inv_l = 1.0 / (l as f64);
+            let inv_lp1 = 1.0 / ((l + 1) as f64);
+            let w = ((inv_l - (k as f64) / win_f) / (inv_l - inv_lp1)).clamp(0.0, 1.0);
+            taps.push(Some((l, w)));
+        } else {
+            taps.push(None);
+        }
+    }
+
+    let mut hybrid = Array2::<Float>::zeros((n_bins, n_frames));
+    for (k, tap) in taps.iter().enumerate() {
+        let Some(&(l, w)) = tap.as_ref() else {
+            continue;
+        };
+        let one_minus_w = 1.0 - w;
+        for t in 0..n_frames {
+            let c = tf[(k, t)];
+            let f_mag = f64::from(c.re).hypot(f64::from(c.im));
+            let a_interp = one_minus_w * f64::from(ta[(l, t)]).abs()
+                + w * f64::from(ta[(l + 1, t)]).abs();
+            let prod = (f_mag * a_interp).max(0.0);
+            hybrid[(k, t)] = prod.sqrt() as Float;
+        }
+    }
+
+    Ok(hybrid)
 }
 
 /// Estimate tempo from onset envelope.
@@ -203,11 +327,29 @@ pub fn tempo(
 /// be the half beat as well as the beat. Row 0 is 1 in every frame that has any pulse.
 pub fn tempogram_ratio(
     tg: ArrayView2<Float>,
-    _sr: u32,
-    _hop_length: usize,
+    sr: u32,
+    hop_length: usize,
 ) -> Result<Array2<Float>> {
+    if sr == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "sr",
+            reason: "must be > 0".into(),
+        });
+    }
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
     let n_lags = tg.nrows();
     let n_frames = tg.ncols();
+    if n_lags < 2 || n_frames == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "tempogram",
+            reason: format!("must have at least 2 lags and 1 frame, got shape {:?}", tg.dim()),
+        });
+    }
 
     // Compute ratio at 1x, 2x, 3x tempo
     let mut ratios = Array2::<Float>::zeros((3, n_frames));
@@ -921,5 +1063,63 @@ mod tests {
         let mut unordered = beat_times.clone();
         unordered.swap(40, 41);
         assert_eq!(meter_from_beats(duple.view(), sr, &unordered), None);
+    }
+
+    #[test]
+    fn test_hybrid_tempogram_click_train_edges_and_validation() {
+        let sr = 22050_u32;
+        let hop = 512_usize;
+        let win = 384_usize;
+        // 120 BPM impulse train in onset-envelope frames (60 * 22050 / (512 * 120) = 21.533 frames).
+        let n_env = 1000_usize;
+        let period = 60.0 * sr as f64 / (hop as f64 * 120.0);
+        let mut oenv = Array1::<Float>::zeros(n_env);
+        let mut p = 0.0_f64;
+        while (p.round() as usize) < n_env {
+            oenv[p.round() as usize] = 1.0;
+            p += period;
+        }
+
+        let h = hybrid_tempogram(None, Some(oenv.view()), sr, hop, win).unwrap();
+        assert_eq!(h.shape(), &[win / 2 + 1, n_env - win + 1]);
+        // Rows 0 and 1 are always zero.
+        assert!(h.row(0).iter().all(|&v| v == 0.0));
+        assert!(h.row(1).iter().all(|&v| v == 0.0));
+        assert!(h.iter().all(|&v| v.is_finite() && v >= 0.0));
+
+        // Mean over time peaks near 120 BPM (nearest bin 121.12 BPM, within ±3.4 BPM).
+        let freqs = crate::core::convert::fourier_tempo_frequencies(sr as Float, win, hop);
+        let means: Vec<Float> = (0..h.nrows())
+            .map(|k| h.row(k).mean().unwrap_or(0.0))
+            .collect();
+        let best_k = means
+            .iter()
+            .enumerate()
+            .skip(2)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert!(
+            (freqs[best_k] - 120.0).abs() <= 3.4,
+            "best bin {} ({} BPM) not within ±3.4 of 120",
+            best_k,
+            freqs[best_k]
+        );
+
+        // Silence gives exact zeros; constant signal stays <= 0.01.
+        let silence = Array1::<Float>::zeros(win + 10);
+        let hs = hybrid_tempogram(None, Some(silence.view()), sr, hop, win).unwrap();
+        assert!(hs.iter().all(|&v| v == 0.0));
+        let dc = Array1::from_elem(win + 10, 10.0 as Float);
+        let hd = hybrid_tempogram(None, Some(dc.view()), sr, hop, win).unwrap();
+        assert!(hd.iter().all(|&v| v.is_finite() && (0.0..=0.01).contains(&v)));
+
+        // Short envelope returns InsufficientData; invalid args return InvalidParameter.
+        let short = Array1::<Float>::zeros(win - 1);
+        assert!(hybrid_tempogram(None, Some(short.view()), sr, hop, win).is_err());
+        assert!(hybrid_tempogram(None, None, sr, hop, win).is_err());
+        assert!(hybrid_tempogram(None, Some(oenv.view()), 0, hop, win).is_err());
+        assert!(hybrid_tempogram(None, Some(oenv.view()), sr, 0, win).is_err());
+        assert!(hybrid_tempogram(None, Some(oenv.view()), sr, hop, 0).is_err());
     }
 }

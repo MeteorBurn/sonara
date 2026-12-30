@@ -175,8 +175,13 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(feature::spectral::py_rms, m)?)?;
     m.add_function(wrap_pyfunction!(feature::utils::py_delta, m)?)?;
     m.add_function(wrap_pyfunction!(feature::utils::py_stack_memory, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::rhythm::py_tempogram, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::rhythm::py_fourier_tempogram, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::rhythm::py_hybrid_tempogram, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::rhythm::py_tempogram_ratio, m)?)?;
 
     // --- Util ---
+    m.add_function(wrap_pyfunction!(util::py_peak_pick, m)?)?;
     m.add_function(wrap_pyfunction!(util::py_shear, m)?)?;
     m.add_function(wrap_pyfunction!(util::py_fill_off_diagonal, m)?)?;
 
