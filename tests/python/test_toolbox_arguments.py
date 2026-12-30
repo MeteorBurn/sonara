@@ -42,6 +42,10 @@ WRONG = [
     "sonara.load(FLAC, offset=inf)",
     "sonara.load(FLAC, duration=-1.0)",
     "sonara.load(FLAC, duration=nan)",
+    # mel bands and weighting
+    "sonara.mel(norm='x')",
+    "sonara.perceptual_weighting(sonara.power_to_db(P), F[:500])",
+    "sonara.perceptual_weighting(sonara.power_to_db(P), sonara.fft_frequencies(n_fft=4096))",
     # harmony
     "sonara.hpcp(sonara.power_to_db(P), F)",
     "sonara.hpcp(with_one(nan), F)",
@@ -346,6 +350,7 @@ WRONG_WITHOUT_AN_END = [
 ]
 # These have an answer, and used not to give it.
 RIGHT = {
+    "sonara.mel(norm='none').max() > 0.9 > sonara.mel().max()": False,
     "np.isfinite(sonara.phase_vocoder(D, rate=1e30)).all()": False,
     "np.array_equal(sonara.hpcp(P[::2], F[::2]), sonara.hpcp(P[::2].copy(), F[::2].copy()))": False,
     "sonara.dissonance(P[::2], F[::2]) == sonara.dissonance(P[::2].copy(), F[::2].copy())": False,

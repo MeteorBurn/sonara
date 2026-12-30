@@ -73,6 +73,10 @@ toolbox functions.
 - Rust `onset_strength_multi` with an even `max_size` took the maximum over one
   band too many. `max_size` of 0 is now an error; it used to have no effect.
 - Rust `transition_cycle` with one state gives a row that sums to 1.
+- Two wrong arguments raise `ValueError` instead of giving wrong numbers:
+  `frequencies` in `perceptual_weighting` that do not match the rows, and an
+  unknown `norm` in Python `mel`, which takes `"slaney"` in any case, or
+  `"none"`.
 - Rust `viterbi` refuses a `log_init` of the wrong length instead of
   panicking.
 

@@ -591,21 +591,32 @@ pub fn db_to_amplitude(s_db: ArrayView2<Float>, ref_amplitude: Float) -> Spectro
 // Perceptual weighting
 // ============================================================
 
-/// Apply perceptual (A/B/C/D) weighting to a power spectrogram.
+/// Add a perceptual (A/B/C/D) weighting to a spectrogram in decibels.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `frequencies` does not hold one value per row of
+/// `s`, or `kind` is unknown.
 pub fn perceptual_weighting(
     s: ArrayView2<Float>,
     frequencies: ArrayView1<Float>,
     kind: &str,
 ) -> Result<Spectrogram> {
+    if frequencies.len() != s.nrows() {
+        return Err(SonaraError::InvalidParameter {
+            param: "frequencies",
+            reason: format!(
+                "must have one value per row of the spectrogram ({}), got {}",
+                s.nrows(),
+                frequencies.len()
+            ),
+        });
+    }
     let weights = crate::core::convert::frequency_weighting(frequencies, kind)?;
 
     let mut result = s.to_owned();
     for mut col in result.columns_mut() {
-        for (i, w) in weights.iter().enumerate() {
-            if i < col.len() {
-                col[i] += w;
-            }
-        }
+        col += &weights;
     }
 
     Ok(result)

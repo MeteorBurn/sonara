@@ -129,8 +129,17 @@ pub fn py_mel<'py>(
     fmax: f32,
     htk: bool,
     norm: &str,
-) -> Bound<'py, PyArray2<f32>> {
-    rs::mel(sr, n_fft, n_mels, fmin, fmax, htk, norm).into_pyarray(py)
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let norm = match norm.trim().to_ascii_lowercase().as_str() {
+        "slaney" => "slaney",
+        "none" | "" => "",
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "invalid norm {norm:?}; expected 'slaney' or 'none'"
+            )))
+        }
+    };
+    Ok(rs::mel(sr, n_fft, n_mels, fmin, fmax, htk, norm).into_pyarray(py))
 }
 
 #[pyfunction]
