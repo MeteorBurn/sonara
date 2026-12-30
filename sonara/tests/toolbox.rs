@@ -134,7 +134,7 @@ fn functions(path: &std::path::Path) -> Vec<Line> {
         "rhythm::tempogram" => rhythm::tempogram(None, Some(env.view()), 22050, 512, 384),
         "rhythm::fourier_tempogram" => rhythm::fourier_tempogram(None, Some(env.view()), 22050, 512, 384),
         "rhythm::tempogram_ratio" => rhythm::tempogram_ratio(rhythm::tempogram(None, Some(env.view()), 22050, 512, 384).unwrap().view(), 22050, 512),
-        "spectral::tonnetz" => spectral::tonnetz(Some(y), 22050.0, 2048, 512),
+        "spectral::tonnetz" => spectral::tonnetz(Some(y), None, 22050, 512),
         "spectral::spectral_bandwidth" => spectral::spectral_bandwidth(Some(y), None, 22050.0, 2048, 512, 2.0),
         "spectral::spectral_rolloff" => spectral::spectral_rolloff(Some(y), None, 22050.0, 2048, 512, 0.85),
         "spectral::spectral_flatness" => spectral::spectral_flatness(Some(y), None, 2048, 512, 1e-10, 2.0),

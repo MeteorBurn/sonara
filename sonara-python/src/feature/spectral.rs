@@ -1,11 +1,52 @@
 #![allow(non_snake_case)]
 
 use crate::array::{ArrayIn1, ArrayIn2};
+use crate::core::spectrum::parse_vqt_intervals;
 use numpy::{IntoPyArray, PyArray2};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::error::IntoPyResult;
 use sonara::feature::spectral as rs;
+
+/// Python `norm` argument for chromagrams (`None`, `1`, `2`, `float('inf')`, or string).
+#[derive(FromPyObject)]
+pub(crate) enum NormInput {
+    Bool(bool),
+    Str(String),
+    Float(f64),
+}
+
+fn parse_chroma_norm(norm: Option<NormInput>) -> PyResult<rs::ChromaNorm> {
+    match norm {
+        None => Ok(rs::ChromaNorm::None),
+        Some(NormInput::Bool(b)) => Err(PyValueError::new_err(format!(
+            "invalid norm {b:?}; expected None, 1, 2, float('inf'), or 'l1'/'l2'/'inf'/'none'"
+        ))),
+        Some(NormInput::Str(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "none" => Ok(rs::ChromaNorm::None),
+            "1" | "l1" => Ok(rs::ChromaNorm::L1),
+            "2" | "l2" => Ok(rs::ChromaNorm::L2),
+            "inf" | "linf" | "l_inf" | "max" => Ok(rs::ChromaNorm::LInf),
+            _ => Err(PyValueError::new_err(format!(
+                "invalid norm {s:?}; expected None, 1, 2, float('inf'), or 'l1'/'l2'/'inf'/'none'"
+            ))),
+        },
+        Some(NormInput::Float(v)) => {
+            if v.is_infinite() && v.is_sign_positive() {
+                Ok(rs::ChromaNorm::LInf)
+            } else if v == 1.0 {
+                Ok(rs::ChromaNorm::L1)
+            } else if v == 2.0 {
+                Ok(rs::ChromaNorm::L2)
+            } else {
+                Err(PyValueError::new_err(format!(
+                    "invalid norm {v}; expected None, 1, 2, float('inf'), or 'l1'/'l2'/'inf'/'none'"
+                )))
+            }
+        }
+    }
+}
 
 /// Mel-scaled spectrogram.
 ///
@@ -134,10 +175,171 @@ pub fn py_rms<'py>(
     Ok(result.into_pyarray(py))
 }
 
+/// Constant-Q chromagram from mono audio or a precomputed CQT magnitude matrix.
+///
+/// Releases the GIL while running. Do not modify `y` or `C` from another thread
+/// until the call returns.
+#[pyfunction]
+#[pyo3(name = "chroma_cqt", signature = (*, y=None, C=None, sr=22050, hop_length=512, fmin=None, n_chroma=12, n_octaves=7, bins_per_octave=36, tuning=0.0, threshold=0.0, norm=Some(NormInput::Float(f64::INFINITY))))]
+#[allow(clippy::too_many_arguments)]
+pub fn py_chroma_cqt<'py>(
+    py: Python<'py>,
+    y: Option<ArrayIn1<'py, f32>>,
+    C: Option<ArrayIn2<'py, f32>>,
+    sr: u32,
+    hop_length: usize,
+    fmin: Option<f32>,
+    n_chroma: usize,
+    n_octaves: usize,
+    bins_per_octave: usize,
+    tuning: f32,
+    threshold: f32,
+    norm: Option<NormInput>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let norm = parse_chroma_norm(norm)?;
+    let y_view = y.as_ref().map(|a| a.as_array());
+    let c_view = C.as_ref().map(|a| a.as_array());
+    let result = py
+        .detach(|| {
+            rs::chroma_cqt(
+                y_view,
+                c_view,
+                sr,
+                hop_length,
+                fmin,
+                n_chroma,
+                n_octaves,
+                bins_per_octave,
+                tuning,
+                threshold,
+                norm,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
+}
+
+/// CENS (Chroma Energy Normalized Statistics) chromagram.
+///
+/// Releases the GIL while running. Do not modify `y` or `C` from another thread
+/// until the call returns.
+#[pyfunction]
+#[pyo3(name = "chroma_cens", signature = (*, y=None, C=None, sr=22050, hop_length=512, fmin=None, n_chroma=12, n_octaves=7, bins_per_octave=36, tuning=0.0, win_len_smooth=Some(41), norm=Some(NormInput::Float(2.0))))]
+#[allow(clippy::too_many_arguments)]
+pub fn py_chroma_cens<'py>(
+    py: Python<'py>,
+    y: Option<ArrayIn1<'py, f32>>,
+    C: Option<ArrayIn2<'py, f32>>,
+    sr: u32,
+    hop_length: usize,
+    fmin: Option<f32>,
+    n_chroma: usize,
+    n_octaves: usize,
+    bins_per_octave: usize,
+    tuning: f32,
+    win_len_smooth: Option<usize>,
+    norm: Option<NormInput>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let norm = parse_chroma_norm(norm)?;
+    let y_view = y.as_ref().map(|a| a.as_array());
+    let c_view = C.as_ref().map(|a| a.as_array());
+    let result = py
+        .detach(|| {
+            rs::chroma_cens(
+                y_view,
+                c_view,
+                sr,
+                hop_length,
+                fmin,
+                n_chroma,
+                n_octaves,
+                bins_per_octave,
+                tuning,
+                win_len_smooth,
+                norm,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
+}
+
+/// Variable-Q chromagram supporting non-equal-temperament intervals.
+///
+/// Releases the GIL while running. Do not modify `y` or `V` from another thread
+/// until the call returns.
+#[pyfunction]
+#[pyo3(name = "chroma_vqt", signature = (*, y=None, V=None, sr=22050, hop_length=512, fmin=None, intervals, n_octaves=7, bins_per_octave=None, gamma=0.0, tuning=0.0, threshold=0.0, norm=Some(NormInput::Float(f64::INFINITY))))]
+#[allow(clippy::too_many_arguments)]
+pub fn py_chroma_vqt<'py>(
+    py: Python<'py>,
+    y: Option<ArrayIn1<'py, f32>>,
+    V: Option<ArrayIn2<'py, f32>>,
+    sr: u32,
+    hop_length: usize,
+    fmin: Option<f32>,
+    intervals: &Bound<'py, PyAny>,
+    n_octaves: usize,
+    bins_per_octave: Option<usize>,
+    gamma: f32,
+    tuning: f32,
+    threshold: f32,
+    norm: Option<NormInput>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let parsed_intervals = parse_vqt_intervals(intervals)?;
+    let bpo = bins_per_octave.unwrap_or_else(|| parsed_intervals.default_bins_per_octave());
+    let norm = parse_chroma_norm(norm)?;
+    let y_view = y.as_ref().map(|a| a.as_array());
+    let v_view = V.as_ref().map(|a| a.as_array());
+    let result = py
+        .detach(|| {
+            rs::chroma_vqt(
+                y_view,
+                v_view,
+                sr,
+                hop_length,
+                fmin,
+                n_octaves,
+                bpo,
+                gamma,
+                tuning,
+                parsed_intervals.as_ref(),
+                threshold,
+                norm,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
+}
+
+/// Tonnetz (6-dimensional tonal centroid features).
+///
+/// Releases the GIL while running. Do not modify `y` or `chroma` from another
+/// thread until the call returns.
+#[pyfunction]
+#[pyo3(name = "tonnetz", signature = (*, y=None, chroma=None, sr=22050, hop_length=512))]
+pub fn py_tonnetz<'py>(
+    py: Python<'py>,
+    y: Option<ArrayIn1<'py, f32>>,
+    chroma: Option<ArrayIn2<'py, f32>>,
+    sr: u32,
+    hop_length: usize,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let y_view = y.as_ref().map(|a| a.as_array());
+    let chroma_view = chroma.as_ref().map(|a| a.as_array());
+    let result = py
+        .detach(|| rs::tonnetz(y_view, chroma_view, sr, hop_length))
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_melspectrogram, m)?)?;
     m.add_function(wrap_pyfunction!(py_mfcc, m)?)?;
     m.add_function(wrap_pyfunction!(py_chroma_stft, m)?)?;
+    m.add_function(wrap_pyfunction!(py_chroma_cqt, m)?)?;
+    m.add_function(wrap_pyfunction!(py_chroma_cens, m)?)?;
+    m.add_function(wrap_pyfunction!(py_chroma_vqt, m)?)?;
+    m.add_function(wrap_pyfunction!(py_tonnetz, m)?)?;
     m.add_function(wrap_pyfunction!(py_spectral_centroid, m)?)?;
     m.add_function(wrap_pyfunction!(py_rms, m)?)?;
     Ok(())

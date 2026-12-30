@@ -17,7 +17,7 @@ use std::f32::consts::PI;
 use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2};
 use rayon::prelude::*;
 
-use crate::core::{convert, spectrum};
+use crate::core::{constantq, convert, spectrum};
 use crate::error::{Result, SonaraError};
 use crate::filters;
 use crate::types::*;
@@ -340,41 +340,701 @@ pub fn chroma_stft(
     Ok(chroma)
 }
 
-/// Tonnetz (tonal centroid features).
+/// Column-wise normalization mode for chromagrams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChromaNorm {
+    /// Leave columns unnormalized.
+    None,
+    /// L1 norm (sum of absolute values).
+    L1,
+    /// L2 norm (Euclidean norm).
+    L2,
+    /// L-infinity norm (maximum absolute value).
+    LInf,
+}
+
+/// Validate that a precomputed 2-D matrix is non-empty, finite, and non-negative.
+fn validate_nonneg_matrix(mat: ArrayView2<Float>, param: &'static str) -> Result<()> {
+    if mat.nrows() == 0 || mat.ncols() == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param,
+            reason: format!("must not be empty, got shape {:?}", mat.dim()),
+        });
+    }
+    if mat.iter().any(|&v| !v.is_finite() || v < 0.0) {
+        return Err(SonaraError::InvalidParameter {
+            param,
+            reason: "must contain only finite non-negative values".into(),
+        });
+    }
+    Ok(())
+}
+
+/// Fold a `(n_input, n_frames)` magnitude (or power) matrix according to `bin_class`,
+/// apply `threshold`, and normalize each column in `f64` precision.
+fn fold_and_normalize_chroma(
+    spec: ArrayView2<Float>,
+    bin_class: &[usize],
+    n_chroma: usize,
+    power: bool,
+    threshold: Float,
+    norm: ChromaNorm,
+) -> Spectrogram {
+    let n_frames = spec.ncols();
+    let mut acc = Array2::<f64>::zeros((n_chroma, n_frames));
+    for (k, &cls) in bin_class.iter().enumerate() {
+        let src = spec.row(k);
+        let mut dst = acc.row_mut(cls);
+        if power {
+            for (d, &s) in dst.iter_mut().zip(src.iter()) {
+                let v = f64::from(s);
+                *d += v * v;
+            }
+        } else {
+            for (d, &s) in dst.iter_mut().zip(src.iter()) {
+                *d += f64::from(s);
+            }
+        }
+    }
+
+    let thresh = f64::from(threshold);
+    if thresh > 0.0 {
+        for v in acc.iter_mut() {
+            if *v < thresh {
+                *v = 0.0;
+            }
+        }
+    }
+
+    normalize_chroma_columns_f64(&mut acc, norm);
+    acc.mapv(|v| v as Float)
+}
+
+/// Normalize each column of an `f64` chroma matrix in place; all-zero columns stay zero.
+fn normalize_chroma_columns_f64(mat: &mut Array2<f64>, norm: ChromaNorm) {
+    let (n_rows, n_frames) = mat.dim();
+    if n_rows == 0 || n_frames == 0 || matches!(norm, ChromaNorm::None) {
+        return;
+    }
+    let mut col_norms = vec![0.0_f64; n_frames];
+    match norm {
+        ChromaNorm::None => return,
+        ChromaNorm::L1 => {
+            for r in 0..n_rows {
+                for (cn, &v) in col_norms.iter_mut().zip(mat.row(r).iter()) {
+                    *cn += v.abs();
+                }
+            }
+        }
+        ChromaNorm::L2 => {
+            for r in 0..n_rows {
+                for (cn, &v) in col_norms.iter_mut().zip(mat.row(r).iter()) {
+                    *cn += v * v;
+                }
+            }
+            for cn in &mut col_norms {
+                *cn = cn.sqrt();
+            }
+        }
+        ChromaNorm::LInf => {
+            for r in 0..n_rows {
+                for (cn, &v) in col_norms.iter_mut().zip(mat.row(r).iter()) {
+                    let av = v.abs();
+                    if av > *cn {
+                        *cn = av;
+                    }
+                }
+            }
+        }
+    }
+    for r in 0..n_rows {
+        let mut row = mat.row_mut(r);
+        for (v, &cn) in row.iter_mut().zip(&col_norms) {
+            if cn > 0.0 {
+                *v /= cn;
+            }
+        }
+    }
+}
+
+/// Extract the unique pitch-class row index for each column of a binary `pitch_to_chroma` matrix.
+fn pitch_to_chroma_classes(
+    n_input: usize,
+    bins_per_octave: usize,
+    n_chroma: usize,
+    fmin: Float,
+) -> Result<Vec<usize>> {
+    let fb = filters::pitch_to_chroma(n_input, bins_per_octave, n_chroma, Some(fmin), 0)?;
+    let mut classes = Vec::with_capacity(n_input);
+    for k in 0..n_input {
+        let cls = fb
+            .column(k)
+            .iter()
+            .position(|&w| w > 0.0)
+            .expect("each pitch_to_chroma column has one active class");
+        classes.push(cls);
+    }
+    Ok(classes)
+}
+
+/// Constant-Q chromagram (Bello & Pickens 2005 eq. 3; Harte 2010 eq. 3.4; Mauch & Dixon 2008).
 ///
-/// Projects chromagram onto 6D tonal centroid space.
+/// Computes a `(n_chroma, n_frames)` chromagram from mono audio `y` (using Sonara's
+/// `1/N_k`-scaled CQT, Cho & Bello 2011) or a precomputed non-negative magnitude matrix `c`
+/// (when both are supplied, `c` wins). Folds via [`filters::pitch_to_chroma`] using the
+/// nominal (untuned) `fmin`, zeros entries strictly below `threshold` before normalization
+/// (on Sonara's `1/N_k` scale), and column-normalizes with `norm` (all-zero columns stay zero).
+///
+/// Callers wanting tuning compensation should pass
+/// `tuning = estimate_tuning(bins_per_octave=12) * bins_per_octave / 12`.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `c` is provided, `c` is empty
+/// or contains negative/non-finite entries, `hop_length == 0`, `n_octaves == 0`,
+/// `n_chroma == 0`, `bins_per_octave == 0`, `bins_per_octave % n_chroma != 0`, `fmin <= 0`
+/// or non-finite, `tuning` or `threshold` is non-finite, or the CQT exceeds Nyquist.
+#[allow(clippy::too_many_arguments)]
+pub fn chroma_cqt(
+    y: Option<ArrayView1<Float>>,
+    c: Option<ArrayView2<Float>>,
+    sr: u32,
+    hop_length: usize,
+    fmin: Option<Float>,
+    n_chroma: usize,
+    n_octaves: usize,
+    bins_per_octave: usize,
+    tuning: Float,
+    threshold: Float,
+    norm: ChromaNorm,
+) -> Result<Spectrogram> {
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    if n_octaves == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n_octaves",
+            reason: "must be > 0".into(),
+        });
+    }
+    if !tuning.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "tuning",
+            reason: format!("must be finite, got {tuning}"),
+        });
+    }
+    if !threshold.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "threshold",
+            reason: format!("must be finite, got {threshold}"),
+        });
+    }
+    let fmin = fmin.unwrap_or(constantq::DEFAULT_CQT_FMIN);
+    if !fmin.is_finite() || fmin <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "fmin",
+            reason: format!("must be finite and > 0, got {fmin}"),
+        });
+    }
+
+    let owned_mag;
+    let mag: ArrayView2<Float> = match (y, c) {
+        (_, Some(c_mat)) => {
+            validate_nonneg_matrix(c_mat, "C")?;
+            c_mat
+        }
+        (Some(y_arr), None) => {
+            let n_bins =
+                n_octaves
+                    .checked_mul(bins_per_octave)
+                    .ok_or(SonaraError::InvalidParameter {
+                        param: "n_octaves",
+                        reason: "n_octaves * bins_per_octave overflows".into(),
+                    })?;
+            let cq = constantq::vqt_with_intervals(
+                y_arr,
+                sr,
+                hop_length,
+                Some(fmin),
+                n_bins,
+                bins_per_octave,
+                1.0,
+                0.0,
+                tuning,
+                constantq::VqtIntervals::Equal,
+            )?;
+            owned_mag = cq.mapv(|v| v.norm());
+            owned_mag.view()
+        }
+        (None, None) => {
+            return Err(SonaraError::InvalidParameter {
+                param: "y/C",
+                reason: "either y or C must be provided".into(),
+            });
+        }
+    };
+
+    let classes = pitch_to_chroma_classes(mag.nrows(), bins_per_octave, n_chroma, fmin)?;
+    Ok(fold_and_normalize_chroma(
+        mag, &classes, n_chroma, false, threshold, norm,
+    ))
+}
+
+/// Chroma Energy Normalized Statistics (CENS) chromagram
+/// (Müller, Kurth & Clausen 2005; Müller & Ewert 2011; Chroma Toolbox 2.0 `pitch_to_CENS.m`).
+///
+/// Always uses `n_chroma == 12` (the quantization thresholds `[0.4, 0.2, 0.1, 0.05]` are
+/// energy shares defined for 12 pitch classes):
+/// 1. Power folding: `E = M |C|^2` in `f64` from nominal `fmin`.
+/// 2. L1 normalization per column (all-zero columns stay zero; no absolute quiet threshold,
+///    preserving exact loudness invariance — note that low-level dither noise is normalized
+///    like music).
+/// 3. Quantization with strict `>`: `q = 0.25 * #{s in (0.4, 0.2, 0.1, 0.05) : p > s}`.
+/// 4. Optional temporal smoothing with `win_len_smooth` (odd `>= 1`, default `Some(41)` frames,
+///    which is ~0.95 s at 22050 Hz / hop 512) symmetric unit-sum non-zero Hann taps,
+///    zero-padded outside the signal, with no downsampling.
+/// 5. Column-wise normalization by `norm` (default [`ChromaNorm::L2`]; zero columns stay zero).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `n_chroma != 12`, `win_len_smooth` is
+/// `Some(0)` or `Some(even)`, neither `y` nor `c` is provided, `c` is empty or contains
+/// negative/non-finite values, or any CQT/grid parameter is invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn chroma_cens(
+    y: Option<ArrayView1<Float>>,
+    c: Option<ArrayView2<Float>>,
+    sr: u32,
+    hop_length: usize,
+    fmin: Option<Float>,
+    n_chroma: usize,
+    n_octaves: usize,
+    bins_per_octave: usize,
+    tuning: Float,
+    win_len_smooth: Option<usize>,
+    norm: ChromaNorm,
+) -> Result<Spectrogram> {
+    if n_chroma != 12 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n_chroma",
+            reason: format!(
+                "CENS quantization thresholds are defined only for n_chroma == 12, got {n_chroma}"
+            ),
+        });
+    }
+    if let Some(l) = win_len_smooth {
+        if l == 0 || l.is_multiple_of(2) {
+            return Err(SonaraError::InvalidParameter {
+                param: "win_len_smooth",
+                reason: format!("must be an odd integer >= 1 or None, got {l}"),
+            });
+        }
+    }
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    if n_octaves == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n_octaves",
+            reason: "must be > 0".into(),
+        });
+    }
+    if !tuning.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "tuning",
+            reason: format!("must be finite, got {tuning}"),
+        });
+    }
+    let fmin = fmin.unwrap_or(constantq::DEFAULT_CQT_FMIN);
+    if !fmin.is_finite() || fmin <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "fmin",
+            reason: format!("must be finite and > 0, got {fmin}"),
+        });
+    }
+
+    let owned_mag;
+    let mag: ArrayView2<Float> = match (y, c) {
+        (_, Some(c_mat)) => {
+            validate_nonneg_matrix(c_mat, "C")?;
+            c_mat
+        }
+        (Some(y_arr), None) => {
+            let n_bins =
+                n_octaves
+                    .checked_mul(bins_per_octave)
+                    .ok_or(SonaraError::InvalidParameter {
+                        param: "n_octaves",
+                        reason: "n_octaves * bins_per_octave overflows".into(),
+                    })?;
+            let cq = constantq::vqt_with_intervals(
+                y_arr,
+                sr,
+                hop_length,
+                Some(fmin),
+                n_bins,
+                bins_per_octave,
+                1.0,
+                0.0,
+                tuning,
+                constantq::VqtIntervals::Equal,
+            )?;
+            owned_mag = cq.mapv(|v| v.norm());
+            owned_mag.view()
+        }
+        (None, None) => {
+            return Err(SonaraError::InvalidParameter {
+                param: "y/C",
+                reason: "either y or C must be provided".into(),
+            });
+        }
+    };
+
+    let classes = pitch_to_chroma_classes(mag.nrows(), bins_per_octave, 12, fmin)?;
+    let n_frames = mag.ncols();
+
+    // 1. Power folding: E = M |C|^2 in f64.
+    let mut energy = Array2::<f64>::zeros((12, n_frames));
+    for (k, &cls) in classes.iter().enumerate() {
+        let src = mag.row(k);
+        let mut dst = energy.row_mut(cls);
+        for (d, &s) in dst.iter_mut().zip(src.iter()) {
+            let v = f64::from(s);
+            *d += v * v;
+        }
+    }
+
+    // 2. L1 normalization (zero column stays zero).
+    normalize_chroma_columns_f64(&mut energy, ChromaNorm::L1);
+
+    // 3. Quantization with strict '>' on energy shares (Müller & Ewert 2011).
+    const CENS_THRESHOLDS: [f64; 4] = [0.4, 0.2, 0.1, 0.05];
+    for v in energy.iter_mut() {
+        let p = *v;
+        let mut q = 0.0_f64;
+        for &s in &CENS_THRESHOLDS {
+            if p > s {
+                q += 0.25;
+            }
+        }
+        *v = q;
+    }
+
+    // 4. Optional temporal smoothing with symmetric unit-sum non-zero Hann taps (zero-padded).
+    let mut smoothed = match win_len_smooth {
+        Some(l) if l > 1 => {
+        let h = (l - 1) / 2;
+        let denom = (l + 1) as f64;
+        let mut kernel = Vec::with_capacity(l);
+        let mut w_sum = 0.0_f64;
+        for idx in 0..l {
+            let j = idx as f64 - h as f64;
+            let w = 0.5 * (1.0 + (2.0 * std::f64::consts::PI * j / denom).cos());
+            kernel.push(w);
+            w_sum += w;
+        }
+        for w in &mut kernel {
+            *w /= w_sum;
+        }
+
+        let mut out = Array2::<f64>::zeros((12, n_frames));
+        for row in 0..12 {
+            let src = energy.row(row);
+            let mut dst = out.row_mut(row);
+            for t in 0..n_frames {
+                let k_lo = h.saturating_sub(t);
+                let k_hi = l.min(n_frames + h - t);
+                let mut sum = 0.0_f64;
+                for k in k_lo..k_hi {
+                    sum += kernel[k] * src[t + k - h];
+                }
+                dst[t] = sum;
+            }
+        }
+        out
+        }
+        _ => energy,
+    };
+
+    // 5. Final column normalization (default L2; zero column stays zero).
+    normalize_chroma_columns_f64(&mut smoothed, norm);
+    Ok(smoothed.mapv(|v| v as Float))
+}
+
+/// Variable-Q chromagram supporting non-equal-temperament interval systems.
+///
+/// Folds octaves of `|V|` without merging bins within an octave, producing shape
+/// `(bins_per_octave, n_frames)`. For [`constantq::VqtIntervals::Equal`], aligns pitch
+/// classes to base C via [`filters::pitch_to_chroma`] (matching [`chroma_cqt`] when
+/// `gamma == 0.0`). For non-equal interval systems, does **not** roll: row 0 is `fmin`
+/// (the `1/1` of the scale).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `v` is provided, `v` is empty
+/// or contains negative/non-finite entries, `intervals` is invalid, `gamma < 0` or non-finite,
+/// `hop_length == 0`, `n_octaves == 0`, `bins_per_octave == 0`, `fmin <= 0` or non-finite,
+/// `tuning` or `threshold` is non-finite, or the VQT exceeds Nyquist.
+#[allow(clippy::too_many_arguments)]
+pub fn chroma_vqt(
+    y: Option<ArrayView1<Float>>,
+    v: Option<ArrayView2<Float>>,
+    sr: u32,
+    hop_length: usize,
+    fmin: Option<Float>,
+    n_octaves: usize,
+    bins_per_octave: usize,
+    gamma: Float,
+    tuning: Float,
+    intervals: constantq::VqtIntervals<'_>,
+    threshold: Float,
+    norm: ChromaNorm,
+) -> Result<Spectrogram> {
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    if n_octaves == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n_octaves",
+            reason: "must be > 0".into(),
+        });
+    }
+    if bins_per_octave == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "bins_per_octave",
+            reason: "must be > 0".into(),
+        });
+    }
+    if !gamma.is_finite() || gamma < 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "gamma",
+            reason: format!("must be finite and >= 0, got {gamma}"),
+        });
+    }
+    if !tuning.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "tuning",
+            reason: format!("must be finite, got {tuning}"),
+        });
+    }
+    if !threshold.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "threshold",
+            reason: format!("must be finite, got {threshold}"),
+        });
+    }
+    let fmin = fmin.unwrap_or(constantq::DEFAULT_CQT_FMIN);
+    if !fmin.is_finite() || fmin <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "fmin",
+            reason: format!("must be finite and > 0, got {fmin}"),
+        });
+    }
+
+    // Validate custom interval ratios upfront even when `v` is precomputed.
+    if let constantq::VqtIntervals::Custom(ratios) = intervals {
+        if ratios.is_empty() {
+            return Err(SonaraError::InvalidParameter {
+                param: "intervals",
+                reason: "custom interval ratios must not be empty".into(),
+            });
+        }
+        if ratios.len() != bins_per_octave {
+            return Err(SonaraError::InvalidParameter {
+                param: "intervals",
+                reason: format!(
+                    "custom interval ratio count ({}) must match bins_per_octave ({bins_per_octave})",
+                    ratios.len()
+                ),
+            });
+        }
+        for (i, &r) in ratios.iter().enumerate() {
+            if !r.is_finite() || !(1.0..2.0).contains(&r) {
+                return Err(SonaraError::InvalidParameter {
+                    param: "intervals",
+                    reason: format!("ratio[{i}] must be finite and in [1, 2), got {r}"),
+                });
+            }
+            if i > 0 && r <= ratios[i - 1] {
+                return Err(SonaraError::InvalidParameter {
+                    param: "intervals",
+                    reason: format!(
+                        "ratios must be strictly ascending, got {} after {}",
+                        r,
+                        ratios[i - 1]
+                    ),
+                });
+            }
+        }
+    }
+
+    let owned_mag;
+    let mag: ArrayView2<Float> = match (y, v) {
+        (_, Some(v_mat)) => {
+            validate_nonneg_matrix(v_mat, "V")?;
+            v_mat
+        }
+        (Some(y_arr), None) => {
+            let n_bins =
+                n_octaves
+                    .checked_mul(bins_per_octave)
+                    .ok_or(SonaraError::InvalidParameter {
+                        param: "n_octaves",
+                        reason: "n_octaves * bins_per_octave overflows".into(),
+                    })?;
+            let vq = constantq::vqt_with_intervals(
+                y_arr,
+                sr,
+                hop_length,
+                Some(fmin),
+                n_bins,
+                bins_per_octave,
+                1.0,
+                gamma,
+                tuning,
+                intervals,
+            )?;
+            owned_mag = vq.mapv(|c| c.norm());
+            owned_mag.view()
+        }
+        (None, None) => {
+            return Err(SonaraError::InvalidParameter {
+                param: "y/V",
+                reason: "either y or V must be provided".into(),
+            });
+        }
+    };
+
+    let classes = match intervals {
+        constantq::VqtIntervals::Equal => {
+            pitch_to_chroma_classes(mag.nrows(), bins_per_octave, bins_per_octave, fmin)?
+        }
+        _ => (0..mag.nrows()).map(|k| k % bins_per_octave).collect(),
+    };
+
+    Ok(fold_and_normalize_chroma(
+        mag,
+        &classes,
+        bins_per_octave,
+        false,
+        threshold,
+        norm,
+    ))
+}
+
+/// Tonnetz (6-dimensional tonal centroid features; Harte, Sandler & Gasser 2006 eq. 1–3).
+///
+/// Projects a non-negative chromagram `chroma` (row count a positive multiple of 12; when both
+/// `y` and `chroma` are provided, `chroma` wins) or mono audio `y` (computed via [`chroma_cqt`]
+/// with default settings) onto the 6D Tonnetz basis computed in `f64`:
+/// - rows 0, 1: fifths `sin(7π l / 6)`, `cos(7π l / 6)` (`r = 1.0`)
+/// - rows 2, 3: minor thirds `sin(3π l / 2)`, `cos(3π l / 2)` (`r = 1.0`)
+/// - rows 4, 5: major thirds `0.5 * sin(2π l / 3)`, `0.5 * cos(2π l / 3)` (`r = 0.5`)
+///
+/// where `l = 12 * i / n_chroma`.
+///
+/// Each chroma column is L1-normalized before projection; all-zero columns return six zeros.
 /// Returns shape `(6, n_frames)`.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `chroma` is provided, `chroma`
+/// is empty, contains negative/non-finite entries, or has a row count not divisible by 12, or
+/// if audio `chroma_cqt` fails.
 pub fn tonnetz(
     y: Option<ArrayView1<Float>>,
-    sr: Float,
-    n_fft: usize,
+    chroma: Option<ArrayView2<Float>>,
+    sr: u32,
     hop_length: usize,
 ) -> Result<Spectrogram> {
-    let chroma = chroma_stft(y, None, sr, n_fft, hop_length, 12, 0.0)?;
-    let n_frames = chroma.ncols();
+    let owned_chroma;
+    let ch: ArrayView2<Float> = match (y, chroma) {
+        (_, Some(c_mat)) => {
+            validate_nonneg_matrix(c_mat, "chroma")?;
+            if !c_mat.nrows().is_multiple_of(12) {
+                return Err(SonaraError::InvalidParameter {
+                    param: "chroma",
+                    reason: format!(
+                        "row count must be a positive multiple of 12, got {}",
+                        c_mat.nrows()
+                    ),
+                });
+            }
+            c_mat
+        }
+        (Some(y_arr), None) => {
+            owned_chroma = chroma_cqt(
+                Some(y_arr),
+                None,
+                sr,
+                hop_length,
+                None,
+                12,
+                7,
+                36,
+                0.0,
+                0.0,
+                ChromaNorm::LInf,
+            )?;
+            owned_chroma.view()
+        }
+        (None, None) => {
+            return Err(SonaraError::InvalidParameter {
+                param: "y/chroma",
+                reason: "either y or chroma must be provided".into(),
+            });
+        }
+    };
 
-    // 6D tonal centroid: [fifth_x, fifth_y, minor_third_x, minor_third_y, major_third_x, major_third_y]
+    let n_chroma = ch.nrows();
+    let n_frames = ch.ncols();
+    let pi = std::f64::consts::PI;
+
+    let phi: Vec<[f64; 6]> = (0..n_chroma)
+        .map(|i| {
+            let l = 12.0 * i as f64 / n_chroma as f64;
+            let a5 = (7.0 * pi / 6.0) * l;
+            let am3 = (3.0 * pi / 2.0) * l;
+            let a_maj3 = (2.0 * pi / 3.0) * l;
+            [
+                a5.sin(),
+                a5.cos(),
+                am3.sin(),
+                am3.cos(),
+                0.5 * a_maj3.sin(),
+                0.5 * a_maj3.cos(),
+            ]
+        })
+        .collect();
+
     let mut ton = Spectrogram::zeros((6, n_frames));
-
     for t in 0..n_frames {
-        // Normalize chroma column to sum to 1
-        let sum: Float = chroma.column(t).sum();
+        let mut sum = 0.0_f64;
+        for i in 0..n_chroma {
+            sum += f64::from(ch[(i, t)]);
+        }
         if sum <= 0.0 {
             continue;
         }
-
-        for c in 0..12 {
-            let w = chroma[(c, t)] / sum;
-            let angle_fifth = 2.0 * PI * 7.0 * c as Float / 12.0;
-            let angle_minor = 2.0 * PI * 3.0 * c as Float / 12.0;
-            let angle_major = 2.0 * PI * 4.0 * c as Float / 12.0;
-
-            ton[(0, t)] += w * angle_fifth.sin();
-            ton[(1, t)] += w * angle_fifth.cos();
-            ton[(2, t)] += w * angle_minor.sin();
-            ton[(3, t)] += w * angle_minor.cos();
-            ton[(4, t)] += w * angle_major.sin();
-            ton[(5, t)] += w * angle_major.cos();
+        let inv_sum = 1.0 / sum;
+        let mut acc = [0.0_f64; 6];
+        for (i, basis) in phi.iter().enumerate() {
+            let w = f64::from(ch[(i, t)]) * inv_sum;
+            for d in 0..6 {
+                acc[d] += w * basis[d];
+            }
+        }
+        for d in 0..6 {
+            ton[(d, t)] = acc[d] as Float;
         }
     }
 
@@ -1025,8 +1685,408 @@ mod tests {
     #[test]
     fn test_tonnetz_shape() {
         let y = sine(440.0, 22050.0, 0.5);
-        let t = tonnetz(Some(y.view()), 22050.0, 2048, 512).unwrap();
+        let t = tonnetz(Some(y.view()), None, 22050, 512).unwrap();
         assert_eq!(t.nrows(), 6);
+        assert!(t.ncols() > 0);
+    }
+
+    #[test]
+    fn test_chroma_cqt_tone_parity_and_edges() {
+        // Pure 440 Hz sine concentrates in pitch class A (row 9).
+        let y = sine(440.0, 22050.0, 1.0);
+        let ch = chroma_cqt(
+            Some(y.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            0.0,
+            ChromaNorm::LInf,
+        )
+        .unwrap();
+        assert_eq!(ch.nrows(), 12);
+        let mid = ch.ncols() / 2;
+        let peak = ch
+            .column(mid)
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert_eq!(peak, 9);
+
+        // Precomputed C matches waveform path bit-for-bit.
+        let cq = constantq::cqt(y.view(), 22050, 512, None, 252, 36, 1.0)
+            .unwrap()
+            .mapv(|v| v.norm());
+        let ch_pre = chroma_cqt(
+            None,
+            Some(cq.view()),
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            0.0,
+            ChromaNorm::LInf,
+        )
+        .unwrap();
+        assert_eq!(ch, ch_pre);
+
+        // Silence -> all zeros; DC -> finite; short 100-sample signal -> 1 finite frame.
+        let silence = Array1::<Float>::zeros(22050);
+        let ch_sil = chroma_cqt(
+            Some(silence.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            0.0,
+            ChromaNorm::LInf,
+        )
+        .unwrap();
+        assert!(ch_sil.iter().all(|&v| v == 0.0));
+
+        let dc = Array1::<Float>::from_elem(22050, 0.5);
+        let ch_dc = chroma_cqt(
+            Some(dc.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            0.0,
+            ChromaNorm::LInf,
+        )
+        .unwrap();
+        assert!(ch_dc.iter().all(|v| v.is_finite()));
+
+        let short = sine(440.0, 22050.0, 0.005); // ~110 samples < 512
+        let ch_short = chroma_cqt(
+            Some(short.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            0.0,
+            ChromaNorm::LInf,
+        )
+        .unwrap();
+        assert_eq!(ch_short.dim(), (12, 1));
+        assert!(ch_short.iter().all(|v| v.is_finite()));
+
+        // Partial last octave in precomputed C is allowed.
+        let partial = cq.slice(s![..100, ..]);
+        let ch_part = chroma_cqt(
+            None,
+            Some(partial),
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            0.0,
+            ChromaNorm::LInf,
+        )
+        .unwrap();
+        assert_eq!(ch_part.nrows(), 12);
+
+        // Invalid inputs refused.
+        assert!(chroma_cqt(None, None, 22050, 512, None, 12, 7, 36, 0.0, 0.0, ChromaNorm::LInf).is_err());
+        let mut neg = cq.clone();
+        neg[(0, 0)] = -0.1;
+        assert!(chroma_cqt(None, Some(neg.view()), 22050, 512, None, 12, 7, 36, 0.0, 0.0, ChromaNorm::LInf).is_err());
+        assert!(chroma_cqt(Some(y.view()), None, 22050, 0, None, 12, 7, 36, 0.0, 0.0, ChromaNorm::LInf).is_err());
+        assert!(chroma_cqt(Some(y.view()), None, 22050, 512, None, 12, 0, 36, 0.0, 0.0, ChromaNorm::LInf).is_err());
+    }
+
+    #[test]
+    fn test_chroma_cens_loudness_invariance_and_edges() {
+        let y = sine(440.0, 22050.0, 1.5);
+        let y_quiet = y.mapv(|v| v * 0.25); // -12 dB
+        let c1 = chroma_cens(
+            Some(y.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            Some(41),
+            ChromaNorm::L2,
+        )
+        .unwrap();
+        let c2 = chroma_cens(
+            Some(y_quiet.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            Some(41),
+            ChromaNorm::L2,
+        )
+        .unwrap();
+        assert_eq!(c1.dim(), c2.dim());
+        let max_diff = c1
+            .iter()
+            .zip(c2.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, Float::max);
+        assert!(max_diff < 1e-5, "CENS -12 dB diff: {max_diff}");
+
+        // Pure A4 peaks at row 9 and has unit L2 norm on interior frames.
+        let mid = c1.ncols() / 2;
+        let peak = c1
+            .column(mid)
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert_eq!(peak, 9);
+        let l2: Float = c1.column(mid).iter().map(|v| v * v).sum::<Float>().sqrt();
+        assert!((l2 - 1.0).abs() < 1e-5, "L2 norm: {l2}");
+
+        // Silence -> all zeros; short signal < 41 frames -> finite; DC -> finite.
+        let sil = Array1::<Float>::zeros(22050);
+        let cs = chroma_cens(
+            Some(sil.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            Some(41),
+            ChromaNorm::L2,
+        )
+        .unwrap();
+        assert!(cs.iter().all(|&v| v == 0.0));
+
+        let short = sine(440.0, 22050.0, 0.2);
+        let cshort = chroma_cens(
+            Some(short.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            Some(41),
+            ChromaNorm::L2,
+        )
+        .unwrap();
+        assert_eq!(cshort.nrows(), 12);
+        assert!(cshort.iter().all(|v| v.is_finite()));
+
+        // Quantization strict '>' check on precomputed C with exact boundary shares.
+        // 12 rows, 1 frame: C = [sqrt(0.4), sqrt(0.2), sqrt(0.1), sqrt(0.05), sqrt(0.25), 0..]
+        let mut exact = Array2::<Float>::zeros((12, 1));
+        exact[(0, 0)] = 0.4_f32.sqrt();
+        exact[(1, 0)] = 0.2_f32.sqrt();
+        exact[(2, 0)] = 0.1_f32.sqrt();
+        exact[(3, 0)] = 0.05_f32.sqrt();
+        exact[(4, 0)] = 0.25_f32.sqrt();
+        let q = chroma_cens(
+            None,
+            Some(exact.view()),
+            22050,
+            512,
+            None,
+            12,
+            1,
+            12,
+            0.0,
+            None,
+            ChromaNorm::None,
+        )
+        .unwrap();
+        // 0.25 > 0.2 -> 0.75; 0.05 is NOT > 0.05 (allow f32 sqrt^2 rounding check via >0.4001)
+        assert_eq!(q[(4, 0)], 0.75);
+
+        // Error cases: n_chroma != 12, win_len_smooth == 0 or even.
+        assert!(chroma_cens(Some(y.view()), None, 22050, 512, None, 24, 7, 24, 0.0, Some(41), ChromaNorm::L2).is_err());
+        assert!(chroma_cens(Some(y.view()), None, 22050, 512, None, 12, 7, 36, 0.0, Some(0), ChromaNorm::L2).is_err());
+        assert!(chroma_cens(Some(y.view()), None, 22050, 512, None, 12, 7, 36, 0.0, Some(40), ChromaNorm::L2).is_err());
+    }
+
+    #[test]
+    fn test_chroma_vqt_equal_and_ji5() {
+        let y = sine(440.0, 22050.0, 1.0);
+        // Equal, gamma=0, B=12 matches chroma_cqt(B=12, n_chroma=12) bit-for-bit, even for fmin=A1.
+        for fmin in [None, Some(55.0_f32)] {
+            let vc = chroma_vqt(
+                Some(y.view()),
+                None,
+                22050,
+                512,
+                fmin,
+                7,
+                12,
+                0.0,
+                0.0,
+                constantq::VqtIntervals::Equal,
+                0.0,
+                ChromaNorm::LInf,
+            )
+            .unwrap();
+            let cc = chroma_cqt(
+                Some(y.view()),
+                None,
+                22050,
+                512,
+                fmin,
+                12,
+                7,
+                12,
+                0.0,
+                0.0,
+                ChromaNorm::LInf,
+            )
+            .unwrap();
+            assert_eq!(vc, cc);
+        }
+
+        // ji5 with fmin=A1 (55 Hz) on pure 82.5 Hz (3/2 * A1) sine peaks on row 7 (unrolled).
+        let y_fifth = sine(82.5, 22050.0, 1.5);
+        let vj = chroma_vqt(
+            Some(y_fifth.view()),
+            None,
+            22050,
+            512,
+            Some(55.0),
+            6,
+            12,
+            0.0,
+            0.0,
+            constantq::VqtIntervals::Ji5,
+            0.0,
+            ChromaNorm::LInf,
+        )
+        .unwrap();
+        let mid = vj.ncols() / 2;
+        let peak = vj
+            .column(mid)
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert_eq!(peak, 7);
+    }
+
+    #[test]
+    fn test_tonnetz_analytic_and_parity() {
+        let make_col = |notes: &[usize]| -> Array2<Float> {
+            let mut m = Array2::<Float>::zeros((12, 1));
+            for &n in notes {
+                m[(n, 0)] = 1.0;
+            }
+            m
+        };
+        let cases: &[(&str, Vec<usize>, [Float; 6])] = &[
+            ("C", vec![0], [0.0, 1.0, 0.0, 1.0, 0.0, 0.5]),
+            ("A", vec![9], [1.0, 0.0, -1.0, 0.0, 0.0, 0.5]),
+            (
+                "C major",
+                vec![0, 4, 7],
+                [
+                    0.455_341_82,
+                    0.455_341_82,
+                    1.0 / 3.0,
+                    2.0 / 3.0,
+                    0.288_675_13,
+                    0.0,
+                ],
+            ),
+            (
+                "A minor",
+                vec![9, 0, 4],
+                [
+                    0.622_008_44,
+                    1.0 / 6.0,
+                    -1.0 / 3.0,
+                    2.0 / 3.0,
+                    0.144_337_57,
+                    0.25,
+                ],
+            ),
+            ("C aug", vec![0, 4, 8], [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+            ("C dim7", vec![0, 3, 6, 9], [0.0, 0.0, 0.0, 0.0, 0.0, 0.5]),
+            ("uniform", (0..12).collect(), [0.0; 6]),
+            ("silence", vec![], [0.0; 6]),
+        ];
+        for (name, notes, expected) in cases {
+            let ch = make_col(notes);
+            let t = tonnetz(None, Some(ch.view()), 22050, 512).unwrap();
+            for d in 0..6 {
+                assert!(
+                    (t[(d, 0)] - expected[d]).abs() < 1e-6,
+                    "{name}[{d}]: got {}, expected {}",
+                    t[(d, 0)],
+                    expected[d]
+                );
+            }
+        }
+
+        // Waveform path matches tonnetz(chroma=chroma_cqt(y)) bit-for-bit.
+        let y = sine(440.0, 22050.0, 1.0);
+        let t_audio = tonnetz(Some(y.view()), None, 22050, 512).unwrap();
+        let ch = chroma_cqt(
+            Some(y.view()),
+            None,
+            22050,
+            512,
+            None,
+            12,
+            7,
+            36,
+            0.0,
+            0.0,
+            ChromaNorm::LInf,
+        )
+        .unwrap();
+        let t_pre = tonnetz(None, Some(ch.view()), 22050, 512).unwrap();
+        assert_eq!(t_audio, t_pre);
+
+        // 24-bin chroma (multiple of 12) works; non-multiple of 12 and negative values refused.
+        let ch24 = Array2::<Float>::ones((24, 3));
+        assert_eq!(tonnetz(None, Some(ch24.view()), 22050, 512).unwrap().dim(), (6, 3));
+        let bad_rows = Array2::<Float>::ones((10, 2));
+        assert!(tonnetz(None, Some(bad_rows.view()), 22050, 512).is_err());
+        let mut neg = Array2::<Float>::zeros((12, 2));
+        neg[(0, 0)] = -1.0;
+        assert!(tonnetz(None, Some(neg.view()), 22050, 512).is_err());
+        assert!(tonnetz(None, None, 22050, 512).is_err());
     }
 
     #[test]

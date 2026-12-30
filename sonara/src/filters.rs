@@ -8,7 +8,7 @@ use ndarray::{s, Array1, Array2, ArrayView2};
 
 use crate::core::convert;
 use crate::dsp::windows;
-use crate::error::Result;
+use crate::error::{Result, SonaraError};
 use crate::types::{FilterBank, Float, WindowSpec};
 
 /// Create a Mel filter bank.
@@ -260,25 +260,104 @@ pub fn window_sumsquare(
     Ok(wss)
 }
 
-/// Map CQT bins to chroma.
+/// Nominal C1 frequency in Hz (`440 * 2^((24 - 69) / 12)`).
+pub(crate) const C1_HZ_F64: f64 = 32.703_195_662_574_83;
+
+/// Map pitch or constant-Q bins onto chroma pitch classes.
 ///
-/// Returns a matrix of shape `(n_chroma, n_input)` that maps
-/// CQT frequency bins to chroma bins.
-pub fn cq_to_chroma(
+/// Builds a binary `(n_chroma, n_input)` matrix folding bins spaced at
+/// `bins_per_octave` into `n_chroma` pitch classes (`m = bins_per_octave / n_chroma`),
+/// centred on the nearest semitone (Bello & Pickens 2005; Harte 2010; Müller & Ewert 2011):
+///
+/// - `o = floor((midi(fmin) - base) * bins_per_octave / 12 + 0.5)` in `f64`
+/// - `class(k) = floor((o + k + floor(m / 2)) / m) mod n_chroma`
+///
+/// `fmin` MUST be the nominal (untuned) lowest frequency; tuning shifts only
+/// the CQT/VQT frequency grid, never the chroma mapping. `base` is the pitch
+/// class of row 0 in `0..12` (`0` = C, `9` = A).
+///
+/// # Errors
+/// Returns [`SonaraError::InvalidParameter`] if `n_input == 0`,
+/// `bins_per_octave == 0`, `n_chroma == 0`, `bins_per_octave` is not an
+/// integer multiple of `n_chroma`, `base >= 12`, or `fmin` is not finite and > 0.
+pub fn pitch_to_chroma(
     n_input: usize,
-    _bins_per_octave: usize,
+    bins_per_octave: usize,
     n_chroma: usize,
     fmin: Option<Float>,
-) -> FilterBank {
-    let _ = fmin; // Used for tuning, simplified here
-    let mut fb = FilterBank::zeros((n_chroma, n_input));
-
-    for i in 0..n_input {
-        let chroma_bin = i % n_chroma;
-        fb[(chroma_bin, i)] = 1.0;
+    base: usize,
+) -> Result<FilterBank> {
+    if n_input == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n_input",
+            reason: "must be > 0".into(),
+        });
+    }
+    if bins_per_octave == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "bins_per_octave",
+            reason: "must be > 0".into(),
+        });
+    }
+    if n_chroma == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n_chroma",
+            reason: "must be > 0".into(),
+        });
+    }
+    if !bins_per_octave.is_multiple_of(n_chroma) {
+        return Err(SonaraError::InvalidParameter {
+            param: "bins_per_octave",
+            reason: format!(
+                "must be an integer multiple of n_chroma ({n_chroma}), got {bins_per_octave}"
+            ),
+        });
+    }
+    if base >= 12 {
+        return Err(SonaraError::InvalidParameter {
+            param: "base",
+            reason: format!("must be in 0..12, got {base}"),
+        });
+    }
+    let fmin_f64 = fmin.map(f64::from).unwrap_or(C1_HZ_F64);
+    if !fmin_f64.is_finite() || fmin_f64 <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "fmin",
+            reason: format!("must be a finite frequency > 0, got {fmin_f64}"),
+        });
     }
 
-    fb
+    let midi_fmin = 69.0 + 12.0 * (fmin_f64 / 440.0).log2();
+    let offset = ((midi_fmin - base as f64) * (bins_per_octave as f64) / 12.0 + 0.5).floor() as i64;
+    let m = (bins_per_octave / n_chroma) as i64;
+    let half_m = m / 2;
+    let n_i64 = n_chroma as i64;
+
+    let mut fb = FilterBank::zeros((n_chroma, n_input));
+    for k in 0..n_input {
+        let class = (offset + k as i64 + half_m)
+            .div_euclid(m)
+            .rem_euclid(n_i64) as usize;
+        fb[(class, k)] = 1.0;
+    }
+
+    Ok(fb)
+}
+
+/// Map CQT bins to chroma (base C).
+///
+/// Delegates to [`pitch_to_chroma`] with `base = 0` (C).
+///
+/// # Errors
+/// Returns [`SonaraError::InvalidParameter`] under the same conditions as
+/// [`pitch_to_chroma`].
+pub fn cq_to_chroma(
+    n_input: usize,
+    bins_per_octave: usize,
+    n_chroma: usize,
+    fmin: Option<Float>,
+) -> Result<FilterBank> {
+    pitch_to_chroma(n_input, bins_per_octave, n_chroma, fmin, 0)
 }
 
 /// Create a diagonal filter matrix.
@@ -513,8 +592,74 @@ mod tests {
 
     #[test]
     fn test_cq_to_chroma_shape() {
-        let fb = cq_to_chroma(84, 12, 12, None);
+        let fb = cq_to_chroma(84, 12, 12, None).unwrap();
         assert_eq!(fb.shape(), &[12, 84]);
+    }
+
+    #[test]
+    fn test_pitch_to_chroma_alignment_and_base() {
+        // 36 bins/octave at C1 -> 12 classes: bin 0 is C (0), bin 1 is C (0), bin 2 is C# (1),
+        // bin 35 is C (0) (the bin 1/3 semitone below C2).
+        let fb = pitch_to_chroma(252, 36, 12, None, 0).unwrap();
+        assert_eq!(fb.shape(), &[12, 252]);
+        let argmax = |m: &FilterBank, k: usize| {
+            (0..m.nrows())
+                .find(|&r| m[(r, k)] == 1.0)
+                .expect("exactly one class per bin")
+        };
+        assert_eq!(argmax(&fb, 0), 0); // C1
+        assert_eq!(argmax(&fb, 1), 0); // C1 + 1/3 st
+        assert_eq!(argmax(&fb, 2), 1); // C#1 - 1/3 st
+        assert_eq!(argmax(&fb, 3), 1); // C#1
+        assert_eq!(argmax(&fb, 35), 0); // C2 - 1/3 st
+        assert_eq!(argmax(&fb, 36), 0); // C2
+
+        // Non-C fmin: A1 = 55 Hz -> bin 0 maps to class 9 (A) with base C,
+        // and class 0 with base A (9).
+        let fb_a1 = pitch_to_chroma(36, 36, 12, Some(55.0), 0).unwrap();
+        assert_eq!(argmax(&fb_a1, 0), 9);
+        assert_eq!(argmax(&fb_a1, 9), 0); // C2 is 3 semitones = 9 bins above A1
+        let fb_a1_base_a = pitch_to_chroma(36, 36, 12, Some(55.0), 9).unwrap();
+        assert_eq!(argmax(&fb_a1_base_a, 0), 0);
+
+        // F#2 = 92.4986 Hz -> pitch class 6 (F#)
+        let fsharp2 = (440.0 * 2.0_f64.powf((42.0 - 69.0) / 12.0)) as Float;
+        let fb_fs2 = pitch_to_chroma(48, 48, 12, Some(fsharp2), 0).unwrap();
+        assert_eq!(argmax(&fb_fs2, 0), 6);
+
+        // Even m = B / n = 2 (B=24, n=12): midpoint bin goes to upper class.
+        let fb_24 = pitch_to_chroma(24, 24, 12, None, 0).unwrap();
+        assert_eq!(argmax(&fb_24, 0), 0); // C1
+        assert_eq!(argmax(&fb_24, 1), 1); // C1 + 0.5 st -> upper class C#
+        assert_eq!(argmax(&fb_24, 2), 1); // C#1
+
+        // Fractional semitone fmin: C1 + 1/3 st and +2/3 st at B=36.
+        let c1_plus_third = (C1_HZ_F64 * 2.0_f64.powf(1.0 / 36.0)) as Float;
+        let fb_third = pitch_to_chroma(6, 36, 12, Some(c1_plus_third), 0).unwrap();
+        let classes_third: Vec<usize> = (0..6).map(|k| argmax(&fb_third, k)).collect();
+        assert_eq!(classes_third, vec![0, 1, 1, 1, 2, 2]);
+
+        let c1_plus_two_thirds = (C1_HZ_F64 * 2.0_f64.powf(2.0 / 36.0)) as Float;
+        let fb_two_thirds = pitch_to_chroma(6, 36, 12, Some(c1_plus_two_thirds), 0).unwrap();
+        let classes_two_thirds: Vec<usize> = (0..6).map(|k| argmax(&fb_two_thirds, k)).collect();
+        assert_eq!(classes_two_thirds, vec![1, 1, 1, 2, 2, 2]);
+
+        // cq_to_chroma delegates identically to pitch_to_chroma(..., base=0).
+        let cq = cq_to_chroma(36, 36, 12, Some(55.0)).unwrap();
+        assert_eq!(cq, fb_a1);
+    }
+
+    #[test]
+    fn test_pitch_to_chroma_invalid_args() {
+        assert!(pitch_to_chroma(0, 12, 12, None, 0).is_err());
+        assert!(pitch_to_chroma(84, 0, 12, None, 0).is_err());
+        assert!(pitch_to_chroma(84, 12, 0, None, 0).is_err());
+        assert!(pitch_to_chroma(84, 15, 12, None, 0).is_err());
+        assert!(pitch_to_chroma(84, 12, 12, None, 12).is_err());
+        assert!(pitch_to_chroma(84, 12, 12, Some(0.0), 0).is_err());
+        assert!(pitch_to_chroma(84, 12, 12, Some(-10.0), 0).is_err());
+        assert!(pitch_to_chroma(84, 12, 12, Some(Float::NAN), 0).is_err());
+        assert!(pitch_to_chroma(84, 12, 12, Some(Float::INFINITY), 0).is_err());
     }
 
     #[test]

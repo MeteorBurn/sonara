@@ -104,6 +104,11 @@ CALLS = [
     ("split_with_constraints", lambda: sonara.split_with_constraints(y, top_db=20), list, (None, 2)),
     ("melody_separate", lambda: sonara.melody_separate(short), tuple, (2, None)),
     # tonal
+    ("pitch_to_chroma", lambda: sonara.pitch_to_chroma(252), np.ndarray, (12, 252)),
+    ("chroma_cqt", lambda: sonara.chroma_cqt(y=short), np.ndarray, (12, None)),
+    ("chroma_cens", lambda: sonara.chroma_cens(y=short), np.ndarray, (12, None)),
+    ("chroma_vqt", lambda: sonara.chroma_vqt(y=short, intervals="ji5"), np.ndarray, (12, None)),
+    ("tonnetz", lambda: sonara.tonnetz(y=short), np.ndarray, (6, None)),
     ("hpcp", lambda: HPCP, np.ndarray, (12, FRAMES)),
     ("chords_from_beats", lambda: sonara.chords_from_beats(HPCP, [0, 20, 40, 60]), list, (None,)),
     ("chords_from_frames", lambda: sonara.chords_from_frames(HPCP), list, (None,)),

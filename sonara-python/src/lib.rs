@@ -160,6 +160,10 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(feature::spectral::py_melspectrogram, m)?)?;
     m.add_function(wrap_pyfunction!(feature::spectral::py_mfcc, m)?)?;
     m.add_function(wrap_pyfunction!(feature::spectral::py_chroma_stft, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::spectral::py_chroma_cqt, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::spectral::py_chroma_cens, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::spectral::py_chroma_vqt, m)?)?;
+    m.add_function(wrap_pyfunction!(feature::spectral::py_tonnetz, m)?)?;
     m.add_function(wrap_pyfunction!(
         feature::spectral::py_spectral_centroid,
         m

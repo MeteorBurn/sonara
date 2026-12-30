@@ -1,10 +1,70 @@
 use crate::array::{ArrayIn1, ArrayIn2};
 use numpy::{Complex32, IntoPyArray, PyArray1, PyArray2};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::error::IntoPyResult;
+use sonara::core::constantq;
 use sonara::core::spectrum as rs;
 use sonara::types::{PadMode, WindowSpec};
+
+/// Owned interval specification parsed from a Python `intervals` argument.
+pub(crate) enum OwnedVqtIntervals {
+    Equal,
+    Pythagorean,
+    Ji3,
+    Ji5,
+    Ji7,
+    Custom(Vec<f32>),
+}
+
+impl OwnedVqtIntervals {
+    pub(crate) fn as_ref(&self) -> constantq::VqtIntervals<'_> {
+        match self {
+            Self::Equal => constantq::VqtIntervals::Equal,
+            Self::Pythagorean => constantq::VqtIntervals::Pythagorean,
+            Self::Ji3 => constantq::VqtIntervals::Ji3,
+            Self::Ji5 => constantq::VqtIntervals::Ji5,
+            Self::Ji7 => constantq::VqtIntervals::Ji7,
+            Self::Custom(v) => constantq::VqtIntervals::Custom(v.as_slice()),
+        }
+    }
+
+    pub(crate) fn default_bins_per_octave(&self) -> usize {
+        match self {
+            Self::Custom(v) => v.len(),
+            _ => 12,
+        }
+    }
+}
+
+/// Parse a Python `intervals` argument: `"equal"`, `"pythagorean"`, `"ji3"`, `"ji5"`, `"ji7"`,
+/// or a sequence of ascending float ratios in `[1, 2)`.
+pub(crate) fn parse_vqt_intervals(obj: &Bound<'_, PyAny>) -> PyResult<OwnedVqtIntervals> {
+    if let Ok(name) = obj.extract::<String>() {
+        return match name.trim().to_ascii_lowercase().as_str() {
+            "equal" => Ok(OwnedVqtIntervals::Equal),
+            "pythagorean" => Ok(OwnedVqtIntervals::Pythagorean),
+            "ji3" => Ok(OwnedVqtIntervals::Ji3),
+            "ji5" => Ok(OwnedVqtIntervals::Ji5),
+            "ji7" => Ok(OwnedVqtIntervals::Ji7),
+            _ => Err(PyValueError::new_err(format!(
+                "unknown intervals {name:?}; expected 'equal', 'pythagorean', 'ji3', 'ji5', 'ji7', or a sequence of ratios in [1, 2)"
+            ))),
+        };
+    }
+    if let Ok(ratios) = obj.extract::<Vec<f32>>() {
+        if ratios.is_empty() {
+            return Err(PyValueError::new_err(
+                "intervals: custom interval ratios must not be empty",
+            ));
+        }
+        return Ok(OwnedVqtIntervals::Custom(ratios));
+    }
+    Err(PyValueError::new_err(
+        "intervals must be a system name ('equal', 'pythagorean', 'ji3', 'ji5', 'ji7') or a sequence of floats in [1, 2)",
+    ))
+}
 
 /// Short-time Fourier Transform.
 ///
@@ -195,7 +255,8 @@ pub fn py_perceptual_weighting<'py>(
 /// Releases the GIL while running. Do not modify `y` from another thread until
 /// the call returns.
 #[pyfunction]
-#[pyo3(name = "cqt", signature = (y, *, sr=22050, hop_length=512, fmin=None, n_bins=84, bins_per_octave=12, filter_scale=1.0))]
+#[pyo3(name = "cqt", signature = (y, *, sr=22050, hop_length=512, fmin=None, n_bins=84, bins_per_octave=12, filter_scale=1.0, tuning=0.0))]
+#[allow(clippy::too_many_arguments)]
 pub fn py_cqt<'py>(
     py: Python<'py>,
     y: ArrayIn1<'py, f32>,
@@ -205,11 +266,12 @@ pub fn py_cqt<'py>(
     n_bins: usize,
     bins_per_octave: usize,
     filter_scale: f32,
+    tuning: f32,
 ) -> PyResult<Bound<'py, PyArray2<Complex32>>> {
     let y_view = y.as_array();
     let result = py
         .detach(|| {
-            sonara::core::constantq::cqt(
+            constantq::vqt_with_intervals(
                 y_view,
                 sr,
                 hop_length,
@@ -217,6 +279,9 @@ pub fn py_cqt<'py>(
                 n_bins,
                 bins_per_octave,
                 filter_scale,
+                0.0,
+                tuning,
+                constantq::VqtIntervals::Equal,
             )
         })
         .into_pyresult()?;
@@ -228,7 +293,8 @@ pub fn py_cqt<'py>(
 /// Releases the GIL while running. Do not modify `y` from another thread until
 /// the call returns.
 #[pyfunction]
-#[pyo3(name = "vqt", signature = (y, *, sr=22050, hop_length=512, fmin=None, n_bins=84, bins_per_octave=12, filter_scale=1.0, gamma=0.0))]
+#[pyo3(name = "vqt", signature = (y, *, sr=22050, hop_length=512, fmin=None, n_bins=84, bins_per_octave=None, filter_scale=1.0, gamma=0.0, tuning=0.0, intervals=None))]
+#[allow(clippy::too_many_arguments)]
 pub fn py_vqt<'py>(
     py: Python<'py>,
     y: ArrayIn1<'py, f32>,
@@ -236,22 +302,31 @@ pub fn py_vqt<'py>(
     hop_length: usize,
     fmin: Option<f32>,
     n_bins: usize,
-    bins_per_octave: usize,
+    bins_per_octave: Option<usize>,
     filter_scale: f32,
     gamma: f32,
+    tuning: f32,
+    intervals: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyArray2<Complex32>>> {
+    let parsed_intervals = match intervals {
+        Some(obj) => parse_vqt_intervals(obj)?,
+        None => OwnedVqtIntervals::Equal,
+    };
+    let bpo = bins_per_octave.unwrap_or_else(|| parsed_intervals.default_bins_per_octave());
     let y_view = y.as_array();
     let result = py
         .detach(|| {
-            sonara::core::constantq::vqt(
+            constantq::vqt_with_intervals(
                 y_view,
                 sr,
                 hop_length,
                 fmin,
                 n_bins,
-                bins_per_octave,
+                bpo,
                 filter_scale,
                 gamma,
+                tuning,
+                parsed_intervals.as_ref(),
             )
         })
         .into_pyresult()?;

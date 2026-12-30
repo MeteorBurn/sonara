@@ -26,10 +26,30 @@ use crate::types::*;
 // Public API
 // ============================================================
 
+/// Interval tuning system for variable-Q transforms and VQT chromagrams.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VqtIntervals<'a> {
+    /// Equal temperament (`2^(k / bins_per_octave)`).
+    Equal,
+    /// Pythagorean (3-limit circle-of-fifths) intervals.
+    Pythagorean,
+    /// 3-limit Tenney crystal-growth just intonation intervals.
+    Ji3,
+    /// 5-limit Tenney crystal-growth just intonation intervals.
+    Ji5,
+    /// 7-limit Tenney crystal-growth just intonation intervals.
+    Ji7,
+    /// Explicit strictly ascending octave ratios in `[1.0, 2.0)`.
+    Custom(&'a [Float]),
+}
+
+/// Default minimum frequency for CQT/VQT (C1 in Hz, matching existing CQT/VQT calls).
+pub(crate) const DEFAULT_CQT_FMIN: Float = 32.7032;
+
 /// Constant-Q Transform.
 ///
 /// Computes the CQT of a signal using logarithmically-spaced frequency bins.
-/// Delegates to `vqt` with `gamma=0` for true constant-Q behavior.
+/// Delegates to [`vqt`] with `gamma=0` for true constant-Q behavior.
 ///
 /// Returns complex CQT matrix of shape `(n_bins, n_frames)`.
 pub fn cqt(
@@ -76,8 +96,57 @@ pub fn vqt(
     filter_scale: Float,
     gamma: Float,
 ) -> Result<Array2<ComplexFloat>> {
+    vqt_with_intervals(
+        y,
+        sr,
+        hop_length,
+        fmin,
+        n_bins,
+        bins_per_octave,
+        filter_scale,
+        gamma,
+        0.0,
+        VqtIntervals::Equal,
+    )
+}
+
+/// Variable-Q Transform with explicit tuning offset and interval system.
+///
+/// - `tuning`: tuning offset in fractions of a bin (default `0.0`), shifting every grid
+///   uniformly by `2^(tuning / bins_per_octave)`.
+/// - `intervals`: [`VqtIntervals::Equal`] keeps the bit-identical equal-temperament path;
+///   non-equal grids use periodic-over-octave relative bandwidths
+///   `alpha_k = 2^(1 / b_k) - 1` where `1 / b_k = (log2(f_{k+1}) - log2(f_{k-1})) / 2`.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0`, `n_bins == 0`,
+/// `bins_per_octave == 0`, `hop_length == 0`, `fmin <= 0` or non-finite,
+/// `filter_scale <= 0` or non-finite, `gamma < 0` or non-finite, `tuning` is non-finite,
+/// custom interval ratios are empty / wrong length / non-finite / outside `[1, 2)` /
+/// not strictly ascending, or if any frequency band exceeds Nyquist
+/// (`f_k * (1 + 0.75 * alpha_k / filter_scale) + 0.5 * gamma > sr / 2`).
+#[allow(clippy::too_many_arguments)]
+pub fn vqt_with_intervals(
+    y: ArrayView1<Float>,
+    sr: u32,
+    hop_length: usize,
+    fmin: Option<Float>,
+    n_bins: usize,
+    bins_per_octave: usize,
+    filter_scale: Float,
+    gamma: Float,
+    tuning: Float,
+    intervals: VqtIntervals<'_>,
+) -> Result<Array2<ComplexFloat>> {
+    if sr == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "sr",
+            reason: "must be > 0".into(),
+        });
+    }
     let sr_f = sr as Float;
-    let fmin = fmin.unwrap_or(32.7032); // C1
+    let fmin = fmin.unwrap_or(DEFAULT_CQT_FMIN);
 
     check_rows(n_bins, fmin, bins_per_octave)?;
     if hop_length == 0 {
@@ -86,19 +155,36 @@ pub fn vqt(
             reason: "must be > 0".into(),
         });
     }
+    if !filter_scale.is_finite() || filter_scale <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "filter_scale",
+            reason: format!("must be finite and > 0, got {filter_scale}"),
+        });
+    }
+    if !gamma.is_finite() || gamma < 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "gamma",
+            reason: format!("must be finite and >= 0, got {gamma}"),
+        });
+    }
+    if !tuning.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "tuning",
+            reason: format!("must be finite, got {tuning}"),
+        });
+    }
+
+    // Generate target frequencies and per-bin relative bandwidths, and check Nyquist.
+    let (freqs, alphas) = build_vqt_grid(n_bins, fmin, bins_per_octave, tuning, intervals)?;
+    check_nyquist(&freqs, &alphas, sr, filter_scale, gamma)?;
+
     // Validate signal before any pre-downsampling so non-finite or empty audio
     // never reaches rubato (which expects finite input).
     crate::util::utils::valid_audio(y)?;
     let input_frames = 1 + y.len() / hop_length;
 
-    // Generate target frequencies
-    let freqs = convert::cqt_frequencies(n_bins, fmin, bins_per_octave);
-
     // Number of octaves to process
     let n_octaves = (n_bins as Float / bins_per_octave as Float).ceil() as usize;
-
-    // Determine Q-factor from filter_scale and spacing
-    let alpha = 2.0_f32.powf(1.0 / bins_per_octave as Float) - 1.0;
 
     // Process signal — start with the full signal and current sample rate
     let mut y_current = y.to_owned();
@@ -130,6 +216,7 @@ pub fn vqt(
         }
 
         let oct_freqs = freqs.slice(s![bin_start..bin_end]).to_owned();
+        let oct_alphas = &alphas[bin_start..bin_end];
 
         // Build filterbank for this octave
         let oct_result = cqt_response(
@@ -139,7 +226,7 @@ pub fn vqt(
             hop_current,
             filter_scale,
             gamma,
-            alpha,
+            oct_alphas,
         )?;
 
         let n_frames = oct_result.ncols();
@@ -280,7 +367,8 @@ pub fn icqt(
 
     let freqs = convert::cqt_frequencies(n_bins, fmin, bins_per_octave);
     let alpha = 2.0_f32.powf(1.0 / bins_per_octave as Float) - 1.0;
-    let atoms: Vec<Array2<Float>> = filter_lengths(freqs.view(), sr_f, filter_scale, 0.0, alpha)
+    let alphas = vec![alpha; n_bins];
+    let atoms: Vec<Array2<Float>> = filter_lengths(freqs.view(), sr_f, filter_scale, 0.0, &alphas)
         .iter()
         .zip(&freqs)
         .map(|(&length, &freq)| cq_filter(freq, length, sr_f))
@@ -385,10 +473,10 @@ fn cqt_response(
     hop_length: usize,
     filter_scale: Float,
     gamma: Float,
-    alpha: Float,
+    alphas: &[Float],
 ) -> Result<Array2<ComplexFloat>> {
     let n_bins = freqs.len();
-    let lengths = filter_lengths(freqs, sr, filter_scale, gamma, alpha);
+    let lengths = filter_lengths(freqs, sr, filter_scale, gamma, alphas);
 
     // FFT size: power of 2, at least max(longest_filter, 2 * hop_length)
     let max_len = lengths.iter().copied().fold(0.0_f32, Float::max).ceil() as usize;
@@ -468,18 +556,155 @@ fn check_rows(n_bins: usize, fmin: Float, bins_per_octave: usize) -> Result<()> 
     Err(SonaraError::InvalidParameter { param, reason })
 }
 
+/// Build center frequencies and per-bin relative bandwidths `alpha_k` for a VQT grid.
+fn build_vqt_grid(
+    n_bins: usize,
+    fmin: Float,
+    bins_per_octave: usize,
+    tuning: Float,
+    intervals: VqtIntervals<'_>,
+) -> Result<(Array1<Float>, Vec<Float>)> {
+    if let VqtIntervals::Equal = intervals {
+        let alpha = 2.0_f32.powf(1.0 / bins_per_octave as Float) - 1.0;
+        let freqs = if tuning == 0.0 {
+            // Preserve bit-identical frequencies on the default equal-temperament path.
+            convert::cqt_frequencies(n_bins, fmin, bins_per_octave)
+        } else {
+            let b = bins_per_octave as f64;
+            let f0 = f64::from(fmin);
+            let t = f64::from(tuning);
+            Array1::from_shape_fn(n_bins, |k| (f0 * ((k as f64 + t) / b).exp2()) as Float)
+        };
+        return Ok((freqs, vec![alpha; n_bins]));
+    }
+
+    let ratios: Vec<Float> = match intervals {
+        VqtIntervals::Equal => unreachable!(),
+        VqtIntervals::Pythagorean => {
+            crate::core::intervals::pythagorean_intervals(bins_per_octave).to_vec()
+        }
+        VqtIntervals::Ji3 => crate::core::intervals::plimit_intervals(3, bins_per_octave).to_vec(),
+        VqtIntervals::Ji5 => crate::core::intervals::plimit_intervals(5, bins_per_octave).to_vec(),
+        VqtIntervals::Ji7 => crate::core::intervals::plimit_intervals(7, bins_per_octave).to_vec(),
+        VqtIntervals::Custom(slice) => {
+            if slice.is_empty() {
+                return Err(SonaraError::InvalidParameter {
+                    param: "intervals",
+                    reason: "custom interval ratios must not be empty".into(),
+                });
+            }
+            if slice.len() != bins_per_octave {
+                return Err(SonaraError::InvalidParameter {
+                    param: "intervals",
+                    reason: format!(
+                        "custom interval ratio count ({}) must match bins_per_octave ({bins_per_octave})",
+                        slice.len()
+                    ),
+                });
+            }
+            slice.to_vec()
+        }
+    };
+
+    if ratios.len() != bins_per_octave {
+        return Err(SonaraError::InvalidParameter {
+            param: "intervals",
+            reason: format!(
+                "interval table produced {} ratios, expected {bins_per_octave}",
+                ratios.len()
+            ),
+        });
+    }
+    for (i, &r) in ratios.iter().enumerate() {
+        if !r.is_finite() || !(1.0..2.0).contains(&r) {
+            return Err(SonaraError::InvalidParameter {
+                param: "intervals",
+                reason: format!("ratio[{i}] must be finite and in [1, 2), got {r}"),
+            });
+        }
+        if i > 0 && r <= ratios[i - 1] {
+            return Err(SonaraError::InvalidParameter {
+                param: "intervals",
+                reason: format!(
+                    "ratios must be strictly ascending, got {} after {}",
+                    r,
+                    ratios[i - 1]
+                ),
+            });
+        }
+    }
+
+    // Periodic-over-octave relative bandwidth:
+    // 1/b_j = (log2(r_{j+1}) - log2(r_{j-1})) / 2, with r_{-1} = r_{B-1}/2 and r_B = 2*r_0.
+    let b = ratios.len();
+    let log_r: Vec<f64> = ratios.iter().map(|&r| f64::from(r).log2()).collect();
+    let mut alpha_oct = Vec::with_capacity(b);
+    for j in 0..b {
+        let log_prev = if j == 0 {
+            log_r[b - 1] - 1.0
+        } else {
+            log_r[j - 1]
+        };
+        let log_next = if j + 1 == b {
+            log_r[0] + 1.0
+        } else {
+            log_r[j + 1]
+        };
+        let inv_b = 0.5 * (log_next - log_prev);
+        alpha_oct.push((inv_b.exp2() - 1.0) as Float);
+    }
+
+    let base = f64::from(fmin) * (f64::from(tuning) / b as f64).exp2();
+    let freqs = Array1::from_shape_fn(n_bins, |k| {
+        let oct = (k / b) as i32;
+        let deg = k % b;
+        (base * 2.0_f64.powi(oct) * f64::from(ratios[deg])) as Float
+    });
+    let alphas: Vec<Float> = (0..n_bins).map(|k| alpha_oct[k % b]).collect();
+
+    Ok((freqs, alphas))
+}
+
+/// Refuse grids whose highest passband exceeds Nyquist:
+/// `f_k * (1 + 0.75 * alpha_k / filter_scale) + 0.5 * gamma <= sr / 2`
+/// (`0.75` = half the Hann equivalent noise bandwidth `1.5`).
+fn check_nyquist(
+    freqs: &Array1<Float>,
+    alphas: &[Float],
+    sr: u32,
+    filter_scale: Float,
+    gamma: Float,
+) -> Result<()> {
+    let nyquist = f64::from(sr) * 0.5;
+    let fs = f64::from(filter_scale);
+    let g = f64::from(gamma);
+    for (&freq, &alpha) in freqs.iter().zip(alphas) {
+        let upper = f64::from(freq) * (1.0 + 0.75 * f64::from(alpha) / fs) + 0.5 * g;
+        if !upper.is_finite() || upper > nyquist {
+            return Err(SonaraError::InvalidParameter {
+                param: "n_bins",
+                reason: format!(
+                    "frequency band upper edge ({upper:.2} Hz) exceeds Nyquist ({nyquist:.2} Hz) for sr={sr}"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Length of each filter in samples at the rate `sr`, not rounded.
 fn filter_lengths(
     freqs: ArrayView1<Float>,
     sr: Float,
     filter_scale: Float,
     gamma: Float,
-    alpha: Float,
+    alphas: &[Float],
 ) -> Vec<Float> {
-    let q = filter_scale / alpha;
     freqs
         .iter()
-        .map(|&f| {
+        .zip(alphas)
+        .map(|(&f, &alpha)| {
+            let q = filter_scale / alpha;
             if gamma > 0.0 {
                 q * sr / (f + gamma / alpha)
             } else {
@@ -755,5 +980,208 @@ mod tests {
         });
         let y = icqt(noise.view(), 22050, 512, None, 12, 1.0).unwrap();
         assert!(y.len() == 512 * 39 && y.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn test_cqt_vqt_nyquist_guard() {
+        let y = sine_signal(440.0, 8000, 0.5);
+        // 84 bins from C1 at 12 bpo has top bin ~3951 Hz, upper edge ~4127 Hz > 4000 Hz.
+        assert!(cqt(y.view(), 8000, 512, None, 84, 12, 1.0).is_err());
+        assert!(vqt(y.view(), 8000, 512, None, 84, 12, 1.0, 0.0).is_err());
+        // 72 bins from C1 at 8000 Hz has top bin ~1976 Hz, upper edge ~2064 Hz <= 4000 Hz.
+        assert!(cqt(y.view(), 8000, 512, None, 72, 12, 1.0).is_ok());
+    }
+
+    #[test]
+    fn test_vqt_tuning_and_intervals() {
+        // Equal temperament with tuning=0 matches vqt bit-for-bit.
+        let y = sine_signal(440.0, 22050, 1.0);
+        let a = vqt(y.view(), 22050, 512, None, 60, 12, 1.0, 0.0).unwrap();
+        let b = vqt_with_intervals(
+            y.view(),
+            22050,
+            512,
+            None,
+            60,
+            12,
+            1.0,
+            0.0,
+            0.0,
+            VqtIntervals::Equal,
+        )
+        .unwrap();
+        assert_eq!(a, b);
+
+        // Tuning by +0.5 bin at B=12 shifts 440 Hz peak to align with 440 * 2^(0.5/12) Hz.
+        let f_detuned = 440.0 * 2.0_f32.powf(0.5 / 12.0);
+        let y_detuned = sine_signal(f_detuned, 22050, 1.0);
+        let c_tuned = vqt_with_intervals(
+            y_detuned.view(),
+            22050,
+            512,
+            None,
+            60,
+            12,
+            1.0,
+            0.0,
+            0.5,
+            VqtIntervals::Equal,
+        )
+        .unwrap();
+        let level_a4 = c_tuned[(45, c_tuned.ncols() / 2)].norm();
+        assert!(
+            (level_a4 - 0.25).abs() < 0.0025,
+            "tuned A4+50c level: {level_a4}"
+        );
+
+        // 5-limit just intonation: sine at 1.5 * fmin (just fifth) peaks on row 7 at 0.25 ± 1%.
+        let fmin = 55.0_f32;
+        let y_fifth = sine_signal(1.5 * fmin, 22050, 1.5);
+        let v_ji5 = vqt_with_intervals(
+            y_fifth.view(),
+            22050,
+            512,
+            Some(fmin),
+            24,
+            12,
+            1.0,
+            0.0,
+            0.0,
+            VqtIntervals::Ji5,
+        )
+        .unwrap();
+        let mid = v_ji5.ncols() / 2;
+        let col_mag: Vec<Float> = v_ji5.column(mid).iter().map(|c| c.norm()).collect();
+        let peak_row = col_mag
+            .iter()
+            .enumerate()
+            .max_by(|x, y| x.1.total_cmp(y.1))
+            .unwrap()
+            .0;
+        assert_eq!(peak_row, 7);
+        assert!(
+            (col_mag[7] - 0.25).abs() < 0.0025,
+            "ji5 just-fifth peak: {}",
+            col_mag[7]
+        );
+
+        // Custom 12-TET ratios agree with Equal within 1e-4 relative.
+        let equal_ratios: Vec<Float> = (0..12)
+            .map(|k| (k as f64 / 12.0).exp2() as Float)
+            .collect();
+        let v_custom = vqt_with_intervals(
+            y.view(),
+            22050,
+            512,
+            None,
+            60,
+            12,
+            1.0,
+            0.0,
+            0.0,
+            VqtIntervals::Custom(&equal_ratios),
+        )
+        .unwrap();
+        let max_diff = a
+            .iter()
+            .zip(v_custom.iter())
+            .map(|(x, y)| (x - y).norm())
+            .fold(0.0_f32, Float::max);
+        let max_val = a.iter().map(|x| x.norm()).fold(0.0_f32, Float::max);
+        assert!(
+            max_diff / max_val < 1e-4,
+            "custom equal ratios rel diff: {}",
+            max_diff / max_val
+        );
+    }
+
+    #[test]
+    fn test_vqt_invalid_params() {
+        let y = sine_signal(440.0, 22050, 0.5);
+        assert!(vqt(y.view(), 0, 512, None, 24, 12, 1.0, 0.0).is_err());
+        assert!(vqt(y.view(), 22050, 512, None, 24, 12, 0.0, 0.0).is_err());
+        assert!(vqt(y.view(), 22050, 512, None, 24, 12, -1.0, 0.0).is_err());
+        assert!(vqt(y.view(), 22050, 512, None, 24, 12, Float::NAN, 0.0).is_err());
+        assert!(vqt(y.view(), 22050, 512, None, 24, 12, 1.0, -1.0).is_err());
+        assert!(vqt(y.view(), 22050, 512, None, 24, 12, 1.0, Float::NAN).is_err());
+        assert!(vqt_with_intervals(
+            y.view(),
+            22050,
+            512,
+            None,
+            24,
+            12,
+            1.0,
+            0.0,
+            Float::NAN,
+            VqtIntervals::Equal,
+        )
+        .is_err());
+        // Empty, out-of-range, non-finite, and non-ascending custom ratios
+        assert!(vqt_with_intervals(
+            y.view(),
+            22050,
+            512,
+            None,
+            12,
+            12,
+            1.0,
+            0.0,
+            0.0,
+            VqtIntervals::Custom(&[]),
+        )
+        .is_err());
+        assert!(vqt_with_intervals(
+            y.view(),
+            22050,
+            512,
+            None,
+            6,
+            3,
+            1.0,
+            0.0,
+            0.0,
+            VqtIntervals::Custom(&[1.0, 1.5, 2.0]),
+        )
+        .is_err());
+        assert!(vqt_with_intervals(
+            y.view(),
+            22050,
+            512,
+            None,
+            6,
+            3,
+            1.0,
+            0.0,
+            0.0,
+            VqtIntervals::Custom(&[0.9, 1.2, 1.5]),
+        )
+        .is_err());
+        assert!(vqt_with_intervals(
+            y.view(),
+            22050,
+            512,
+            None,
+            6,
+            3,
+            1.0,
+            0.0,
+            0.0,
+            VqtIntervals::Custom(&[1.0, 1.5, 1.5]),
+        )
+        .is_err());
+        assert!(vqt_with_intervals(
+            y.view(),
+            22050,
+            512,
+            None,
+            6,
+            3,
+            1.0,
+            0.0,
+            0.0,
+            VqtIntervals::Custom(&[1.0, Float::NAN, 1.5]),
+        )
+        .is_err());
     }
 }
