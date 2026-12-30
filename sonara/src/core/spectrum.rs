@@ -843,38 +843,137 @@ pub fn pcen(
 // IIR time-frequency, reassigned spectrogram, FMT
 // ============================================================
 
-/// Short-time power, repeated in `n_filters` equal rows.
+/// Multi-rate elliptic SOS IIR pitch transform (Müller & Ewert 2011; `librosa.iirt(..., flayout="sos")`).
 ///
-/// No filters are applied, unlike what the name says: every row holds the mean square of the whole
-/// frame, whatever `fmin` is.
+/// Resamples the mono signal in two steps (`sr -> 22050 -> 4410 -> 882 Hz`), filters each
+/// semitone band forward-backward in `f64` via [`crate::dsp::iir::sosfiltfilt_f64`], and computes
+/// windowed energy `factor * sum(x[n]^2)` scaled to the input rate `sr` (window energy, not
+/// mean-square power).
+///
+/// Note: lowest bands (MIDI 24 at 882 Hz) have a ~14 s `-60 dB` ring time, so the first and
+/// last few seconds are sensitive to edge padding; at 44 100 / 48 000 Hz use proportional
+/// `win_length` (e.g. 4096) or silent track ends so zero-padding exceeds the 27-sample
+/// odd-reflection length at 882 Hz.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sr == 0`, `win_length == 0`, `hop_length == 0`,
+/// `n_filters == 0`, `y` is empty or non-finite, or filterbank parameters are invalid; returns
+/// [`SonaraError::InsufficientData`] if `!center && y.len() < win_length` or if the downsampled
+/// signal is too short for `sosfiltfilt_f64` (`<= 27` samples at 882 Hz, `<= 33` for order 5).
+#[allow(clippy::too_many_arguments)]
 pub fn iirt(
     y: ArrayView1<Float>,
     sr: u32,
-    hop_length: usize,
     win_length: usize,
+    hop_length: usize,
+    center: bool,
+    tuning: Float,
+    fmin: Option<Float>,
     n_filters: usize,
-    fmin: Float,
 ) -> Result<Spectrogram> {
-    let _sr_f = sr as Float;
-    let freqs = crate::core::convert::cqt_frequencies(n_filters, fmin, 12);
-    let n_frames = 1 + (y.len().saturating_sub(win_length)) / hop_length;
+    if sr == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "sr",
+            reason: "must be > 0".into(),
+        });
+    }
+    if win_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "win_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    if hop_length == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "hop_length",
+            reason: "must be > 0".into(),
+        });
+    }
+    crate::util::utils::valid_audio(y)?;
+
+    if !center && y.len() < win_length {
+        return Err(SonaraError::InsufficientData {
+            needed: win_length,
+            got: y.len(),
+        });
+    }
+
+    let (fb_sos, sample_rates) = crate::filters::semitone_filterbank(fmin, n_filters, tuning)?;
+
+    let y_padded: Array1<Float> = if center {
+        let pad = win_length / 2;
+        let mut buf = Array1::<Float>::zeros(y.len() + 2 * pad);
+        buf.slice_mut(ndarray::s![pad..pad + y.len()]).assign(&y);
+        buf
+    } else {
+        y.to_owned()
+    };
+
+    let n_frames = 1 + (y_padded.len() - win_length) / hop_length;
+
+    let need_4410 = sample_rates.iter().any(|&r| r == 4410 || r == 882);
+    let need_882 = sample_rates.contains(&882);
+
+    // Two-step resampling (22050 -> 4410 -> 882) avoids direct 44100->882 block attenuation.
+    let y_22050: Array1<Float> = if sr == 22050 {
+        y_padded
+    } else {
+        crate::core::audio::resample(y_padded.view(), sr, 22050)?
+    };
+    let y_4410: Option<Array1<Float>> = if need_4410 {
+        Some(crate::core::audio::resample(y_22050.view(), 22050, 4410)?)
+    } else {
+        None
+    };
+    let y_882: Option<Array1<Float>> = if need_882 {
+        let src = y_4410.as_ref().expect("4410 computed whenever 882 needed");
+        Some(crate::core::audio::resample(src.view(), 4410, 882)?)
+    } else {
+        None
+    };
+
+    let y_22050_f64: Vec<f64> = y_22050.iter().map(|&v| f64::from(v)).collect();
+    let y_4410_f64: Option<Vec<f64>> = y_4410
+        .as_ref()
+        .map(|a| a.iter().map(|&v| f64::from(v)).collect());
+    let y_882_f64: Option<Vec<f64>> = y_882
+        .as_ref()
+        .map(|a| a.iter().map(|&v| f64::from(v)).collect());
+
+    let band_rows: Result<Vec<Vec<Float>>> = (0..n_filters)
+        .into_par_iter()
+        .map(|band| {
+            let fs = sample_rates[band];
+            let sig: &[f64] = match fs {
+                882 => y_882_f64.as_deref().expect("882 computed"),
+                4410 => y_4410_f64.as_deref().expect("4410 computed"),
+                _ => &y_22050_f64,
+            };
+            let filtered = crate::dsp::iir::sosfiltfilt_f64(&fb_sos[band], sig)?;
+            let factor = f64::from(sr) / f64::from(fs);
+            let w = (win_length as f64 / factor).round_ties_even() as usize;
+            let hop_scaled = hop_length as f64 / factor;
+            let mut row = Vec::with_capacity(n_frames);
+            for frame in 0..n_frames {
+                let start = (frame as f64 * hop_scaled).round_ties_even() as usize;
+                let end = (start + w).min(filtered.len());
+                let energy: f64 = if start < end {
+                    filtered[start..end].iter().map(|&v| v * v).sum()
+                } else {
+                    0.0
+                };
+                row.push((factor * energy) as Float);
+            }
+            Ok(row)
+        })
+        .collect();
+
+    let band_rows = band_rows?;
     let mut result = Spectrogram::zeros((n_filters, n_frames));
-
-    // Simple bandpass: for each filter, compute energy in a band around the target frequency
-    for (fi, &freq) in freqs.iter().enumerate() {
-        let bandwidth = freq * (2.0_f32.powf(1.0 / 24.0) - 1.0); // quarter-tone bandwidth
-        let _f_lo = (freq - bandwidth).max(0.0);
-        let _f_hi = freq + bandwidth;
-
-        // For each frame, compute energy via STFT bins in band
-        // (simplified: uses magnitude spectrogram)
-        for t in 0..n_frames {
-            let start = t * hop_length;
-            let end = (start + win_length).min(y.len());
-            let frame = y.slice(ndarray::s![start..end]);
-            let energy: Float =
-                frame.iter().map(|&v| v * v).sum::<Float>() / (end - start) as Float;
-            result[(fi, t)] = energy;
+    for (fi, row) in band_rows.into_iter().enumerate() {
+        for (t, val) in row.into_iter().enumerate() {
+            result[(fi, t)] = val;
         }
     }
 
@@ -1577,5 +1676,62 @@ mod tests {
         )
         .unwrap();
         assert_eq!(spec.nrows(), 513);
+    }
+
+    #[test]
+    fn test_iirt_440hz_selectivity_and_energy() {
+        let sr = 22050_u32;
+        // 10 s sine generated in f64 phase (f32 phase at t=5 s adds -78 dB quantization spurs)
+        // so the 882 Hz tier has >3.5 s ring-down from zero-pad edges.
+        let y = Array1::from_shape_fn(sr as usize * 10, |i| {
+            (2.0 * std::f64::consts::PI * 440.0 * i as f64 / f64::from(sr)).sin() as Float
+        });
+        let out = iirt(y.view(), sr, 2048, 512, true, 0.0, None, 85).unwrap();
+        assert_eq!(out.nrows(), 85);
+        assert!(out.ncols() > 20);
+        // Interior frame (middle of 3 s sine): MIDI 69 = row 45 should be within 1% of 646.1
+        // and every other row at least 90 dB below.
+        let mid = out.ncols() / 2;
+        let peak_energy = out[(45, mid)];
+        let expected = 0.5 * 2048.0 * 10.0_f32.powf(-0.2);
+        assert!(
+            ((peak_energy - expected) / expected).abs() < 0.01,
+            "MIDI 69 energy expected ~{expected:.2}, got {peak_energy:.2}"
+        );
+        for row in 0..85 {
+            if row == 45 {
+                continue;
+            }
+            let db = 10.0 * (out[(row, mid)].max(1e-30) / peak_energy).log10();
+            // On a 10 s zero-padded sine, the 882 Hz tier (ring time ~10-14 s) still carries
+            // ~-88 dB of edge transient (matching librosa.iirt's -87.8 dB at MIDI 26); all
+            // bands in the 4410/22050 Hz tiers (including MIDI 68 and 70) are < -95 dB.
+            let limit = if row < 36 { -85.0 } else { -95.0 };
+            assert!(
+                db < limit,
+                "out-of-band row {row} (MIDI {}) only attenuated {db:.1} dB (limit {limit} dB)",
+                24 + row
+            );
+        }
+    }
+
+    #[test]
+    fn test_iirt_silence_dc_and_invalid_args() {
+        let sr = 22050_u32;
+        let silence = Array1::<Float>::zeros(sr as usize);
+        let out_sil = iirt(silence.view(), sr, 2048, 512, true, 0.0, None, 85).unwrap();
+        assert!(out_sil.iter().all(|&v| v == 0.0));
+
+        let dc = Array1::<Float>::from_elem(sr as usize * 2, 1.0);
+        let out_dc = iirt(dc.view(), sr, 2048, 512, true, 0.0, None, 85).unwrap();
+        assert!(out_dc.iter().all(|v| v.is_finite() && *v >= 0.0));
+
+        // Too-short uncentered audio or too-short centered audio for 882 Hz padlen (27 samples).
+        let tiny = Array1::<Float>::zeros(500);
+        assert!(iirt(tiny.view(), sr, 2048, 512, false, 0.0, None, 85).is_err());
+        assert!(iirt(tiny.view(), sr, 64, 32, true, 0.0, None, 85).is_err());
+        assert!(iirt(silence.view(), 0, 2048, 512, true, 0.0, None, 85).is_err());
+        assert!(iirt(silence.view(), sr, 0, 512, true, 0.0, None, 85).is_err());
+        assert!(iirt(silence.view(), sr, 2048, 0, true, 0.0, None, 85).is_err());
     }
 }

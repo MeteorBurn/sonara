@@ -4,6 +4,7 @@ mod analyze;
 mod array;
 mod beat;
 mod core;
+mod decompose;
 mod effects;
 mod error;
 mod feature;
@@ -25,6 +26,7 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
     analyze::register(m)?;
     beat::register(m)?;
     core::register(m)?;
+    decompose::register(m)?;
     effects::register(m)?;
     feature::register(m)?;
     filters::register(m)?;
@@ -124,6 +126,7 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // --- Core: Spectrum ---
     m.add_function(wrap_pyfunction!(core::spectrum::py_stft, m)?)?;
     m.add_function(wrap_pyfunction!(core::spectrum::py_istft, m)?)?;
+    m.add_function(wrap_pyfunction!(core::spectrum::py_iirt, m)?)?;
     m.add_function(wrap_pyfunction!(core::spectrum::py_power_to_db, m)?)?;
     m.add_function(wrap_pyfunction!(core::spectrum::py_amplitude_to_db, m)?)?;
     m.add_function(wrap_pyfunction!(core::spectrum::py_db_to_power, m)?)?;
@@ -154,6 +157,12 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(core::spectrum::py_interp_harmonics, m)?)?;
     m.add_function(wrap_pyfunction!(core::spectrum::py_f0_harmonics, m)?)?;
 
+    // --- Decompose ---
+    m.add_function(wrap_pyfunction!(decompose::py_hpss, m)?)?;
+    m.add_function(wrap_pyfunction!(decompose::py_decompose_nmf, m)?)?;
+    m.add_function(wrap_pyfunction!(decompose::py_pitch_nmf, m)?)?;
+    m.add_function(wrap_pyfunction!(decompose::py_nn_filter, m)?)?;
+
     // --- Effects ---
     m.add_function(wrap_pyfunction!(effects::py_trim, m)?)?;
     m.add_function(wrap_pyfunction!(effects::py_split, m)?)?;
@@ -173,6 +182,14 @@ fn _sonara(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_function(wrap_pyfunction!(feature::spectral::py_rms, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        feature::spectral::py_logfrequency_spectrogram,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        feature::spectral::py_pitch_spectrogram,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(feature::utils::py_delta, m)?)?;
     m.add_function(wrap_pyfunction!(feature::utils::py_stack_memory, m)?)?;
     m.add_function(wrap_pyfunction!(feature::rhythm::py_tempogram, m)?)?;

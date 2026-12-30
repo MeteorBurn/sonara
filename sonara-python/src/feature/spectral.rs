@@ -1,13 +1,15 @@
 #![allow(non_snake_case)]
 
 use crate::array::{ArrayIn1, ArrayIn2};
-use crate::core::spectrum::parse_vqt_intervals;
+use crate::core::spectrum::{parse_vqt_intervals, OwnedVqtIntervals};
+use crate::filters::{parse_filterbank_norm, parse_fmin_hz};
 use numpy::{IntoPyArray, PyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::error::IntoPyResult;
 use sonara::feature::spectral as rs;
+use sonara::filters::FilterBankWindow;
 
 /// Python `norm` argument for chromagrams (`None`, `1`, `2`, `float('inf')`, or string).
 #[derive(FromPyObject)]
@@ -332,6 +334,139 @@ pub fn py_tonnetz<'py>(
     Ok(result.into_pyarray(py))
 }
 
+/// Logarithmic-frequency spectrogram (`librosa.feature.logfrequency_spectrogram`).
+///
+/// Releases the GIL while running. Do not modify `y` or `S` from another thread
+/// until the call returns.
+#[pyfunction]
+#[pyo3(name = "logfrequency_spectrogram", signature = (*, y=None, S=None, sr=22050.0, n_fft=2048, hop_length=512, power=2.0, n_bins=None, bins_per_octave=12, fmin=None, tuning=Some(0.0), filter_window="triangle", norm=Some(NormInput::Str("slaney".to_string()))))]
+#[allow(clippy::too_many_arguments)]
+pub fn py_logfrequency_spectrogram<'py>(
+    py: Python<'py>,
+    y: Option<ArrayIn1<'py, f32>>,
+    S: Option<ArrayIn2<'py, f32>>,
+    sr: f32,
+    n_fft: usize,
+    hop_length: usize,
+    power: f32,
+    n_bins: Option<usize>,
+    bins_per_octave: usize,
+    fmin: Option<&Bound<'py, PyAny>>,
+    tuning: Option<f32>,
+    filter_window: Option<&str>,
+    norm: Option<NormInput>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let fmin_hz = parse_fmin_hz(fmin)?;
+    let win = match filter_window {
+        None => FilterBankWindow::Boxcar,
+        Some(s) => FilterBankWindow::parse(s).into_pyresult()?,
+    };
+    let nrm = parse_fb_norm_input(norm)?;
+    let y_view = y.as_ref().map(|a| a.as_array());
+    let s_view = S.as_ref().map(|a| a.as_array());
+    let result = py
+        .detach(|| {
+            rs::logfrequency_spectrogram(
+                y_view,
+                s_view,
+                sr,
+                n_fft,
+                hop_length,
+                power,
+                n_bins,
+                bins_per_octave,
+                fmin_hz,
+                tuning,
+                win,
+                nrm,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
+}
+
+/// Musical pitch-anchored spectrogram (`librosa.feature.pitch_spectrogram`).
+///
+/// Releases the GIL while running. Do not modify `y` or `S` from another thread
+/// until the call returns.
+#[pyfunction]
+#[pyo3(name = "pitch_spectrogram", signature = (*, y=None, S=None, sr=22050.0, n_fft=2048, hop_length=512, power=2.0, n_pitches=128, fmin=None, intervals=None, bins_per_octave=None, tuning=Some(0.0), filter_window=None, norm=None))]
+#[allow(clippy::too_many_arguments)]
+pub fn py_pitch_spectrogram<'py>(
+    py: Python<'py>,
+    y: Option<ArrayIn1<'py, f32>>,
+    S: Option<ArrayIn2<'py, f32>>,
+    sr: f32,
+    n_fft: usize,
+    hop_length: usize,
+    power: f32,
+    n_pitches: usize,
+    fmin: Option<&Bound<'py, PyAny>>,
+    intervals: Option<&Bound<'py, PyAny>>,
+    bins_per_octave: Option<usize>,
+    tuning: Option<f32>,
+    filter_window: Option<&str>,
+    norm: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let fmin_hz = parse_fmin_hz(fmin)?;
+    let parsed_intervals = match intervals {
+        Some(obj) if !obj.is_none() => parse_vqt_intervals(obj)?,
+        _ => OwnedVqtIntervals::Equal,
+    };
+    let bpo = bins_per_octave.unwrap_or_else(|| parsed_intervals.default_bins_per_octave());
+    let win = match filter_window {
+        None => FilterBankWindow::Boxcar,
+        Some(s) => FilterBankWindow::parse(s).into_pyresult()?,
+    };
+    let nrm = parse_filterbank_norm(norm)?;
+    let y_view = y.as_ref().map(|a| a.as_array());
+    let s_view = S.as_ref().map(|a| a.as_array());
+    let result = py
+        .detach(|| {
+            rs::pitch_spectrogram(
+                y_view,
+                s_view,
+                sr,
+                n_fft,
+                hop_length,
+                power,
+                n_pitches,
+                fmin_hz,
+                parsed_intervals.as_ref(),
+                bpo,
+                tuning,
+                win,
+                nrm,
+            )
+        })
+        .into_pyresult()?;
+    Ok(result.into_pyarray(py))
+}
+
+pub(crate) fn parse_fb_norm_input(
+    norm: Option<NormInput>,
+) -> PyResult<sonara::filters::FilterBankNorm> {
+    match norm {
+        None => Ok(sonara::filters::FilterBankNorm::None),
+        Some(NormInput::Bool(_)) => Err(PyValueError::new_err(
+            "norm must be None, 'slaney', or a positive float / inf, not bool",
+        )),
+        Some(NormInput::Str(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "none" => Ok(sonara::filters::FilterBankNorm::None),
+            "slaney" => Ok(sonara::filters::FilterBankNorm::Slaney),
+            "1" | "l1" => Ok(sonara::filters::FilterBankNorm::Lp(1.0)),
+            "2" | "l2" => Ok(sonara::filters::FilterBankNorm::Lp(2.0)),
+            "inf" | "linf" | "l_inf" | "max" => {
+                Ok(sonara::filters::FilterBankNorm::Lp(f64::INFINITY))
+            }
+            _ => Err(PyValueError::new_err(format!(
+                "invalid norm {s:?}; expected None, 'slaney', or a positive number / inf"
+            ))),
+        },
+        Some(NormInput::Float(p)) => Ok(sonara::filters::FilterBankNorm::Lp(p)),
+    }
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_melspectrogram, m)?)?;
     m.add_function(wrap_pyfunction!(py_mfcc, m)?)?;
@@ -342,5 +477,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_tonnetz, m)?)?;
     m.add_function(wrap_pyfunction!(py_spectral_centroid, m)?)?;
     m.add_function(wrap_pyfunction!(py_rms, m)?)?;
+    m.add_function(wrap_pyfunction!(py_logfrequency_spectrogram, m)?)?;
+    m.add_function(wrap_pyfunction!(py_pitch_spectrogram, m)?)?;
     Ok(())
 }

@@ -234,3 +234,41 @@ _Avoid_: alignment curve, step map
 **Subsequence alignment**:
 Aligning a query anywhere inside a longer target without pinning the path to the target's start or end.
 _Avoid_: partial DTW, banded DTW
+
+### Pitch representations and decomposition
+
+**Log-frequency spectrogram**:
+A time-frequency representation formed by projecting a short-time spectrum onto geometrically spaced frequency bands, such as semitones or quarter-tones.
+_Avoid_: log spectrogram (confused with decibel scaling), CQT spectrogram
+
+**Pitch spectrogram**:
+A time-frequency representation whose rows correspond to discrete musical pitches under a chosen interval system and tuning, rather than linear frequency bins.
+_Avoid_: note spectrogram, chroma spectrogram
+
+**Interval system**:
+The tuning law that defines the pitch ratios within one octave, such as equal temperament, Pythagorean tuning, or p-limit just intonation.
+_Avoid_: scale (ambiguous with musical mode or amplitude scaling), temperament (excludes just intonation)
+
+**Pitch template**:
+A spectral profile for one musical pitch, modeling its fundamental and harmonic overtones across frequency bins.
+_Avoid_: pitch filter (a filterbank row, not a decomposition atom), harmonic comb
+
+**Residual template**:
+A broadband, non-pitched spectral profile paired with pitch templates in NMF to absorb transients and noise that harmonics cannot explain.
+_Avoid_: noise basis, onset template
+
+**Activation**:
+The frame-by-frame weight of a spectral template over time in a non-negative matrix factorization.
+_Avoid_: gain, envelope, component (the template itself, not its time curve)
+
+**Multi-rate filterbank**:
+A bank of time-domain bandpass filters divided across lower working sample rates by pitch range so narrow low-frequency bands remain accurate.
+_Avoid_: octave filterbank, STFT pitch bank
+
+**Band energy**:
+The squared filtered signal summed over a frame window in a multi-rate filterbank and scaled to the input rate, rather than averaged per sample.
+_Avoid_: mean-square power, band RMS
+
+**Nearest-neighbor filter**:
+A spectrogram filter that replaces each frame by aggregating the similar frames selected by a recurrence matrix, including the frame itself only when the matrix links it.
+_Avoid_: REPET-SIM (the full separation method with minimum masking), temporal smoothing

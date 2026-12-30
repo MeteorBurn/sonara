@@ -150,6 +150,19 @@ CALLS = [
     ("plp", lambda: sonara.plp(short), np.ndarray, (None,)),
     ("onset_strength_multi", lambda: sonara.onset_strength_multi(short, max_size=3, detrend=True), np.ndarray, (1, None)),
     ("peak_pick", lambda: sonara.peak_pick(sonara.onset_strength(short), delta=0.1, method="dp_value"), np.ndarray, (None,)),
+    # libfmp filterbanks & spectrograms
+    ("frequency_filterbank", lambda: sonara.frequency_filterbank(sonara.fft_frequencies(), [100.0, 200.0, 400.0]), np.ndarray, (3, 1025)),
+    ("logfrequency", lambda: sonara.logfrequency(bins_per_octave=24), np.ndarray, (202, 1025)),
+    ("pitch_filterbank", lambda: sonara.pitch_filterbank(), np.ndarray, (128, 1025)),
+    ("logfrequency_spectrogram", lambda: sonara.feature.logfrequency_spectrogram(y=short, bins_per_octave=24), np.ndarray, (202, None)),
+    ("pitch_spectrogram", lambda: sonara.feature.pitch_spectrogram(y=short), np.ndarray, (128, None)),
+    ("pitch_basis", lambda: sonara.pitch_basis(), np.ndarray, (1025, 89)),
+    ("semitone_filterbank", lambda: sonara.semitone_filterbank()[1], np.ndarray, (85,)),
+    ("hpss", lambda: sonara.decompose.hpss(POWER)[0], np.ndarray, (1025, FRAMES)),
+    ("decompose_nmf", lambda: sonara.decompose.decompose_nmf(POWER[:32, :16], n_components=4, n_iter=10)[0], np.ndarray, (32, 4)),
+    ("pitch_nmf", lambda: sonara.decompose.pitch_nmf(np.sqrt(POWER)[:, :16], max_iter=10)[1], np.ndarray, (89, 16)),
+    ("nn_filter", lambda: sonara.decompose.nn_filter(HPCP[:, :24], aggregate="median", k=5), np.ndarray, (12, 24)),
+    ("iirt", lambda: sonara.iirt(y), np.ndarray, (85, None)),
 ]
 
 

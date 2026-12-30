@@ -200,6 +200,18 @@ CALLS = {
     "plp": lambda s, i: s.plp(i.y),
     "onset_strength_multi": lambda s, i: s.onset_strength_multi(i.y, max_size=3, detrend=True),
     "peak_pick": lambda s, i: s.peak_pick(s.onset_strength(i.y), delta=0.1, method="dp_value"),
+    "frequency_filterbank": lambda s, i: s.frequency_filterbank(i.F, [100.0, 200.0, 400.0, 800.0]),
+    "logfrequency": lambda s, i: s.logfrequency(bins_per_octave=24),
+    "pitch_filterbank": lambda s, i: s.pitch_filterbank(),
+    "logfrequency_spectrogram": lambda s, i: s.feature.logfrequency_spectrogram(y=i.y, bins_per_octave=24),
+    "pitch_spectrogram": lambda s, i: s.feature.pitch_spectrogram(y=i.y),
+    "pitch_basis": lambda s, i: s.pitch_basis(),
+    "semitone_filterbank": lambda s, i: s.semitone_filterbank()[1],
+    "hpss": lambda s, i: s.decompose.hpss(i.M)[0],
+    "decompose_nmf": lambda s, i: s.decompose.decompose_nmf(i.P[:64, :32], n_components=4, n_iter=20)[0],
+    "pitch_nmf": lambda s, i: s.decompose.pitch_nmf(i.M[:, :32], max_iter=20)[1],
+    "nn_filter": lambda s, i: s.decompose.nn_filter(i.H[:, ::2], aggregate="median"),
+    "iirt": lambda s, i: s.iirt(i.y),
 }
 
 # The same with librosa, where it has such a function

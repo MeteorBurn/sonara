@@ -1,9 +1,10 @@
 //! IIR (Infinite Impulse Response) digital filter implementations.
 //!
-//! Replaces scipy.signal.lfilter, filtfilt, and sosfiltfilt.
-//! Used for preemphasis and deemphasis.
+//! Replaces scipy.signal.lfilter, filtfilt, sosfiltfilt, and elliptic bandpass SOS design.
+//! Used for preemphasis, deemphasis, and iirt.
 
 use ndarray::{Array1, ArrayView1};
+use num_complex::Complex64;
 
 use crate::error::{Result, SonaraError};
 use crate::types::Float;
@@ -70,82 +71,405 @@ pub fn lfilter(
     Ok(y)
 }
 
+/// Compute steady-state initial conditions for Direct Form II Transposed `lfilter`
+/// given unit-step input (matching `scipy.signal.lfilter_zi`).
+fn lfilter_zi_f64(b_norm: &[f64], a_norm: &[f64]) -> Vec<f64> {
+    let order = b_norm.len().max(a_norm.len());
+    if order <= 1 {
+        return Vec::new();
+    }
+    let n_state = order - 1;
+    let sum_a: f64 = a_norm.iter().sum();
+    if sum_a.abs() <= 1e-15 {
+        return vec![0.0; n_state];
+    }
+    let h: f64 = b_norm.iter().sum::<f64>() / sum_a;
+    let mut zi = vec![0.0_f64; n_state];
+    let mut next_z = 0.0_f64;
+    for j in (0..n_state).rev() {
+        let b_next = b_norm.get(j + 1).copied().unwrap_or(0.0);
+        let a_next = a_norm.get(j + 1).copied().unwrap_or(0.0);
+        let z = b_next - h * a_next + next_z;
+        zi[j] = z;
+        next_z = z;
+    }
+    zi
+}
+
+/// Apply Direct Form II Transposed IIR filter in `f64` with initial state `zi * x0`.
+fn lfilter_f64_with_zi(b_norm: &[f64], a_norm: &[f64], x: &[f64], zi: &[f64], x0: f64) -> Vec<f64> {
+    let order = b_norm.len().max(a_norm.len());
+    let n_state = order.saturating_sub(1);
+    let mut state: Vec<f64> = zi.iter().map(|&z| z * x0).collect();
+    state.resize(n_state, 0.0);
+    let b0 = b_norm[0];
+
+    let mut y = Vec::with_capacity(x.len());
+    for &xi in x {
+        let yi = b0 * xi + state.first().copied().unwrap_or(0.0);
+        y.push(yi);
+        for j in 0..n_state {
+            let b_next = b_norm.get(j + 1).copied().unwrap_or(0.0);
+            let a_next = a_norm.get(j + 1).copied().unwrap_or(0.0);
+            let s_next = state.get(j + 1).copied().unwrap_or(0.0);
+            state[j] = b_next * xi - a_next * yi + s_next;
+        }
+    }
+    y
+}
+
+/// Odd-reflection edge extension of length `pad_len` on both ends (matching SciPy `_validate_pad`).
+fn odd_ext_f64(x: &[f64], pad_len: usize) -> Vec<f64> {
+    let n = x.len();
+    let mut ext = Vec::with_capacity(n + 2 * pad_len);
+    let x0 = x[0];
+    for i in (1..=pad_len).rev() {
+        ext.push(2.0 * x0 - x[i]);
+    }
+    ext.extend_from_slice(x);
+    let x_last = x[n - 1];
+    for i in 1..=pad_len {
+        ext.push(2.0 * x_last - x[n - 1 - i]);
+    }
+    ext
+}
+
 /// Apply an IIR filter forward and backward for zero-phase filtering.
 ///
-/// Equivalent to scipy.signal.filtfilt. The result has zero phase distortion
-/// and double the filter order.
+/// Equivalent to `scipy.signal.filtfilt` with odd-reflection padding (`3 * max(len(a), len(b))`)
+/// and steady-state `lfilter_zi` initial conditions (`f64` internal state).
 ///
-/// - `b`: Numerator coefficients
-/// - `a`: Denominator coefficients
-/// - `x`: Input signal
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `b` or `a` is empty, non-finite, or `a[0] == 0`,
+/// or `x` contains non-finite samples; returns [`SonaraError::InsufficientData`] if
+/// `x.len() <= 3 * max(len(a), len(b))`.
 pub fn filtfilt(
     b: ArrayView1<Float>,
     a: ArrayView1<Float>,
     x: ArrayView1<Float>,
 ) -> Result<Array1<Float>> {
+    if a.is_empty() || b.is_empty() {
+        return Err(SonaraError::InvalidParameter {
+            param: "b/a",
+            reason: "filter coefficients must not be empty".into(),
+        });
+    }
+    if b.iter().any(|v| !v.is_finite()) || a.iter().any(|v| !v.is_finite()) {
+        return Err(SonaraError::InvalidParameter {
+            param: "b/a",
+            reason: "filter coefficients must be finite".into(),
+        });
+    }
+    if a[0] == 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "a",
+            reason: "a[0] must be non-zero".into(),
+        });
+    }
+    if x.iter().any(|v| !v.is_finite()) {
+        return Err(SonaraError::InvalidParameter {
+            param: "x",
+            reason: "input signal must be finite".into(),
+        });
+    }
+
+    let pad_len = 3 * a.len().max(b.len());
     let n = x.len();
-    if n < 3 {
-        return Err(SonaraError::InsufficientData { needed: 3, got: n });
+    if n <= pad_len {
+        return Err(SonaraError::InsufficientData {
+            needed: pad_len + 1,
+            got: n,
+        });
     }
 
-    // Pad length: 3 * max(len(a), len(b))
-    let pad_len = 3 * (a.len().max(b.len()));
-    let pad_len = pad_len.min(n - 1);
+    let a0 = f64::from(a[0]);
+    let b_norm: Vec<f64> = b.iter().map(|&v| f64::from(v) / a0).collect();
+    let a_norm: Vec<f64> = a.iter().map(|&v| f64::from(v) / a0).collect();
+    let zi = lfilter_zi_f64(&b_norm, &a_norm);
 
-    // Edge padding by reflection
-    let mut padded = Array1::<Float>::zeros(n + 2 * pad_len);
+    let x_f64: Vec<f64> = x.iter().map(|&v| f64::from(v)).collect();
+    let ext = odd_ext_f64(&x_f64, pad_len);
 
-    // Reflect left edge
-    for i in 0..pad_len {
-        padded[pad_len - 1 - i] = 2.0 * x[0] - x[i + 1];
-    }
-    // Copy signal
-    for i in 0..n {
-        padded[pad_len + i] = x[i];
-    }
-    // Reflect right edge
-    for i in 0..pad_len {
-        padded[pad_len + n + i] = 2.0 * x[n - 1] - x[n - 2 - i];
-    }
+    let mut fwd = lfilter_f64_with_zi(&b_norm, &a_norm, &ext, &zi, ext[0]);
+    fwd.reverse();
+    let mut bwd = lfilter_f64_with_zi(&b_norm, &a_norm, &fwd, &zi, fwd[0]);
+    bwd.reverse();
 
-    // Forward pass
-    let forward = lfilter(b, a, padded.view())?;
-
-    // Reverse
-    let mut reversed = Array1::<Float>::zeros(forward.len());
-    for i in 0..forward.len() {
-        reversed[i] = forward[forward.len() - 1 - i];
-    }
-
-    // Backward pass
-    let backward = lfilter(b, a, reversed.view())?;
-
-    // Reverse again and trim padding
-    let mut result = Array1::<Float>::zeros(n);
-    for i in 0..n {
-        result[i] = backward[backward.len() - 1 - pad_len - i];
-    }
-
-    Ok(result)
+    Ok(Array1::from_iter(
+        bwd[pad_len..pad_len + n].iter().map(|&v| v as Float),
+    ))
 }
 
-/// Second-order sections (biquad cascade) filter — forward and backward.
-///
-/// Equivalent to scipy.signal.sosfiltfilt.
-///
-/// - `sos`: Second-order sections, shape (n_sections, 6). Each row is [b0, b1, b2, a0, a1, a2].
-/// - `x`: Input signal
-pub fn sosfiltfilt(sos: &[&[Float; 6]], x: ArrayView1<Float>) -> Result<Array1<Float>> {
-    let mut result = x.to_owned();
+/// Compute steady-state `sosfilt_zi` for normalized second-order sections in `f64`
+/// (matching `scipy.signal.sosfilt_zi`).
+fn sosfilt_zi_f64(sos_norm: &[[f64; 6]]) -> Vec<[f64; 2]> {
+    let mut zi = Vec::with_capacity(sos_norm.len());
+    let mut scale = 1.0_f64;
+    for s in sos_norm {
+        let [b0, b1, b2, _, a1, a2] = *s;
+        let denom = 1.0 + a1 + a2;
+        let h = if denom.abs() > 1e-15 {
+            (b0 + b1 + b2) / denom
+        } else {
+            0.0
+        };
+        let z2 = b2 - h * a2;
+        let z1 = b1 - h * a1 + z2;
+        zi.push([z1 * scale, z2 * scale]);
+        scale *= h;
+    }
+    zi
+}
 
-    // Apply each section as filtfilt
-    for section in sos {
-        let b = Array1::from_vec(vec![section[0], section[1], section[2]]);
-        let a = Array1::from_vec(vec![section[3], section[4], section[5]]);
-        result = filtfilt(b.view(), a.view(), result.view())?;
+/// Apply an entire SOS cascade in Direct Form II Transposed (`f64`) with initial state `zi * x0`.
+fn sosfilt_f64_with_zi(sos_norm: &[[f64; 6]], x: &[f64], zi: &[[f64; 2]], x0: f64) -> Vec<f64> {
+    let mut state: Vec<[f64; 2]> = zi.iter().map(|&[z0, z1]| [z0 * x0, z1 * x0]).collect();
+    let mut out = Vec::with_capacity(x.len());
+
+    for &sample in x {
+        let mut v = sample;
+        for (sec, st) in sos_norm.iter().zip(state.iter_mut()) {
+            let [b0, b1, b2, _, a1, a2] = *sec;
+            let y = b0 * v + st[0];
+            st[0] = b1 * v - a1 * y + st[1];
+            st[1] = b2 * v - a2 * y;
+            v = y;
+        }
+        out.push(v);
+    }
+    out
+}
+
+/// Second-order sections (biquad cascade) forward-backward zero-phase filter in `f64`.
+///
+/// Matches `scipy.signal.sosfiltfilt` exactly: odd-reflection padding of length
+/// `3 * (2 * L + 1 - min(#(b2 == 0), #(a2 == 0)))`, steady-state `sosfilt_zi` initial conditions,
+/// and whole-cascade forward then backward filtering.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `sos` is empty, has non-finite coefficients or
+/// `a0 == 0`, or `x` contains non-finite samples; returns [`SonaraError::InsufficientData`] if
+/// `x.len() <= padlen`.
+pub fn sosfiltfilt_f64(sos: &[[f64; 6]], x: &[f64]) -> Result<Vec<f64>> {
+    if sos.is_empty() {
+        return Err(SonaraError::InvalidParameter {
+            param: "sos",
+            reason: "must contain at least one section".into(),
+        });
+    }
+    let mut sos_norm = Vec::with_capacity(sos.len());
+    for (idx, sec) in sos.iter().enumerate() {
+        if sec.iter().any(|v| !v.is_finite()) {
+            return Err(SonaraError::InvalidParameter {
+                param: "sos",
+                reason: format!("section {idx} contains non-finite coefficient"),
+            });
+        }
+        let a0 = sec[3];
+        if a0 == 0.0 {
+            return Err(SonaraError::InvalidParameter {
+                param: "sos",
+                reason: format!("section {idx} has a0 == 0"),
+            });
+        }
+        sos_norm.push([
+            sec[0] / a0,
+            sec[1] / a0,
+            sec[2] / a0,
+            1.0,
+            sec[4] / a0,
+            sec[5] / a0,
+        ]);
+    }
+    if x.iter().any(|v| !v.is_finite()) {
+        return Err(SonaraError::InvalidParameter {
+            param: "x",
+            reason: "input signal must be finite".into(),
+        });
     }
 
-    Ok(result)
+    let n_zero_b2 = sos_norm.iter().filter(|s| s[2] == 0.0).count();
+    let n_zero_a2 = sos_norm.iter().filter(|s| s[5] == 0.0).count();
+    let ntaps = 2 * sos_norm.len() + 1 - n_zero_b2.min(n_zero_a2);
+    let pad_len = 3 * ntaps;
+
+    let n = x.len();
+    if n <= pad_len {
+        return Err(SonaraError::InsufficientData {
+            needed: pad_len + 1,
+            got: n,
+        });
+    }
+
+    let ext = odd_ext_f64(x, pad_len);
+    let zi = sosfilt_zi_f64(&sos_norm);
+
+    let mut fwd = sosfilt_f64_with_zi(&sos_norm, &ext, &zi, ext[0]);
+    fwd.reverse();
+    let mut bwd = sosfilt_f64_with_zi(&sos_norm, &fwd, &zi, fwd[0]);
+    bwd.reverse();
+
+    Ok(bwd[pad_len..pad_len + n].to_vec())
+}
+
+/// Second-order sections (biquad cascade) filter — forward and backward (`f32` wrapper).
+///
+/// Equivalent to `scipy.signal.sosfiltfilt`, running the whole cascade in `f64` with
+/// steady-state `sosfilt_zi` initial conditions and SciPy's odd-reflection pad length.
+///
+/// # Errors
+///
+/// Propagates validation and insufficient-length errors from [`sosfiltfilt_f64`].
+pub fn sosfiltfilt(sos: &[&[Float; 6]], x: ArrayView1<Float>) -> Result<Array1<Float>> {
+    let sos_f64: Vec<[f64; 6]> = sos
+        .iter()
+        .map(|s| {
+            [
+                f64::from(s[0]),
+                f64::from(s[1]),
+                f64::from(s[2]),
+                f64::from(s[3]),
+                f64::from(s[4]),
+                f64::from(s[5]),
+            ]
+        })
+        .collect();
+    let x_f64: Vec<f64> = x.iter().map(|&v| f64::from(v)).collect();
+    let y_f64 = sosfiltfilt_f64(&sos_f64, &x_f64)?;
+    Ok(Array1::from_iter(y_f64.into_iter().map(|v| v as Float)))
+}
+
+// Elliptic low-pass analog prototypes for passband ripple 1 dB, stopband attenuation 50 dB
+// (Orfanidis 2006, verified against `scipy.signal.ellipap(N, 1, 50)` to 3e-15).
+const ELLIP_K4: f64 = 0.524_058_436_103_692_3;
+const ELLIP_Z4: [f64; 2] = [2.042_553_412_668_934, 4.664_439_710_622_709];
+const ELLIP_P4: [(f64, f64); 2] = [
+    (-0.119_489_332_367_127_87, 0.989_767_327_270_062_3),
+    (-0.352_871_561_755_719_04, 0.446_676_005_987_971_47),
+];
+const ELLIP_G4: f64 = 0.003_162_277_660_168_380_3;
+
+const ELLIP_Z5: [f64; 2] = [1.457_934_443_123_508_6, 2.152_300_631_080_973_6];
+const ELLIP_P5: [(f64, f64); 2] = [
+    (-0.062_612_649_680_538_7, 0.996_012_856_918_067_5),
+    (-0.227_138_582_640_301_93, 0.694_939_274_684_208_1),
+];
+const ELLIP_P5_REAL: f64 = -0.347_859_716_716_660_6;
+const ELLIP_G5: f64 = 0.018_807_850_797_134_082;
+
+/// Design a pure-Rust digital elliptic bandpass filter in second-order sections (`f64`) for
+/// Chroma Toolbox / `librosa.filters.semitone_filterbank` (`Q = 25`, passband `±2%`,
+/// stopband `±4%`, 1 dB passband ripple, 50 dB stopband attenuation).
+///
+/// Uses exact order selection (`N = 4` or `N = 5`), Orfanidis (2006) low-pass to band-pass
+/// transformation, and bilinear transform (`s = (z - 1) / (z + 1)`).
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `fc` or `fs` is non-finite or non-positive, or
+/// if the stopband upper edge `1.04 * fc` reaches or exceeds Nyquist `fs / 2`.
+pub fn design_semitone_elliptic_sos(fc: f64, fs: f64) -> Result<Vec<[f64; 6]>> {
+    if !fc.is_finite() || fc <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "fc",
+            reason: format!("must be finite and > 0, got {fc}"),
+        });
+    }
+    if !fs.is_finite() || fs <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "fs",
+            reason: format!("must be finite and > 0, got {fs}"),
+        });
+    }
+    let nyq = 0.5 * fs;
+    if 1.04 * fc >= nyq {
+        return Err(SonaraError::InvalidParameter {
+            param: "fc",
+            reason: format!(
+                "upper stopband edge (1.04 * {fc} = {:.2} Hz) must be < Nyquist ({nyq} Hz)",
+                1.04 * fc
+            ),
+        });
+    }
+
+    let prewarp = |f: f64| (std::f64::consts::PI * f / fs).tan();
+    let p1 = prewarp(0.98 * fc);
+    let p2 = prewarp(1.02 * fc);
+    let s1 = prewarp(0.96 * fc);
+    let s2 = prewarp(1.04 * fc);
+    let bw = p2 - p1;
+    let w2 = p1 * p2;
+
+    let nat = ((s1 * s1 - w2) / (s1 * bw))
+        .abs()
+        .min(((s2 * s2 - w2) / (s2 * bw)).abs());
+
+    let (order, z_im, p_pairs, p_real, mut gain) = if nat * ELLIP_K4 >= 1.0 {
+        (4_usize, ELLIP_Z4, ELLIP_P4, None, ELLIP_G4)
+    } else {
+        (5_usize, ELLIP_Z5, ELLIP_P5, Some(ELLIP_P5_REAL), ELLIP_G5)
+    };
+
+    let upper_roots = |r: Complex64| -> [Complex64; 2] {
+        let h = r * (0.5 * bw);
+        let d = (h * h - Complex64::new(w2, 0.0)).sqrt();
+        let mut a = h + d;
+        let mut b = h - d;
+        if a.im < 0.0 {
+            a = a.conj();
+        }
+        if b.im < 0.0 {
+            b = b.conj();
+        }
+        if a.im <= b.im {
+            [a, b]
+        } else {
+            [b, a]
+        }
+    };
+
+    let one = Complex64::new(1.0, 0.0);
+    let bilinear = |s: Complex64| (one + s) / (one - s);
+
+    let mut sections = Vec::with_capacity(order);
+    for (&zi, &(pr, pi)) in z_im.iter().zip(&p_pairs) {
+        let zs = upper_roots(Complex64::new(0.0, zi));
+        let ps = upper_roots(Complex64::new(pr, pi));
+        for (sz, sp) in zs.into_iter().zip(ps) {
+            gain *= (one - sz).norm_sqr() / (one - sp).norm_sqr();
+            let zd = bilinear(sz);
+            let pd = bilinear(sp);
+            sections.push([
+                1.0,
+                -2.0 * zd.re,
+                zd.norm_sqr(),
+                1.0,
+                -2.0 * pd.re,
+                pd.norm_sqr(),
+            ]);
+        }
+    }
+
+    if let Some(pr) = p_real {
+        let sp = upper_roots(Complex64::new(pr, 0.0))[0];
+        gain *= bw / (one - sp).norm_sqr();
+        let pd = bilinear(sp);
+        sections.push([1.0, 0.0, -1.0, 1.0, -2.0 * pd.re, pd.norm_sqr()]);
+    }
+
+    // Place poles nearest the unit circle last (matching SciPy zpk2sos convention).
+    sections.sort_by(|a, b| a[5].total_cmp(&b[5]));
+
+    let per_sec_gain = gain.abs().powf(1.0 / order as f64);
+    for sec in &mut sections {
+        sec[0] *= per_sec_gain;
+        sec[1] *= per_sec_gain;
+        sec[2] *= per_sec_gain;
+    }
+
+    Ok(sections)
 }
 
 #[cfg(test)]
@@ -256,5 +580,66 @@ mod tests {
             .map(|w| (w[1] - w[0]).abs())
             .sum::<Float>();
         assert!(diff_double < diff_single, "filtfilt should be smoother");
+    }
+
+    #[test]
+    fn test_design_semitone_elliptic_midi_69_vector_and_order_5() {
+        // Test vector from findings.md (440 Hz at 4410 Hz, 4 sections, [g, b1, g, 1, a1, a2]).
+        let sos = design_semitone_elliptic_sos(440.0, 4410.0).unwrap();
+        assert_eq!(sos.len(), 4);
+        let g = 0.236_667_242_695_199_12_f64;
+        let expected = [
+            (-0.365_792_713_940_093, -1.606_052_708_790_736_4, 0.991_122_444_897_197_9),
+            (-0.398_317_192_072_261_74, -1.619_245_395_567_106_4, 0.991_258_103_439_485_3),
+            (-0.375_998_070_138_467_9, -1.602_583_983_571_660_9, 0.996_957_326_640_957_2),
+            (-0.390_222_923_208_289_55, -1.631_742_028_140_566_1, 0.997_059_677_814_025),
+        ];
+        for (sec, (b1, a1, a2)) in sos.iter().zip(expected) {
+            assert_abs_diff_eq!(sec[0], g, epsilon = 1e-12);
+            assert_abs_diff_eq!(sec[1], b1, epsilon = 1e-12);
+            assert_abs_diff_eq!(sec[2], g, epsilon = 1e-12);
+            assert_abs_diff_eq!(sec[3], 1.0, epsilon = 1e-15);
+            assert_abs_diff_eq!(sec[4], a1, epsilon = 1e-12);
+            assert_abs_diff_eq!(sec[5], a2, epsilon = 1e-12);
+        }
+
+        // Order-5 case: MIDI 93 at tuning +0.5 (4410 Hz).
+        let fc_93_plus = 440.0 * ((93.5 - 69.0) / 12.0_f64).exp2();
+        let sos5 = design_semitone_elliptic_sos(fc_93_plus, 4410.0).unwrap();
+        assert_eq!(sos5.len(), 5);
+
+        // Nyquist overflow must error.
+        assert!(design_semitone_elliptic_sos(11000.0, 22050.0).is_err());
+    }
+
+    #[test]
+    fn test_sosfiltfilt_f64_constant_and_passband_attenuation() {
+        let sos = design_semitone_elliptic_sos(440.0, 4410.0).unwrap();
+        // Pure 440 Hz tone at 4410 Hz (3 s so edge ring-down > 1 s): -2 dB after two passes.
+        let n = 4410 * 3;
+        let x: Vec<f64> = (0..n)
+            .map(|i| (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 4410.0).sin())
+            .collect();
+        let y = sosfiltfilt_f64(&sos, &x).unwrap();
+        let rms_in: f64 = (x[4410..8820].iter().map(|v| v * v).sum::<f64>() / 4410.0).sqrt();
+        let rms_out: f64 = (y[4410..8820].iter().map(|v| v * v).sum::<f64>() / 4410.0).sqrt();
+        let gain_db = 20.0 * (rms_out / rms_in).log10();
+        assert!(
+            (gain_db - (-2.0)).abs() < 0.05,
+            "expected ~-2.0 dB at band center, got {gain_db:.4} dB"
+        );
+
+        // Out-of-band 500 Hz tone (>2 semitones away) is attenuated by >95 dB.
+        let x_oob: Vec<f64> = (0..n)
+            .map(|i| (2.0 * std::f64::consts::PI * 500.0 * i as f64 / 4410.0).sin())
+            .collect();
+        let y_oob = sosfiltfilt_f64(&sos, &x_oob).unwrap();
+        let rms_oob: f64 = (y_oob[4410..8820].iter().map(|v| v * v).sum::<f64>() / 4410.0).sqrt();
+        let oob_db = 20.0 * (rms_oob / rms_in).log10();
+        assert!(oob_db < -95.0, "expected <-95 dB out of band, got {oob_db:.2} dB");
+
+        // Too-short signal (<= 27 samples for L=4) must error.
+        assert!(sosfiltfilt_f64(&sos, &vec![0.0; 27]).is_err());
+        assert!(sosfiltfilt_f64(&[], &x).is_err());
     }
 }

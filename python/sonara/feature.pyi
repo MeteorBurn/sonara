@@ -7,7 +7,8 @@ from numpy.typing import ArrayLike
 from . import _AudioInput, _SpectrogramArray, _SpectrogramInput
 from . import chroma_cens as chroma_cens, chroma_cqt as chroma_cqt, chroma_stft as chroma_stft
 from . import chroma_vqt as chroma_vqt, delta as delta, fourier_tempogram as fourier_tempogram
-from . import hybrid_tempogram as hybrid_tempogram, melspectrogram as melspectrogram, mfcc as mfcc
+from . import hybrid_tempogram as hybrid_tempogram, logfrequency_spectrogram as logfrequency_spectrogram
+from . import melspectrogram as melspectrogram, mfcc as mfcc, pitch_spectrogram as pitch_spectrogram
 from . import rms as rms, spectral_centroid as spectral_centroid, stack_memory as stack_memory
 from . import tempogram as tempogram, tempogram_ratio as tempogram_ratio, tonnetz as tonnetz
 

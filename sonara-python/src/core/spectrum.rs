@@ -1,4 +1,5 @@
 use crate::array::{ArrayIn1, ArrayIn2};
+use crate::filters::parse_fmin_hz;
 use numpy::{Complex32, IntoPyArray, PyArray1, PyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -633,9 +634,37 @@ pub fn py_f0_harmonics<'py>(
     .into_pyresult()
 }
 
+/// Multi-rate elliptic SOS IIR pitch transform (`librosa.iirt(..., flayout="sos")`).
+///
+/// Releases the GIL while running. Do not modify `y` from another thread until
+/// the call returns.
+#[pyfunction]
+#[pyo3(name = "iirt", signature = (y, *, sr=22050, win_length=2048, hop_length=None, center=true, tuning=0.0, fmin=None, n_filters=85))]
+#[allow(clippy::too_many_arguments)]
+pub fn py_iirt<'py>(
+    py: Python<'py>,
+    y: ArrayIn1<'py, f32>,
+    sr: u32,
+    win_length: usize,
+    hop_length: Option<usize>,
+    center: bool,
+    tuning: f32,
+    fmin: Option<&Bound<'py, PyAny>>,
+    n_filters: usize,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let fmin_hz = parse_fmin_hz(fmin)?;
+    let hop = hop_length.unwrap_or(win_length / 4);
+    let y_view = y.as_array();
+    let out = py
+        .detach(|| rs::iirt(y_view, sr, win_length, hop, center, tuning, fmin_hz, n_filters))
+        .into_pyresult()?;
+    Ok(out.into_pyarray(py))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_stft, m)?)?;
     m.add_function(wrap_pyfunction!(py_istft, m)?)?;
+    m.add_function(wrap_pyfunction!(py_iirt, m)?)?;
     m.add_function(wrap_pyfunction!(py_power_to_db, m)?)?;
     m.add_function(wrap_pyfunction!(py_amplitude_to_db, m)?)?;
     m.add_function(wrap_pyfunction!(py_db_to_power, m)?)?;

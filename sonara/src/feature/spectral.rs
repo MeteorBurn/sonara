@@ -17,9 +17,10 @@ use std::f32::consts::PI;
 use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2};
 use rayon::prelude::*;
 
-use crate::core::{constantq, convert, spectrum};
+use crate::core::constantq::VqtIntervals;
+use crate::core::{constantq, convert, pitch, spectrum};
 use crate::error::{Result, SonaraError};
-use crate::filters;
+use crate::filters::{self, FilterBankNorm, FilterBankWindow};
 use crate::types::*;
 use crate::util::utils;
 
@@ -219,6 +220,185 @@ fn melspectrogram_fused(
     }
 
     Ok(mel_spec)
+}
+
+/// Resolve a non-negative STFT spectrogram from either `y` or precomputed `s` for musical
+/// filterbank projections.
+fn resolve_filterbank_spectrogram(
+    y: Option<ArrayView1<Float>>,
+    s: Option<ArrayView2<Float>>,
+    sr: Float,
+    n_fft: usize,
+    hop_length: usize,
+    power: Float,
+) -> Result<(Spectrogram, usize)> {
+    if !sr.is_finite() || sr <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "sr",
+            reason: format!("must be finite and > 0, got {sr}"),
+        });
+    }
+    if !power.is_finite() || power <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "power",
+            reason: format!("must be finite and > 0, got {power}"),
+        });
+    }
+    match (y, s) {
+        (_, Some(s_mat)) => {
+            validate_nonneg_matrix(s_mat, "S")?;
+            if s_mat.nrows() < 2 {
+                return Err(SonaraError::InvalidParameter {
+                    param: "S",
+                    reason: format!("must have at least 2 frequency bins, got {}", s_mat.nrows()),
+                });
+            }
+            let n_fft_eff = 2 * (s_mat.nrows() - 1);
+            Ok((s_mat.to_owned(), n_fft_eff))
+        }
+        (Some(y_arr), None) => {
+            if n_fft < 2 {
+                return Err(SonaraError::InvalidParameter {
+                    param: "n_fft",
+                    reason: format!("must be >= 2, got {n_fft}"),
+                });
+            }
+            if hop_length == 0 {
+                return Err(SonaraError::InvalidParameter {
+                    param: "hop_length",
+                    reason: "must be > 0".into(),
+                });
+            }
+            utils::valid_audio(y_arr)?;
+            let (spec, _) = spectrum::spectrogram(
+                Some(y_arr),
+                None,
+                n_fft,
+                hop_length,
+                power,
+                &WindowSpec::Named("hann".into()),
+                true,
+                PadMode::Constant,
+            )?;
+            Ok((spec, n_fft))
+        }
+        (None, None) => Err(SonaraError::InvalidParameter {
+            param: "y/S",
+            reason: "either y or S must be provided".into(),
+        }),
+    }
+}
+
+/// Compute a logarithmic-frequency spectrogram by projecting an STFT spectrogram through
+/// [`filters::logfrequency`].
+///
+/// Mirrors `librosa.feature.logfrequency_spectrogram` (1.1.0). When `tuning` is `None` and
+/// `y` is given, tuning is estimated via [`pitch::estimate_tuning`].
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `S` is provided, inputs contain
+/// non-finite or negative values, or any filterbank/STFT parameter is invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn logfrequency_spectrogram(
+    y: Option<ArrayView1<Float>>,
+    s: Option<ArrayView2<Float>>,
+    sr: Float,
+    n_fft: usize,
+    hop_length: usize,
+    power: Float,
+    n_bins: Option<usize>,
+    bins_per_octave: usize,
+    fmin: Option<Float>,
+    tuning: Option<Float>,
+    filter_window: FilterBankWindow,
+    norm: FilterBankNorm,
+) -> Result<Spectrogram> {
+    let (spec, n_fft_eff) = resolve_filterbank_spectrogram(y, s, sr, n_fft, hop_length, power)?;
+    let tuning_val = match tuning {
+        Some(t) => t,
+        None => match y {
+            Some(y_arr) => pitch::estimate_tuning(
+                Some(y_arr),
+                sr.round().max(1.0) as u32,
+                Some(n_fft_eff),
+                None,
+                Some(bins_per_octave),
+            )?,
+            None => 0.0,
+        },
+    };
+    let fb = filters::logfrequency(
+        sr,
+        n_fft_eff,
+        n_bins,
+        bins_per_octave,
+        fmin,
+        tuning_val,
+        filter_window,
+        norm,
+    )?;
+    Ok(fb.dot(&spec))
+}
+
+/// Compute a musical pitch-anchored spectrogram by projecting an STFT spectrogram through
+/// [`filters::pitch_filterbank`] (Müller FMP C3S1 / `librosa.feature.pitch_spectrogram`).
+///
+/// When `tuning` is `None`, `intervals` is [`VqtIntervals::Equal`], and `y` is given, tuning is
+/// estimated via [`pitch::estimate_tuning`].
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `S` is provided, inputs contain
+/// non-finite or negative values, or any filterbank/STFT parameter is invalid.
+#[allow(clippy::too_many_arguments)]
+pub fn pitch_spectrogram(
+    y: Option<ArrayView1<Float>>,
+    s: Option<ArrayView2<Float>>,
+    sr: Float,
+    n_fft: usize,
+    hop_length: usize,
+    power: Float,
+    n_pitches: usize,
+    fmin: Option<Float>,
+    intervals: VqtIntervals<'_>,
+    bins_per_octave: usize,
+    tuning: Option<Float>,
+    filter_window: FilterBankWindow,
+    norm: FilterBankNorm,
+) -> Result<Spectrogram> {
+    let (spec, n_fft_eff) = resolve_filterbank_spectrogram(y, s, sr, n_fft, hop_length, power)?;
+    let tuning_val = match tuning {
+        Some(t) => t,
+        None => {
+            if matches!(intervals, VqtIntervals::Equal) {
+                match y {
+                    Some(y_arr) => pitch::estimate_tuning(
+                        Some(y_arr),
+                        sr.round().max(1.0) as u32,
+                        Some(n_fft_eff),
+                        None,
+                        Some(bins_per_octave),
+                    )?,
+                    None => 0.0,
+                }
+            } else {
+                0.0
+            }
+        }
+    };
+    let fb = filters::pitch_filterbank(
+        sr,
+        n_fft_eff,
+        n_pitches,
+        fmin,
+        intervals,
+        bins_per_octave,
+        tuning_val,
+        filter_window,
+        norm,
+    )?;
+    Ok(fb.dot(&spec))
 }
 
 /// Mel-frequency cepstral coefficients (MFCCs).
@@ -2183,5 +2363,115 @@ mod tests {
         let sc =
             spectral_contrast(Some(y.view()), None, 22050.0, 2048, 512, 6, 200.0, 0.02).unwrap();
         assert_eq!(sc.nrows(), 7); // n_bands + 1
+    }
+
+    #[test]
+    fn test_pitch_spectrogram_440hz_peaks_midi_69() {
+        let y = sine(440.0, 22050.0, 1.0);
+        let ps = pitch_spectrogram(
+            Some(y.view()),
+            None,
+            22050.0,
+            2048,
+            512,
+            2.0,
+            128,
+            None,
+            VqtIntervals::Equal,
+            12,
+            Some(0.0),
+            FilterBankWindow::Boxcar,
+            FilterBankNorm::None,
+        )
+        .unwrap();
+        assert_eq!(ps.nrows(), 128);
+        assert!(ps.ncols() > 10);
+        for t in 3..ps.ncols() - 3 {
+            let peak = (0..128)
+                .max_by(|&a, &b| ps[(a, t)].total_cmp(&ps[(b, t)]))
+                .unwrap();
+            assert_eq!(peak, 69, "frame {t} peaked at MIDI {peak}, expected 69");
+        }
+    }
+
+    #[test]
+    fn test_logfrequency_and_pitch_spectrogram_edge_cases() {
+        // Silence, constant DC, and short mono audio.
+        for y in [
+            Array1::<Float>::zeros(4096),
+            Array1::<Float>::from_elem(4096, 0.5),
+            Array1::<Float>::from_elem(64, 0.1),
+        ] {
+            let lf = logfrequency_spectrogram(
+                Some(y.view()),
+                None,
+                22050.0,
+                2048,
+                512,
+                2.0,
+                None,
+                24,
+                None,
+                Some(0.0),
+                FilterBankWindow::Triangle,
+                FilterBankNorm::Slaney,
+            )
+            .unwrap();
+            assert_eq!(lf.nrows(), 202);
+            assert!(lf.iter().all(|v| v.is_finite() && *v >= 0.0));
+
+            let ps = pitch_spectrogram(
+                Some(y.view()),
+                None,
+                22050.0,
+                2048,
+                512,
+                2.0,
+                84,
+                None,
+                VqtIntervals::Ji5,
+                12,
+                Some(0.0),
+                FilterBankWindow::Boxcar,
+                FilterBankNorm::None,
+            )
+            .unwrap();
+            assert_eq!(ps.nrows(), 84);
+            assert!(ps.iter().all(|v| v.is_finite() && *v >= 0.0));
+        }
+
+        // Invalid arguments.
+        assert!(logfrequency_spectrogram(
+            None,
+            None,
+            22050.0,
+            2048,
+            512,
+            2.0,
+            None,
+            12,
+            None,
+            Some(0.0),
+            FilterBankWindow::Triangle,
+            FilterBankNorm::Slaney,
+        )
+        .is_err());
+        let neg = Array2::from_elem((1025, 4), -1.0 as Float);
+        assert!(pitch_spectrogram(
+            None,
+            Some(neg.view()),
+            22050.0,
+            2048,
+            512,
+            2.0,
+            128,
+            None,
+            VqtIntervals::Equal,
+            12,
+            Some(0.0),
+            FilterBankWindow::Boxcar,
+            FilterBankNorm::None,
+        )
+        .is_err());
     }
 }

@@ -5,6 +5,8 @@
 
 use ndarray::Array1;
 
+use crate::core::constantq::VqtIntervals;
+use crate::error::{Result, SonaraError};
 use crate::types::Float;
 
 /// Generate frequencies from just intonation intervals.
@@ -31,10 +33,8 @@ pub fn interval_frequencies(
     })
 }
 
-/// Generate Pythagorean (3-limit) just intonation intervals.
-///
-/// Returns ratios for one octave, built from the circle of fifths.
-pub fn pythagorean_intervals(bins_per_octave: usize) -> Array1<Float> {
+/// Generate Pythagorean (3-limit) just intonation intervals in `f64`.
+pub(crate) fn pythagorean_intervals_f64(bins_per_octave: usize) -> Vec<f64> {
     // One fifth up or down at a time, folded to [1, 2) after each step: a far
     // power of 3/2 would leave the range of the number type.
     let up = |ratio: &f64| {
@@ -46,28 +46,28 @@ pub fn pythagorean_intervals(bins_per_octave: usize) -> Array1<Float> {
         Some(if next < 1.0 { next * 2.0 } else { next })
     };
     let n_down = bins_per_octave.saturating_sub(1) / 2;
-    let mut intervals: Vec<Float> = std::iter::successors(Some(1.0), up)
+    let mut intervals: Vec<f64> = std::iter::successors(Some(1.0), up)
         .take(bins_per_octave - n_down)
         .chain(std::iter::successors(Some(1.0), down).skip(1).take(n_down))
+        .collect();
+    intervals.sort_by(f64::total_cmp);
+    intervals
+}
+
+/// Generate Pythagorean (3-limit) just intonation intervals.
+///
+/// Returns ratios for one octave, built from the circle of fifths.
+pub fn pythagorean_intervals(bins_per_octave: usize) -> Array1<Float> {
+    let mut intervals: Vec<Float> = pythagorean_intervals_f64(bins_per_octave)
+        .into_iter()
         .map(|ratio| ratio as Float)
         .collect();
-
-    // Sort by ratio
-    intervals.sort_by(|a, b| a.partial_cmp(b).unwrap());
-
+    intervals.sort_by(Float::total_cmp);
     Array1::from_vec(intervals)
 }
 
-/// Generate p-limit just intonation intervals.
-///
-/// `p` is the prime limit (e.g., 5 for 5-limit, 7 for 7-limit). Returns `bins_per_octave` ratios
-/// from 1 to below 2, sorted; only 1 for a limit below 3.
-///
-/// The scale grows from 1/1 by the crystal growth of Tenney: next comes the ratio one step of one
-/// prime away from a chosen one that has the smallest sum of harmonic distances to all chosen ones.
-/// The prime 2, the octave, does not count. Of equal sums the simpler ratio wins, the one with the
-/// smaller product of numerator and denominator (Sabat 2008).
-pub fn plimit_intervals(p: usize, bins_per_octave: usize) -> Array1<Float> {
+/// Generate p-limit just intonation intervals in `f64`.
+pub(crate) fn plimit_intervals_f64(p: usize, bins_per_octave: usize) -> Vec<f64> {
     let primes: Vec<usize> = sieve_primes(p)
         .into_iter()
         .filter(|&prime| prime > 2)
@@ -105,7 +105,7 @@ pub fn plimit_intervals(p: usize, bins_per_octave: usize) -> Array1<Float> {
                     weigh(sum_a).total_cmp(&weigh(sum_b))
                 }
             })
-            .expect("checked above");
+            .expect("candidates is non-empty");
         let (ratio, _) = candidates.swap_remove(best);
         for (other, sums) in &mut candidates {
             for ((sum, a), b) in sums.iter_mut().zip(other).zip(&ratio) {
@@ -127,12 +127,141 @@ pub fn plimit_intervals(p: usize, bins_per_octave: usize) -> Array1<Float> {
         }
     }
 
-    let mut intervals: Vec<Float> = chosen
+    let mut intervals: Vec<f64> = chosen
         .iter()
-        .map(|ratio| pitch(ratio).rem_euclid(1.0).exp2() as Float)
+        .map(|ratio| pitch(ratio).rem_euclid(1.0).exp2())
+        .collect();
+    intervals.sort_by(f64::total_cmp);
+    intervals
+}
+
+/// Generate p-limit just intonation intervals.
+///
+/// `p` is the prime limit (e.g., 5 for 5-limit, 7 for 7-limit). Returns `bins_per_octave` ratios
+/// from 1 to below 2, sorted; only 1 for a limit below 3.
+///
+/// The scale grows from 1/1 by the crystal growth of Tenney: next comes the ratio one step of one
+/// prime away from a chosen one that has the smallest sum of harmonic distances to all chosen ones.
+/// The prime 2, the octave, does not count. Of equal sums the simpler ratio wins, the one with the
+/// smaller product of numerator and denominator (Sabat 2008).
+pub fn plimit_intervals(p: usize, bins_per_octave: usize) -> Array1<Float> {
+    let mut intervals: Vec<Float> = plimit_intervals_f64(p, bins_per_octave)
+        .into_iter()
+        .map(|ratio| ratio as Float)
         .collect();
     intervals.sort_by(Float::total_cmp);
     Array1::from_vec(intervals)
+}
+
+/// Generate `n_bins` musical pitch center frequencies in `f64` for a named interval system or
+/// custom ratios in `[1, 2)` with optional fractional-bin `tuning`.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `n_bins == 0`, `bins_per_octave == 0`,
+/// `fmin <= 0` or non-finite, `tuning` is non-finite, or custom interval ratios are empty,
+/// wrong length, non-finite, outside `[1, 2)`, or not strictly ascending.
+pub(crate) fn interval_frequencies_f64(
+    n_bins: usize,
+    fmin: f64,
+    intervals: VqtIntervals<'_>,
+    bins_per_octave: usize,
+    tuning: f64,
+) -> Result<Vec<f64>> {
+    if n_bins == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "n_bins",
+            reason: "must be > 0".into(),
+        });
+    }
+    if bins_per_octave == 0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "bins_per_octave",
+            reason: "must be > 0".into(),
+        });
+    }
+    if !fmin.is_finite() || fmin <= 0.0 {
+        return Err(SonaraError::InvalidParameter {
+            param: "fmin",
+            reason: format!("must be finite and > 0, got {fmin}"),
+        });
+    }
+    if !tuning.is_finite() {
+        return Err(SonaraError::InvalidParameter {
+            param: "tuning",
+            reason: format!("must be finite, got {tuning}"),
+        });
+    }
+
+    let b = bins_per_octave as f64;
+    if let VqtIntervals::Equal = intervals {
+        return Ok((0..n_bins)
+            .map(|k| fmin * ((k as f64 + tuning) / b).exp2())
+            .collect());
+    }
+
+    let ratios: Vec<f64> = match intervals {
+        VqtIntervals::Equal => unreachable!(),
+        VqtIntervals::Pythagorean => pythagorean_intervals_f64(bins_per_octave),
+        VqtIntervals::Ji3 => plimit_intervals_f64(3, bins_per_octave),
+        VqtIntervals::Ji5 => plimit_intervals_f64(5, bins_per_octave),
+        VqtIntervals::Ji7 => plimit_intervals_f64(7, bins_per_octave),
+        VqtIntervals::Custom(slice) => {
+            if slice.is_empty() {
+                return Err(SonaraError::InvalidParameter {
+                    param: "intervals",
+                    reason: "custom interval ratios must not be empty".into(),
+                });
+            }
+            if slice.len() != bins_per_octave {
+                return Err(SonaraError::InvalidParameter {
+                    param: "intervals",
+                    reason: format!(
+                        "custom interval ratio count ({}) must match bins_per_octave ({bins_per_octave})",
+                        slice.len()
+                    ),
+                });
+            }
+            slice.iter().map(|&r| f64::from(r)).collect()
+        }
+    };
+
+    if ratios.len() != bins_per_octave {
+        return Err(SonaraError::InvalidParameter {
+            param: "intervals",
+            reason: format!(
+                "interval table produced {} ratios, expected {bins_per_octave}",
+                ratios.len()
+            ),
+        });
+    }
+    for (i, &r) in ratios.iter().enumerate() {
+        if !r.is_finite() || !(1.0..2.0).contains(&r) {
+            return Err(SonaraError::InvalidParameter {
+                param: "intervals",
+                reason: format!("ratio[{i}] must be finite and in [1, 2), got {r}"),
+            });
+        }
+        if i > 0 && r <= ratios[i - 1] {
+            return Err(SonaraError::InvalidParameter {
+                param: "intervals",
+                reason: format!(
+                    "ratios must be strictly ascending, got {} after {}",
+                    r,
+                    ratios[i - 1]
+                ),
+            });
+        }
+    }
+
+    let fmin_tuned = fmin * (tuning / b).exp2();
+    let mut freqs = Vec::with_capacity(n_bins);
+    for k in 0..n_bins {
+        let octave = (k / bins_per_octave) as i32;
+        let degree = k % bins_per_octave;
+        freqs.push(fmin_tuned * 2.0_f64.powi(octave) * ratios[degree]);
+    }
+    Ok(freqs)
 }
 
 fn sieve_primes(limit: usize) -> Vec<usize> {
