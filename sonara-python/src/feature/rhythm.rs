@@ -76,16 +76,14 @@ pub fn py_hybrid_tempogram<'py>(
 /// Releases the GIL while running. Do not modify `tempogram` from another thread
 /// until the call returns.
 #[pyfunction]
-#[pyo3(name = "tempogram_ratio", signature = (tempogram, *, sr=22050, hop_length=512))]
+#[pyo3(name = "tempogram_ratio", signature = (tempogram))]
 pub fn py_tempogram_ratio<'py>(
     py: Python<'py>,
     tempogram: ArrayIn2<'py, f32>,
-    sr: u32,
-    hop_length: usize,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
     let view = tempogram.as_array();
     let result = py
-        .detach(|| rs::tempogram_ratio(view, sr, hop_length))
+        .detach(|| rs::tempogram_ratio(view))
         .into_pyresult()?;
     Ok(result.into_pyarray(py))
 }

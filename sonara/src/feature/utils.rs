@@ -5,6 +5,7 @@
 use ndarray::{Array2, ArrayView2};
 
 use crate::error::{Result, SonaraError};
+use crate::filters::mirror_index;
 use crate::types::Float;
 
 /// Boundary mode for Savitzky–Golay temporal differentiation ([`delta`]).
@@ -127,20 +128,6 @@ fn savgol_coeffs_f64(width: usize, polyorder: usize, order: usize, pos: usize) -
         coeffs[i] = sum;
     }
     Ok(coeffs)
-}
-
-#[inline]
-fn mirror_frame(idx: isize, len: usize) -> usize {
-    if len <= 1 {
-        return 0;
-    }
-    let period = (2 * (len - 1)) as isize;
-    let r = idx.rem_euclid(period) as usize;
-    if r >= len {
-        2 * (len - 1) - r
-    } else {
-        r
-    }
 }
 
 /// Compute local temporal derivatives via Savitzky–Golay polynomial differentiation
@@ -274,7 +261,7 @@ pub fn delta(
                 DeltaMode::Mirror => {
                     let mut acc = 0.0_f64;
                     for (k, &ck) in center_coeffs.iter().enumerate() {
-                        let idx = mirror_frame(t as isize + k as isize - half_i, n_frames);
+                        let idx = mirror_index(t as isize + k as isize - half_i, n_frames);
                         acc += ck * f64::from(row[idx]);
                     }
                     acc
@@ -382,7 +369,7 @@ pub fn stack_memory(
                         }
                     }
                     StackPadMode::Reflect => {
-                        let idx = mirror_frame(src_i, n_frames);
+                        let idx = mirror_index(src_i, n_frames);
                         for r in 0..n_feat {
                             out[(row_offset + r, t)] = data[(r, idx)];
                         }

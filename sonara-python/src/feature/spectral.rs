@@ -336,6 +336,9 @@ pub fn py_tonnetz<'py>(
 
 /// Logarithmic-frequency spectrogram (`librosa.feature.logfrequency_spectrogram`).
 ///
+/// `tuning=None` estimates the tuning from `y`; with `S` alone it raises `ValueError`, so pass
+/// a number such as `0.0`.
+///
 /// Releases the GIL while running. Do not modify `y` or `S` from another thread
 /// until the call returns.
 #[pyfunction]
@@ -386,6 +389,9 @@ pub fn py_logfrequency_spectrogram<'py>(
 }
 
 /// Musical pitch-anchored spectrogram (`librosa.feature.pitch_spectrogram`).
+///
+/// With equal temperament, `tuning=None` estimates the tuning from `y`; with `S` alone it raises
+/// `ValueError`, so pass a number such as `0.0`.
 ///
 /// Releases the GIL while running. Do not modify `y` or `S` from another thread
 /// until the call returns.

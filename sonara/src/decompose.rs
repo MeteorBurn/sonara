@@ -2,7 +2,7 @@
 //!
 //! HPSS, NMF decomposition, and nearest-neighbor filtering.
 
-use ndarray::{Array2, ArrayView2, Zip};
+use ndarray::{Array2, ArrayView2, Axis, Zip};
 use rayon::prelude::*;
 
 use crate::error::{Result, SonaraError};
@@ -189,6 +189,7 @@ pub fn hpss(
 ///
 /// Factorizes `V ≈ W @ H` where W ≥ 0, H ≥ 0 using multiplicative updates.
 /// Returns `(W, H)` with shapes `(n_bins, n_components)` and `(n_components, n_frames)`.
+/// The level of `V` only scales `H`: the updates run on `V` divided by its maximum.
 pub fn decompose_nmf(
     v: ArrayView2<Float>,
     n_components: usize,
@@ -201,6 +202,8 @@ pub fn decompose_nmf(
             reason: "must be > 0".into(),
         });
     }
+    // `W^T W` below is a square table of the components.
+    crate::util::utils::check_size(&[("n_components", n_components); 2])?;
     if n_iter == 0 {
         return Err(SonaraError::InvalidParameter {
             param: "n_iter",
@@ -209,6 +212,11 @@ pub fn decompose_nmf(
     }
     let n_bins = v.nrows();
     let n_frames = v.ncols();
+
+    // The initial values and `eps` below are absolute, so they need data of a known level.
+    let peak = v.iter().copied().fold(0.0, Float::max);
+    let scale = if peak > 0.0 { peak } else { 1.0 };
+    let v = v.mapv(|x| x / scale);
 
     // Initialize with random values
     let mut rng: u64 = 42;
@@ -249,7 +257,7 @@ pub fn decompose_nmf(
             });
     }
 
-    Ok((w, h))
+    Ok((w, h * scale))
 }
 
 /// Shift constant for zero-safe beta-divergence NMF (Marmin, Goulart & Févotte 2021, §4.1.3).
@@ -342,6 +350,28 @@ pub fn pitch_nmf(
     let mut h = Array2::<f64>::from_elem((n_comp, n_frames), h0);
 
     let v_p = v.mapv(|val| val + NMF_KAPPA);
+
+    // With `W` fixed, `W^T V` and `W^T W` are constant and every frame converges on its own:
+    // `W^T (W H + kappa) = (W^T W) H + kappa * colsum(W)`.
+    if beta_loss == BetaLoss::Frobenius && !fit {
+        const FRAME_BLOCK: usize = 256;
+        let gram = w.t().dot(&w);
+        let shift = (w.sum_axis(Axis(0)) * NMF_KAPPA).insert_axis(Axis(1));
+        h.axis_chunks_iter_mut(Axis(1), FRAME_BLOCK)
+            .zip(v_p.axis_chunks_iter(Axis(1), FRAME_BLOCK))
+            .par_bridge()
+            .for_each(|(mut h_block, v_block)| {
+                let num = w.t().dot(&v_block);
+                for _ in 0..max_iter {
+                    let den = gram.dot(&h_block) + &shift;
+                    Zip::from(&mut h_block)
+                        .and(&num)
+                        .and(&den)
+                        .for_each(|hv, &nv, &dv| *hv *= nv / dv.max(NMF_DEN_FLOOR));
+                }
+            });
+        return Ok((w_init.to_owned(), h.mapv(|v| v as Float)));
+    }
 
     // Reusable work buffers for KL and IS elementwise ratios.
     let mut buf_a = Array2::<f64>::zeros((n_freq, n_frames));
@@ -696,7 +726,7 @@ fn median_filter_2d(s: ArrayView2<Float>, row_size: usize, col_size: usize) -> A
             .par_chunks_mut(n_cols)
             .enumerate()
             .for_each_init(
-                || (Vec::with_capacity(col_size), Vec::new(), Vec::new()),
+                || (Vec::with_capacity(col_size.min(n_cols)), Vec::new(), Vec::new()),
                 |(win, s0, s1), (i, out_row)| {
                     let in_row = &src_raw[i * n_cols..(i + 1) * n_cols];
                     median_filter_1d_truncated(in_row, col_size, out_row, win, s0, s1);
@@ -720,7 +750,7 @@ fn median_filter_2d(s: ArrayView2<Float>, row_size: usize, col_size: usize) -> A
                         vec![[0.0 as Float; COL_TILE]; n_rows],
                         vec![0.0 as Float; n_rows],
                         vec![0.0 as Float; n_rows],
-                        Vec::with_capacity(row_size),
+                        Vec::with_capacity(row_size.min(n_rows)),
                         Vec::new(),
                         Vec::new(),
                     )
@@ -772,6 +802,9 @@ mod tests {
         let (h, p) = hpss(s.view(), 31, 1.0, 2.0).unwrap();
         assert_eq!(h.shape(), s.shape());
         assert_eq!(p.shape(), s.shape());
+        // A kernel beyond both axes sees all of them, however long it is.
+        let whole = hpss(s.view(), 257, 1.0, 2.0).unwrap();
+        assert_eq!(hpss(s.view(), usize::MAX, 1.0, 2.0).unwrap(), whole);
     }
 
     #[test]
@@ -829,6 +862,41 @@ mod tests {
             "reconstruction error too high: {}",
             error / energy
         );
+    }
+
+    #[test]
+    fn decompose_nmf_does_not_depend_on_the_level() {
+        // Rank 2, maximum exactly 1 at (0, 0).
+        let base = Array2::from_shape_fn((12, 16), |(i, j)| {
+            let (a, b) = (1.0 / (i + 1) as Float, (i % 3) as Float * 0.25);
+            a / (j % 4 + 1) as Float + b * (j % 5) as Float * 0.1
+        });
+        let run = |level: Float| {
+            let v = &base * level;
+            let (w, h) = decompose_nmf(v.view(), 2, 50).unwrap();
+            // In f64: squares of 1e-42 vanish in f32.
+            let (mut err, mut energy) = (0.0_f64, 0.0_f64);
+            Zip::from(&v)
+                .and(&w.mapv(f64::from).dot(&h.mapv(f64::from)))
+                .for_each(|&x, &y| {
+                    err += (f64::from(x) - y).powi(2);
+                    energy += f64::from(x).powi(2);
+                });
+            (w, h, (err / energy).sqrt())
+        };
+        let (w1, _, err1) = run(1.0);
+        for level in [1e-4, 1e-8] {
+            let (w, _, err) = run(level);
+            assert!((err - err1).abs() < 1e-4, "level {level}: error {err}, at 1 {err1}");
+            for (&got, &want) in w.iter().zip(&w1) {
+                assert!((got - want).abs() < 1e-3, "level {level}: W {got}, at 1 {want}");
+            }
+        }
+        // Denormal input and silence stay finite.
+        for level in [1e-42, 0.0] {
+            let (w, h, _) = run(level);
+            assert!(w.iter().chain(&h).all(|x| x.is_finite()), "level {level}");
+        }
     }
 
     #[test]
@@ -991,6 +1059,32 @@ mod tests {
                 );
                 prev_loss = loss;
             }
+        }
+    }
+
+    #[test]
+    fn pitch_nmf_with_a_fixed_basis_matches_the_plain_update() {
+        // 300 frames span two blocks, the level is near kappa, frames 0..5 are silent and
+        // component 3 of W is empty.
+        let s = Array2::from_shape_fn((40, 300), |(k, t)| {
+            if t < 5 { 0.0 } else { ((k * 7 + t * 13) % 17) as Float * 1e-9 }
+        });
+        let w = Array2::from_shape_fn((40, 6), |(k, r)| {
+            if r == 3 { 0.0 } else { ((k * 5 + r * 11) % 13) as Float * 0.1 }
+        });
+        let (w_out, h_out) = pitch_nmf(s.view(), w.view(), BetaLoss::Frobenius, false, 50).unwrap();
+        assert_eq!(w_out, w);
+
+        let (v, w) = (s.mapv(f64::from), w.mapv(f64::from));
+        let mut h = Array2::from_elem((6, 300), (v.sum() / (40.0 * 300.0) / 6.0).sqrt());
+        for _ in 0..50 {
+            let num = w.t().dot(&(&v + NMF_KAPPA));
+            let den = w.t().dot(&(w.dot(&h) + NMF_KAPPA)).mapv(|d| d.max(NMF_DEN_FLOOR));
+            h = h * num / den;
+        }
+        let peak = h.iter().copied().fold(0.0, f64::max);
+        for (&got, &want) in h_out.iter().zip(&h) {
+            assert!((f64::from(got) - want).abs() <= 1e-6 * peak, "{got} vs {want}");
         }
     }
 

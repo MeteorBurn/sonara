@@ -222,13 +222,18 @@ fn sosfilt_zi_f64(sos_norm: &[[f64; 6]]) -> Vec<[f64; 2]> {
     zi
 }
 
-/// Apply an entire SOS cascade in Direct Form II Transposed (`f64`) with initial state `zi * x0`.
-fn sosfilt_f64_with_zi(sos_norm: &[[f64; 6]], x: &[f64], zi: &[[f64; 2]], x0: f64) -> Vec<f64> {
+/// Apply an entire SOS cascade in Direct Form II Transposed (`f64`) in place, in the order of the
+/// iterator, with initial state `zi * x0`.
+fn sosfilt_f64_in_place<'a>(
+    sos_norm: &[[f64; 6]],
+    samples: impl Iterator<Item = &'a mut f64>,
+    zi: &[[f64; 2]],
+    x0: f64,
+) {
     let mut state: Vec<[f64; 2]> = zi.iter().map(|&[z0, z1]| [z0 * x0, z1 * x0]).collect();
-    let mut out = Vec::with_capacity(x.len());
 
-    for &sample in x {
-        let mut v = sample;
+    for sample in samples {
+        let mut v = *sample;
         for (sec, st) in sos_norm.iter().zip(state.iter_mut()) {
             let [b0, b1, b2, _, a1, a2] = *sec;
             let y = b0 * v + st[0];
@@ -236,9 +241,8 @@ fn sosfilt_f64_with_zi(sos_norm: &[[f64; 6]], x: &[f64], zi: &[[f64; 2]], x0: f6
             st[1] = b2 * v - a2 * y;
             v = y;
         }
-        out.push(v);
+        *sample = v;
     }
-    out
 }
 
 /// Second-order sections (biquad cascade) forward-backward zero-phase filter in `f64`.
@@ -303,15 +307,18 @@ pub fn sosfiltfilt_f64(sos: &[[f64; 6]], x: &[f64]) -> Result<Vec<f64>> {
         });
     }
 
-    let ext = odd_ext_f64(x, pad_len);
+    // One buffer for both passes: `iirt` runs many bands of a long signal at once.
+    let mut buf = odd_ext_f64(x, pad_len);
     let zi = sosfilt_zi_f64(&sos_norm);
 
-    let mut fwd = sosfilt_f64_with_zi(&sos_norm, &ext, &zi, ext[0]);
-    fwd.reverse();
-    let mut bwd = sosfilt_f64_with_zi(&sos_norm, &fwd, &zi, fwd[0]);
-    bwd.reverse();
+    let first = buf[0];
+    sosfilt_f64_in_place(&sos_norm, buf.iter_mut(), &zi, first);
+    let last = buf[buf.len() - 1];
+    sosfilt_f64_in_place(&sos_norm, buf.iter_mut().rev(), &zi, last);
 
-    Ok(bwd[pad_len..pad_len + n].to_vec())
+    buf.truncate(pad_len + n);
+    buf.drain(..pad_len);
+    Ok(buf)
 }
 
 /// Second-order sections (biquad cascade) filter — forward and backward (`f32` wrapper).

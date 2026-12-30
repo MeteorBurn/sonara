@@ -898,10 +898,10 @@ mod tests {
             sf3_sustained < plain_sustained,
             "max_size=3 ({sf3_sustained}) should reduce vibrato flux vs max_size=1 ({plain_sustained})"
         );
-        // Even max_size=2 (2-bin window) must sit between max_size=1 and max_size=3.
+        // Even max_size=2 (2-bin window) must stay narrower than max_size=3.
         assert!(
-            sf3_sustained <= sf2_sustained && sf2_sustained <= plain_sustained,
-            "expected sf3 ({sf3_sustained}) <= sf2 ({sf2_sustained}) <= plain ({plain_sustained})"
+            sf3_sustained < sf2_sustained && sf2_sustained <= plain_sustained,
+            "expected sf3 ({sf3_sustained}) < sf2 ({sf2_sustained}) <= plain ({plain_sustained})"
         );
 
         // Detrend lowers mean toward 0 on a click train.

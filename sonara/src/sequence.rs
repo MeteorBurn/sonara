@@ -708,6 +708,12 @@ pub fn viterbi(
             got: format!("({}, {})", log_trans.nrows(), log_trans.ncols()),
         });
     }
+    if let Some(init) = log_init.filter(|init| init.len() != n_states) {
+        return Err(SonaraError::ShapeMismatch {
+            expected: format!("log_init of length {n_states}"),
+            got: format!("{}", init.len()),
+        });
+    }
 
     let mut log_trans_t = vec![Float::NEG_INFINITY; n_states * n_states];
     for i in 0..n_states {
@@ -839,7 +845,7 @@ pub fn transition_cycle(n_states: usize, prob: Float) -> Array2<Float> {
 
     for i in 0..n_states {
         trans[(i, i)] = prob;
-        trans[(i, (i + 1) % n_states)] = 1.0 - prob;
+        trans[(i, (i + 1) % n_states)] += 1.0 - prob;
     }
 
     trans
@@ -1065,6 +1071,10 @@ mod tests {
         let states = viterbi(log_prob.view(), log_trans.view(), None).unwrap();
         assert_eq!(states.len(), 5);
         assert_eq!(states[0], 0);
+        for wrong in [1, 3] {
+            let init = Array1::zeros(wrong);
+            assert!(viterbi(log_prob.view(), log_trans.view(), Some(init.view())).is_err());
+        }
     }
 
     #[test]
@@ -1107,6 +1117,7 @@ mod tests {
                 assert_abs_diff_eq!(row.sum(), 1.0, epsilon = 1e-5);
             }
         }
+        assert_eq!(transition_cycle(1, 0.9)[(0, 0)], 1.0);
         let t = transition_local(10, 3);
         assert_abs_diff_eq!(t[(5, 4)], 0.25, epsilon = 1e-5);
         assert_abs_diff_eq!(t[(5, 5)], 0.5, epsilon = 1e-5);

@@ -902,6 +902,8 @@ pub fn iirt(
     let (fb_sos, sample_rates) = crate::filters::semitone_filterbank(fmin, n_filters, tuning)?;
 
     let y_padded: Array1<Float> = if center {
+        // Every band filters the padded signal.
+        crate::util::utils::check_size(&[("win_length", win_length), ("n_filters", n_filters)])?;
         let pad = win_length / 2;
         let mut buf = Array1::<Float>::zeros(y.len() + 2 * pad);
         buf.slice_mut(ndarray::s![pad..pad + y.len()]).assign(&y);
@@ -1733,5 +1735,6 @@ mod tests {
         assert!(iirt(silence.view(), 0, 2048, 512, true, 0.0, None, 85).is_err());
         assert!(iirt(silence.view(), sr, 0, 512, true, 0.0, None, 85).is_err());
         assert!(iirt(silence.view(), sr, 2048, 0, true, 0.0, None, 85).is_err());
+        assert!(iirt(silence.view(), sr, 1 << 62, 512, true, 0.0, None, 85).is_err());
     }
 }

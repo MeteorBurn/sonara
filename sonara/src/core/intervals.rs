@@ -8,6 +8,7 @@ use ndarray::Array1;
 use crate::core::constantq::VqtIntervals;
 use crate::error::{Result, SonaraError};
 use crate::types::Float;
+use crate::util::utils::check_size;
 
 /// Generate frequencies from just intonation intervals.
 ///
@@ -153,6 +154,47 @@ pub fn plimit_intervals(p: usize, bins_per_octave: usize) -> Array1<Float> {
     Array1::from_vec(intervals)
 }
 
+/// The ratios of one octave of an unequal interval system, each passed through `round` and then
+/// checked: `bins_per_octave` of them, in `[1, 2)`, strictly ascending.
+pub(crate) fn interval_ratios(
+    intervals: VqtIntervals<'_>,
+    bins_per_octave: usize,
+    round: impl Fn(f64) -> f64,
+) -> Result<Vec<f64>> {
+    if !matches!(intervals, VqtIntervals::Custom(_)) {
+        // The search for the ratios takes about this many steps.
+        check_size(&[("bins_per_octave", bins_per_octave); 2])?;
+    }
+    let mut ratios = match intervals {
+        VqtIntervals::Equal => unreachable!("equal temperament has no table of ratios"),
+        VqtIntervals::Pythagorean => pythagorean_intervals_f64(bins_per_octave),
+        VqtIntervals::Ji3 => plimit_intervals_f64(3, bins_per_octave),
+        VqtIntervals::Ji5 => plimit_intervals_f64(5, bins_per_octave),
+        VqtIntervals::Ji7 => plimit_intervals_f64(7, bins_per_octave),
+        VqtIntervals::Custom(slice) => slice.iter().map(|&r| f64::from(r)).collect(),
+    };
+    for r in &mut ratios {
+        *r = round(*r);
+    }
+
+    let reason = if ratios.len() != bins_per_octave {
+        format!("expected bins_per_octave ({bins_per_octave}) ratios, got {}", ratios.len())
+    } else if let Some(i) = ratios.iter().position(|r| !(1.0..2.0).contains(r)) {
+        format!("ratio[{i}] must be finite and in [1, 2), got {}", ratios[i] as Float)
+    } else if let Some(w) = ratios.windows(2).find(|w| w[1] <= w[0]) {
+        format!(
+            "ratios must be strictly ascending, got {} after {}",
+            w[1] as Float, w[0] as Float
+        )
+    } else {
+        return Ok(ratios);
+    };
+    Err(SonaraError::InvalidParameter {
+        param: "intervals",
+        reason,
+    })
+}
+
 /// Generate `n_bins` musical pitch center frequencies in `f64` for a named interval system or
 /// custom ratios in `[1, 2)` with optional fractional-bin `tuning`.
 ///
@@ -160,7 +202,8 @@ pub fn plimit_intervals(p: usize, bins_per_octave: usize) -> Array1<Float> {
 ///
 /// Returns [`SonaraError::InvalidParameter`] if `n_bins == 0`, `bins_per_octave == 0`,
 /// `fmin <= 0` or non-finite, `tuning` is non-finite, or custom interval ratios are empty,
-/// wrong length, non-finite, outside `[1, 2)`, or not strictly ascending.
+/// wrong length, non-finite, outside `[1, 2)`, or not strictly ascending, or if the search for the
+/// ratios of a named system would be absurdly long.
 pub(crate) fn interval_frequencies_f64(
     n_bins: usize,
     fmin: f64,
@@ -200,60 +243,7 @@ pub(crate) fn interval_frequencies_f64(
             .collect());
     }
 
-    let ratios: Vec<f64> = match intervals {
-        VqtIntervals::Equal => unreachable!(),
-        VqtIntervals::Pythagorean => pythagorean_intervals_f64(bins_per_octave),
-        VqtIntervals::Ji3 => plimit_intervals_f64(3, bins_per_octave),
-        VqtIntervals::Ji5 => plimit_intervals_f64(5, bins_per_octave),
-        VqtIntervals::Ji7 => plimit_intervals_f64(7, bins_per_octave),
-        VqtIntervals::Custom(slice) => {
-            if slice.is_empty() {
-                return Err(SonaraError::InvalidParameter {
-                    param: "intervals",
-                    reason: "custom interval ratios must not be empty".into(),
-                });
-            }
-            if slice.len() != bins_per_octave {
-                return Err(SonaraError::InvalidParameter {
-                    param: "intervals",
-                    reason: format!(
-                        "custom interval ratio count ({}) must match bins_per_octave ({bins_per_octave})",
-                        slice.len()
-                    ),
-                });
-            }
-            slice.iter().map(|&r| f64::from(r)).collect()
-        }
-    };
-
-    if ratios.len() != bins_per_octave {
-        return Err(SonaraError::InvalidParameter {
-            param: "intervals",
-            reason: format!(
-                "interval table produced {} ratios, expected {bins_per_octave}",
-                ratios.len()
-            ),
-        });
-    }
-    for (i, &r) in ratios.iter().enumerate() {
-        if !r.is_finite() || !(1.0..2.0).contains(&r) {
-            return Err(SonaraError::InvalidParameter {
-                param: "intervals",
-                reason: format!("ratio[{i}] must be finite and in [1, 2), got {r}"),
-            });
-        }
-        if i > 0 && r <= ratios[i - 1] {
-            return Err(SonaraError::InvalidParameter {
-                param: "intervals",
-                reason: format!(
-                    "ratios must be strictly ascending, got {} after {}",
-                    r,
-                    ratios[i - 1]
-                ),
-            });
-        }
-    }
-
+    let ratios = interval_ratios(intervals, bins_per_octave, |r| r)?;
     let fmin_tuned = fmin * (tuning / b).exp2();
     let mut freqs = Vec::with_capacity(n_bins);
     for k in 0..n_bins {

@@ -14,10 +14,11 @@
 
 use std::f32::consts::PI;
 
-use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2};
+use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2, CowArray, Ix2};
 use rayon::prelude::*;
 
 use crate::core::constantq::VqtIntervals;
+use crate::core::intervals::interval_ratios;
 use crate::core::{constantq, convert, pitch, spectrum};
 use crate::error::{Result, SonaraError};
 use crate::filters::{self, FilterBankNorm, FilterBankWindow};
@@ -289,16 +290,41 @@ fn resolve_filterbank_spectrogram(
     }
 }
 
+/// Return `tuning`, or estimate it from `y` when it is `None`.
+fn resolve_tuning(
+    tuning: Option<Float>,
+    y: Option<ArrayView1<Float>>,
+    sr: Float,
+    n_fft: usize,
+    bins_per_octave: usize,
+) -> Result<Float> {
+    match (tuning, y) {
+        (Some(t), _) => Ok(t),
+        (None, Some(_)) => pitch::estimate_tuning(
+            y,
+            sr.round().max(1.0) as u32,
+            Some(n_fft),
+            None,
+            Some(bins_per_octave),
+        ),
+        (None, None) => Err(SonaraError::InvalidParameter {
+            param: "tuning",
+            reason: "tuning is estimated from y only; pass a number such as 0.0 with S".into(),
+        }),
+    }
+}
+
 /// Compute a logarithmic-frequency spectrogram by projecting an STFT spectrogram through
 /// [`filters::logfrequency`].
 ///
-/// Mirrors `librosa.feature.logfrequency_spectrogram` (1.1.0). When `tuning` is `None` and
-/// `y` is given, tuning is estimated via [`pitch::estimate_tuning`].
+/// Mirrors `librosa.feature.logfrequency_spectrogram` (1.1.0). When `tuning` is `None`, it
+/// is estimated from `y` via [`pitch::estimate_tuning`]; with `S` alone, pass a number.
 ///
 /// # Errors
 ///
-/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `S` is provided, inputs contain
-/// non-finite or negative values, or any filterbank/STFT parameter is invalid.
+/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `S` is provided, `tuning` is
+/// `None` without `y`, inputs contain non-finite or negative values, or any filterbank/STFT
+/// parameter is invalid.
 #[allow(clippy::too_many_arguments)]
 pub fn logfrequency_spectrogram(
     y: Option<ArrayView1<Float>>,
@@ -315,19 +341,7 @@ pub fn logfrequency_spectrogram(
     norm: FilterBankNorm,
 ) -> Result<Spectrogram> {
     let (spec, n_fft_eff) = resolve_filterbank_spectrogram(y, s, sr, n_fft, hop_length, power)?;
-    let tuning_val = match tuning {
-        Some(t) => t,
-        None => match y {
-            Some(y_arr) => pitch::estimate_tuning(
-                Some(y_arr),
-                sr.round().max(1.0) as u32,
-                Some(n_fft_eff),
-                None,
-                Some(bins_per_octave),
-            )?,
-            None => 0.0,
-        },
-    };
+    let tuning_val = resolve_tuning(tuning, y, sr, n_fft_eff, bins_per_octave)?;
     let fb = filters::logfrequency(
         sr,
         n_fft_eff,
@@ -344,13 +358,15 @@ pub fn logfrequency_spectrogram(
 /// Compute a musical pitch-anchored spectrogram by projecting an STFT spectrogram through
 /// [`filters::pitch_filterbank`] (Müller FMP C3S1 / `librosa.feature.pitch_spectrogram`).
 ///
-/// When `tuning` is `None`, `intervals` is [`VqtIntervals::Equal`], and `y` is given, tuning is
-/// estimated via [`pitch::estimate_tuning`].
+/// When `tuning` is `None` and `intervals` is [`VqtIntervals::Equal`], tuning is estimated from
+/// `y` via [`pitch::estimate_tuning`]; with `S` alone, pass a number. For other `intervals`,
+/// `None` means `0.0`.
 ///
 /// # Errors
 ///
-/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `S` is provided, inputs contain
-/// non-finite or negative values, or any filterbank/STFT parameter is invalid.
+/// Returns [`SonaraError::InvalidParameter`] if neither `y` nor `S` is provided, `tuning` is
+/// `None` without `y` for [`VqtIntervals::Equal`], inputs contain non-finite or negative values,
+/// or any filterbank/STFT parameter is invalid.
 #[allow(clippy::too_many_arguments)]
 pub fn pitch_spectrogram(
     y: Option<ArrayView1<Float>>,
@@ -368,24 +384,9 @@ pub fn pitch_spectrogram(
     norm: FilterBankNorm,
 ) -> Result<Spectrogram> {
     let (spec, n_fft_eff) = resolve_filterbank_spectrogram(y, s, sr, n_fft, hop_length, power)?;
-    let tuning_val = match tuning {
-        Some(t) => t,
-        None => {
-            if matches!(intervals, VqtIntervals::Equal) {
-                match y {
-                    Some(y_arr) => pitch::estimate_tuning(
-                        Some(y_arr),
-                        sr.round().max(1.0) as u32,
-                        Some(n_fft_eff),
-                        None,
-                        Some(bins_per_octave),
-                    )?,
-                    None => 0.0,
-                }
-            } else {
-                0.0
-            }
-        }
+    let tuning_val = match intervals {
+        VqtIntervals::Equal => resolve_tuning(tuning, y, sr, n_fft_eff, bins_per_octave)?,
+        _ => tuning.unwrap_or(0.0),
     };
     let fb = filters::pitch_filterbank(
         sr,
@@ -550,33 +551,104 @@ fn validate_nonneg_matrix(mat: ArrayView2<Float>, param: &'static str) -> Result
     Ok(())
 }
 
-/// Fold a `(n_input, n_frames)` magnitude (or power) matrix according to `bin_class`,
-/// apply `threshold`, and normalize each column in `f64` precision.
+/// Input of the constant-Q chromagrams: `spec` as given, or the magnitudes of the transform of `y`.
+/// Checks the arguments they share; `spec_param` and `either_param` name `spec` in errors.
+#[allow(clippy::too_many_arguments)]
+fn chroma_input<'a>(
+    y: Option<ArrayView1<Float>>,
+    spec: Option<ArrayView2<'a, Float>>,
+    [spec_param, either_param]: [&'static str; 2],
+    sr: u32,
+    hop_length: usize,
+    fmin: Float,
+    n_octaves: usize,
+    bins_per_octave: usize,
+    gamma: Float,
+    tuning: Float,
+    intervals: VqtIntervals<'_>,
+    threshold: Float,
+) -> Result<CowArray<'a, Float, Ix2>> {
+    let invalid = |param, reason| Err(SonaraError::InvalidParameter { param, reason });
+    if hop_length == 0 {
+        return invalid("hop_length", "must be > 0".into());
+    }
+    if n_octaves == 0 {
+        return invalid("n_octaves", "must be > 0".into());
+    }
+    if !gamma.is_finite() || gamma < 0.0 {
+        return invalid("gamma", format!("must be finite and >= 0, got {gamma}"));
+    }
+    if !tuning.is_finite() {
+        return invalid("tuning", format!("must be finite, got {tuning}"));
+    }
+    if !threshold.is_finite() {
+        return invalid("threshold", format!("must be finite, got {threshold}"));
+    }
+    if !fmin.is_finite() || fmin <= 0.0 {
+        return invalid("fmin", format!("must be finite and > 0, got {fmin}"));
+    }
+    if let VqtIntervals::Custom(_) = intervals {
+        // Even when `spec` is given and the ratios are not used.
+        interval_ratios(intervals, bins_per_octave, |r| r)?;
+    }
+
+    match (y, spec) {
+        (_, Some(spec)) => {
+            validate_nonneg_matrix(spec, spec_param)?;
+            Ok(spec.into())
+        }
+        (Some(y), None) => {
+            let n_bins = utils::check_size(&[
+                ("n_octaves", n_octaves),
+                ("bins_per_octave", bins_per_octave),
+            ])?;
+            let vq = constantq::vqt_with_intervals(
+                y,
+                sr,
+                hop_length,
+                Some(fmin),
+                n_bins,
+                bins_per_octave,
+                1.0,
+                gamma,
+                tuning,
+                intervals,
+            )?;
+            Ok(vq.mapv(|v| v.norm()).into())
+        }
+        (None, None) => invalid(
+            either_param,
+            format!("either y or {spec_param} must be provided"),
+        ),
+    }
+}
+
+/// Sum `weight` of the rows of `spec` that `bin_class` puts into the same pitch class, in `f64`.
+fn fold_chroma(
+    spec: ArrayView2<Float>,
+    bin_class: impl IntoIterator<Item = usize>,
+    n_chroma: usize,
+    weight: impl Fn(f64) -> f64,
+) -> Array2<f64> {
+    let mut acc = Array2::<f64>::zeros((n_chroma, spec.ncols()));
+    for (src, cls) in spec.rows().into_iter().zip(bin_class) {
+        for (d, &s) in acc.row_mut(cls).iter_mut().zip(src) {
+            *d += weight(f64::from(s));
+        }
+    }
+    acc
+}
+
+/// Fold a magnitude matrix with [`fold_chroma`], zero what is below `threshold`, and normalize
+/// each column, all in `f64`.
 fn fold_and_normalize_chroma(
     spec: ArrayView2<Float>,
-    bin_class: &[usize],
+    bin_class: impl IntoIterator<Item = usize>,
     n_chroma: usize,
-    power: bool,
     threshold: Float,
     norm: ChromaNorm,
 ) -> Spectrogram {
-    let n_frames = spec.ncols();
-    let mut acc = Array2::<f64>::zeros((n_chroma, n_frames));
-    for (k, &cls) in bin_class.iter().enumerate() {
-        let src = spec.row(k);
-        let mut dst = acc.row_mut(cls);
-        if power {
-            for (d, &s) in dst.iter_mut().zip(src.iter()) {
-                let v = f64::from(s);
-                *d += v * v;
-            }
-        } else {
-            for (d, &s) in dst.iter_mut().zip(src.iter()) {
-                *d += f64::from(s);
-            }
-        }
-    }
-
+    let mut acc = fold_chroma(spec, bin_class, n_chroma, |v| v);
     let thresh = f64::from(threshold);
     if thresh > 0.0 {
         for v in acc.iter_mut() {
@@ -637,26 +709,6 @@ fn normalize_chroma_columns_f64(mat: &mut Array2<f64>, norm: ChromaNorm) {
     }
 }
 
-/// Extract the unique pitch-class row index for each column of a binary `pitch_to_chroma` matrix.
-fn pitch_to_chroma_classes(
-    n_input: usize,
-    bins_per_octave: usize,
-    n_chroma: usize,
-    fmin: Float,
-) -> Result<Vec<usize>> {
-    let fb = filters::pitch_to_chroma(n_input, bins_per_octave, n_chroma, Some(fmin), 0)?;
-    let mut classes = Vec::with_capacity(n_input);
-    for k in 0..n_input {
-        let cls = fb
-            .column(k)
-            .iter()
-            .position(|&w| w > 0.0)
-            .expect("each pitch_to_chroma column has one active class");
-        classes.push(cls);
-    }
-    Ok(classes)
-}
-
 /// Constant-Q chromagram (Bello & Pickens 2005 eq. 3; Harte 2010 eq. 3.4; Mauch & Dixon 2008).
 ///
 /// Computes a `(n_chroma, n_frames)` chromagram from mono audio `y` (using Sonara's
@@ -688,78 +740,33 @@ pub fn chroma_cqt(
     threshold: Float,
     norm: ChromaNorm,
 ) -> Result<Spectrogram> {
-    if hop_length == 0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "hop_length",
-            reason: "must be > 0".into(),
-        });
-    }
-    if n_octaves == 0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "n_octaves",
-            reason: "must be > 0".into(),
-        });
-    }
-    if !tuning.is_finite() {
-        return Err(SonaraError::InvalidParameter {
-            param: "tuning",
-            reason: format!("must be finite, got {tuning}"),
-        });
-    }
-    if !threshold.is_finite() {
-        return Err(SonaraError::InvalidParameter {
-            param: "threshold",
-            reason: format!("must be finite, got {threshold}"),
-        });
-    }
     let fmin = fmin.unwrap_or(constantq::DEFAULT_CQT_FMIN);
-    if !fmin.is_finite() || fmin <= 0.0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "fmin",
-            reason: format!("must be finite and > 0, got {fmin}"),
-        });
+    let mag = chroma_input(
+        y,
+        c,
+        ["C", "y/C"],
+        sr,
+        hop_length,
+        fmin,
+        n_octaves,
+        bins_per_octave,
+        0.0,
+        tuning,
+        VqtIntervals::Equal,
+        threshold,
+    )?;
+
+    if n_chroma > mag.nrows() {
+        utils::check_size(&[("n_chroma", n_chroma), ("C", mag.ncols())])?;
     }
-
-    let owned_mag;
-    let mag: ArrayView2<Float> = match (y, c) {
-        (_, Some(c_mat)) => {
-            validate_nonneg_matrix(c_mat, "C")?;
-            c_mat
-        }
-        (Some(y_arr), None) => {
-            let n_bins =
-                n_octaves
-                    .checked_mul(bins_per_octave)
-                    .ok_or(SonaraError::InvalidParameter {
-                        param: "n_octaves",
-                        reason: "n_octaves * bins_per_octave overflows".into(),
-                    })?;
-            let cq = constantq::vqt_with_intervals(
-                y_arr,
-                sr,
-                hop_length,
-                Some(fmin),
-                n_bins,
-                bins_per_octave,
-                1.0,
-                0.0,
-                tuning,
-                constantq::VqtIntervals::Equal,
-            )?;
-            owned_mag = cq.mapv(|v| v.norm());
-            owned_mag.view()
-        }
-        (None, None) => {
-            return Err(SonaraError::InvalidParameter {
-                param: "y/C",
-                reason: "either y or C must be provided".into(),
-            });
-        }
-    };
-
-    let classes = pitch_to_chroma_classes(mag.nrows(), bins_per_octave, n_chroma, fmin)?;
+    let classes =
+        filters::pitch_to_chroma_classes(mag.nrows(), bins_per_octave, n_chroma, Some(fmin), 0)?;
     Ok(fold_and_normalize_chroma(
-        mag, &classes, n_chroma, false, threshold, norm,
+        mag.view(),
+        classes,
+        n_chroma,
+        threshold,
+        norm,
     ))
 }
 
@@ -812,83 +819,29 @@ pub fn chroma_cens(
                 reason: format!("must be an odd integer >= 1 or None, got {l}"),
             });
         }
-    }
-    if hop_length == 0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "hop_length",
-            reason: "must be > 0".into(),
-        });
-    }
-    if n_octaves == 0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "n_octaves",
-            reason: "must be > 0".into(),
-        });
-    }
-    if !tuning.is_finite() {
-        return Err(SonaraError::InvalidParameter {
-            param: "tuning",
-            reason: format!("must be finite, got {tuning}"),
-        });
+        utils::check_size(&[("win_len_smooth", l)])?;
     }
     let fmin = fmin.unwrap_or(constantq::DEFAULT_CQT_FMIN);
-    if !fmin.is_finite() || fmin <= 0.0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "fmin",
-            reason: format!("must be finite and > 0, got {fmin}"),
-        });
-    }
-
-    let owned_mag;
-    let mag: ArrayView2<Float> = match (y, c) {
-        (_, Some(c_mat)) => {
-            validate_nonneg_matrix(c_mat, "C")?;
-            c_mat
-        }
-        (Some(y_arr), None) => {
-            let n_bins =
-                n_octaves
-                    .checked_mul(bins_per_octave)
-                    .ok_or(SonaraError::InvalidParameter {
-                        param: "n_octaves",
-                        reason: "n_octaves * bins_per_octave overflows".into(),
-                    })?;
-            let cq = constantq::vqt_with_intervals(
-                y_arr,
-                sr,
-                hop_length,
-                Some(fmin),
-                n_bins,
-                bins_per_octave,
-                1.0,
-                0.0,
-                tuning,
-                constantq::VqtIntervals::Equal,
-            )?;
-            owned_mag = cq.mapv(|v| v.norm());
-            owned_mag.view()
-        }
-        (None, None) => {
-            return Err(SonaraError::InvalidParameter {
-                param: "y/C",
-                reason: "either y or C must be provided".into(),
-            });
-        }
-    };
-
-    let classes = pitch_to_chroma_classes(mag.nrows(), bins_per_octave, 12, fmin)?;
-    let n_frames = mag.ncols();
+    let mag = chroma_input(
+        y,
+        c,
+        ["C", "y/C"],
+        sr,
+        hop_length,
+        fmin,
+        n_octaves,
+        bins_per_octave,
+        0.0,
+        tuning,
+        VqtIntervals::Equal,
+        0.0,
+    )?;
 
     // 1. Power folding: E = M |C|^2 in f64.
-    let mut energy = Array2::<f64>::zeros((12, n_frames));
-    for (k, &cls) in classes.iter().enumerate() {
-        let src = mag.row(k);
-        let mut dst = energy.row_mut(cls);
-        for (d, &s) in dst.iter_mut().zip(src.iter()) {
-            let v = f64::from(s);
-            *d += v * v;
-        }
-    }
+    let classes =
+        filters::pitch_to_chroma_classes(mag.nrows(), bins_per_octave, 12, Some(fmin), 0)?;
+    let n_frames = mag.ncols();
+    let mut energy = fold_chroma(mag.view(), classes, 12, |v| v * v);
 
     // 2. L1 normalization (zero column stays zero).
     normalize_chroma_columns_f64(&mut energy, ChromaNorm::L1);
@@ -976,136 +929,50 @@ pub fn chroma_vqt(
     threshold: Float,
     norm: ChromaNorm,
 ) -> Result<Spectrogram> {
-    if hop_length == 0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "hop_length",
-            reason: "must be > 0".into(),
-        });
-    }
-    if n_octaves == 0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "n_octaves",
-            reason: "must be > 0".into(),
-        });
-    }
     if bins_per_octave == 0 {
         return Err(SonaraError::InvalidParameter {
             param: "bins_per_octave",
             reason: "must be > 0".into(),
         });
     }
-    if !gamma.is_finite() || gamma < 0.0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "gamma",
-            reason: format!("must be finite and >= 0, got {gamma}"),
-        });
-    }
-    if !tuning.is_finite() {
-        return Err(SonaraError::InvalidParameter {
-            param: "tuning",
-            reason: format!("must be finite, got {tuning}"),
-        });
-    }
-    if !threshold.is_finite() {
-        return Err(SonaraError::InvalidParameter {
-            param: "threshold",
-            reason: format!("must be finite, got {threshold}"),
-        });
-    }
     let fmin = fmin.unwrap_or(constantq::DEFAULT_CQT_FMIN);
-    if !fmin.is_finite() || fmin <= 0.0 {
-        return Err(SonaraError::InvalidParameter {
-            param: "fmin",
-            reason: format!("must be finite and > 0, got {fmin}"),
-        });
+    let mag = chroma_input(
+        y,
+        v,
+        ["V", "y/V"],
+        sr,
+        hop_length,
+        fmin,
+        n_octaves,
+        bins_per_octave,
+        gamma,
+        tuning,
+        intervals,
+        threshold,
+    )?;
+
+    // Below that the chromagram is no larger than its input.
+    if bins_per_octave > mag.nrows() {
+        utils::check_size(&[("bins_per_octave", bins_per_octave), ("V", mag.ncols())])?;
     }
-
-    // Validate custom interval ratios upfront even when `v` is precomputed.
-    if let constantq::VqtIntervals::Custom(ratios) = intervals {
-        if ratios.is_empty() {
-            return Err(SonaraError::InvalidParameter {
-                param: "intervals",
-                reason: "custom interval ratios must not be empty".into(),
-            });
-        }
-        if ratios.len() != bins_per_octave {
-            return Err(SonaraError::InvalidParameter {
-                param: "intervals",
-                reason: format!(
-                    "custom interval ratio count ({}) must match bins_per_octave ({bins_per_octave})",
-                    ratios.len()
-                ),
-            });
-        }
-        for (i, &r) in ratios.iter().enumerate() {
-            if !r.is_finite() || !(1.0..2.0).contains(&r) {
-                return Err(SonaraError::InvalidParameter {
-                    param: "intervals",
-                    reason: format!("ratio[{i}] must be finite and in [1, 2), got {r}"),
-                });
-            }
-            if i > 0 && r <= ratios[i - 1] {
-                return Err(SonaraError::InvalidParameter {
-                    param: "intervals",
-                    reason: format!(
-                        "ratios must be strictly ascending, got {} after {}",
-                        r,
-                        ratios[i - 1]
-                    ),
-                });
-            }
-        }
-    }
-
-    let owned_mag;
-    let mag: ArrayView2<Float> = match (y, v) {
-        (_, Some(v_mat)) => {
-            validate_nonneg_matrix(v_mat, "V")?;
-            v_mat
-        }
-        (Some(y_arr), None) => {
-            let n_bins =
-                n_octaves
-                    .checked_mul(bins_per_octave)
-                    .ok_or(SonaraError::InvalidParameter {
-                        param: "n_octaves",
-                        reason: "n_octaves * bins_per_octave overflows".into(),
-                    })?;
-            let vq = constantq::vqt_with_intervals(
-                y_arr,
-                sr,
-                hop_length,
-                Some(fmin),
-                n_bins,
-                bins_per_octave,
-                1.0,
-                gamma,
-                tuning,
-                intervals,
-            )?;
-            owned_mag = vq.mapv(|c| c.norm());
-            owned_mag.view()
-        }
-        (None, None) => {
-            return Err(SonaraError::InvalidParameter {
-                param: "y/V",
-                reason: "either y or V must be provided".into(),
-            });
-        }
-    };
-
-    let classes = match intervals {
-        constantq::VqtIntervals::Equal => {
-            pitch_to_chroma_classes(mag.nrows(), bins_per_octave, bins_per_octave, fmin)?
-        }
-        _ => (0..mag.nrows()).map(|k| k % bins_per_octave).collect(),
+    // Only the equal grid is rolled to C; the others start at their 1/1.
+    let classes: Vec<usize> = if let VqtIntervals::Equal = intervals {
+        filters::pitch_to_chroma_classes(
+            mag.nrows(),
+            bins_per_octave,
+            bins_per_octave,
+            Some(fmin),
+            0,
+        )?
+        .collect()
+    } else {
+        (0..mag.nrows()).map(|k| k % bins_per_octave).collect()
     };
 
     Ok(fold_and_normalize_chroma(
-        mag,
-        &classes,
+        mag.view(),
+        classes,
         bins_per_octave,
-        false,
         threshold,
         norm,
     ))
@@ -2120,6 +1987,27 @@ mod tests {
     }
 
     #[test]
+    fn test_chroma_absurd_sizes_are_errors() {
+        let y = sine(440.0, 22050.0, 1.0);
+        let c = Array2::<Float>::ones((84, 10));
+        let (y, c, huge, norm) = (Some(y.view()), Some(c.view()), 1 << 40, ChromaNorm::L2);
+        let ji5 = constantq::VqtIntervals::Ji5;
+        let results = [
+            chroma_cqt(y, None, 22050, 512, None, 12, huge, 36, 0.0, 0.0, norm),
+            chroma_cqt(None, c, 22050, 512, None, huge, 7, huge, 0.0, 0.0, norm),
+            chroma_cens(y, None, 22050, 512, None, 12, huge, 36, 0.0, None, norm),
+            chroma_cens(None, c, 22050, 512, None, 12, 7, 12, 0.0, Some(huge + 1), norm),
+            chroma_vqt(y, None, 22050, 512, None, 7, huge, 0.0, 0.0, ji5, 0.0, norm),
+            chroma_vqt(None, c, 22050, 512, None, 7, huge, 0.0, 0.0, ji5, 0.0, norm),
+            // Fits the limit of a table, but not the search for the ratios.
+            chroma_vqt(y, None, 22050, 512, None, 7, 1 << 20, 0.0, 0.0, ji5, 0.0, norm),
+        ];
+        for (i, result) in results.iter().enumerate() {
+            assert!(result.is_err(), "call {i}");
+        }
+    }
+
+    #[test]
     fn test_chroma_vqt_equal_and_ji5() {
         let y = sine(440.0, 22050.0, 1.0);
         // Equal, gamma=0, B=12 matches chroma_cqt(B=12, n_chroma=12) bit-for-bit, even for fmin=A1.
@@ -2473,5 +2361,54 @@ mod tests {
             FilterBankNorm::None,
         )
         .is_err());
+
+        // `tuning = None` is estimated from `y` only, and only for equal temperament.
+        let ones = Array2::from_elem((1025, 4), 1.0 as Float);
+        let logfreq = |s| {
+            logfrequency_spectrogram(
+                None,
+                s,
+                22050.0,
+                2048,
+                512,
+                2.0,
+                None,
+                12,
+                None,
+                None,
+                FilterBankWindow::Triangle,
+                FilterBankNorm::Slaney,
+            )
+        };
+        let pitch = |s, intervals| {
+            pitch_spectrogram(
+                None,
+                s,
+                22050.0,
+                2048,
+                512,
+                2.0,
+                128,
+                None,
+                intervals,
+                12,
+                None,
+                FilterBankWindow::Boxcar,
+                FilterBankNorm::None,
+            )
+        };
+        for (s, expected) in [(None, "y/S"), (Some(ones.view()), "tuning")] {
+            for (name, result) in [
+                ("pitch", pitch(s, VqtIntervals::Equal)),
+                ("logfrequency", logfreq(s)),
+            ] {
+                let error = result.err();
+                assert!(
+                    matches!(&error, Some(SonaraError::InvalidParameter { param, .. }) if *param == expected),
+                    "{name}: expected a `{expected}` error, got {error:?}"
+                );
+            }
+        }
+        assert!(pitch(Some(ones.view()), VqtIntervals::Ji5).is_ok());
     }
 }

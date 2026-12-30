@@ -3,26 +3,14 @@
 use crate::array::ArrayIn2;
 use crate::error::IntoPyResult;
 use crate::filters::parse_fmin_hz;
+use crate::segment::parse_metric;
 use numpy::{IntoPyArray, PyArray2};
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use sonara::decompose as rs;
 use sonara::filters::{self, FilterBankWindow};
-use sonara::segment::DistanceMetric;
 
 type PyArray2Pair<'py> = (Bound<'py, PyArray2<f32>>, Bound<'py, PyArray2<f32>>);
-
-fn parse_nn_metric(metric: &str) -> PyResult<DistanceMetric> {
-    match metric.trim().to_ascii_lowercase().as_str() {
-        "euclidean" => Ok(DistanceMetric::Euclidean),
-        "sqeuclidean" => Ok(DistanceMetric::SqEuclidean),
-        "cosine" => Ok(DistanceMetric::Cosine),
-        _ => Err(PyValueError::new_err(format!(
-            "invalid metric {metric:?}; expected 'euclidean', 'sqeuclidean', or 'cosine'"
-        ))),
-    }
-}
 
 /// Spectrogram-domain Harmonic-Percussive Source Separation (`sonara::decompose::hpss`).
 ///
@@ -141,7 +129,7 @@ pub fn py_nn_filter<'py>(
     metric: &str,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
     let agg = rs::NnAggregate::parse(aggregate).into_pyresult()?;
-    let met = parse_nn_metric(metric)?;
+    let met = parse_metric(metric)?;
     let s_view = S.as_array();
     let rec_view = rec.as_ref().map(|a| a.as_array());
     let out = py

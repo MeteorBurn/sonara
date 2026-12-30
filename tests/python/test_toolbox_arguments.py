@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A toolbox function answers a wrong argument with ValueError, and always comes back.
 
-One line per wrong argument. The calls that used to run without an end get a process of their own with a time limit; all
-other calls run here, so a panic (`PanicException`, no subclass of `Exception`) is caught as what it is. The signal and the
-spectrum are made up: these lines are about the arguments, not about the sound.
+One line per wrong argument. The calls that used to run without an end or to end the process get a
+process of their own with a time limit; all other calls run here, so a panic (`PanicException`, no subclass of `Exception`)
+is caught as what it is. The signal and the spectrum are made up: these lines are about the arguments, not about the sound.
 """
 
 import subprocess
@@ -21,6 +21,7 @@ D = sonara.stft(y)
 P = np.abs(D) ** 2
 F = sonara.fft_frequencies(sr=22050, n_fft=2048)
 H = np.ones((12, 40), np.float32)
+L, T = np.zeros((3, 5), np.float32), np.zeros((3, 3), np.float32)
 CQ = sonara.cqt(y)
 NONE = np.zeros((0, 0), np.complex64)
 NO_FRAME = np.zeros((1025, 0), np.complex64)
@@ -198,6 +199,7 @@ WRONG = [
     "sonara.feature.hybrid_tempogram(y=y, hop_length=0)",
     "sonara.feature.hybrid_tempogram(y=y, win_length=0)",
     "sonara.feature.hybrid_tempogram(onset_envelope=np.ones(10, np.float32), win_length=384)",
+    "sonara.feature.hybrid_tempogram(onset_envelope=np.append(np.ones(400, np.float32), np.float32(nan)))",
     "sonara.feature.tempogram(y=y, win_length=0)",
     "sonara.feature.fourier_tempogram(y=y, win_length=0)",
     "sonara.feature.tempogram_ratio(np.ones((1, 10), np.float32))",
@@ -228,8 +230,10 @@ WRONG = [
     "sonara.pitch_filterbank(intervals='unknown')",
     "sonara.feature.logfrequency_spectrogram()",
     "sonara.feature.logfrequency_spectrogram(S=-np.ones((1025, 4), np.float32))",
+    "sonara.feature.logfrequency_spectrogram(S=np.ones((1025, 4), np.float32), tuning=None)",
     "sonara.feature.pitch_spectrogram()",
     "sonara.feature.pitch_spectrogram(y=y, hop_length=0)",
+    "sonara.feature.pitch_spectrogram(S=np.ones((1025, 4), np.float32), tuning=None)",
     # pitch_basis, pitch_nmf, decompose_nmf, hpss, nn_filter, semitone_filterbank, iirt
     "sonara.pitch_basis(sr=0.0)",
     "sonara.pitch_basis(n_pitches=0)",
@@ -252,6 +256,33 @@ WRONG = [
     "sonara.iirt(y, win_length=0)",
     "sonara.iirt(y, hop_length=0)",
     "sonara.iirt(np.zeros(500, np.float32), center=False)",
+    # tiny frequencies, and initial probabilities of another length
+    "sonara.pitch_basis(fmin=1e-30)",
+    "sonara.pitch_nmf(np.ones((1025, 4), np.float32), fmin=1e-30)",
+    "sonara.cqt(y, tuning=-1000)",
+    "sonara.vqt(y, tuning=-1000)",
+    "sonara.viterbi(L, T, log_init=np.zeros(2, np.float32))",
+    "sonara.viterbi(L, T, log_init=np.zeros(5, np.float32))",
+    "sonara.viterbi_discriminative(L, T, log_init=np.zeros(2, np.float32))",
+    "sonara.viterbi_discriminative(L, T, log_init=np.zeros(5, np.float32))",
+    "sonara.viterbi_binary(L, T)",
+    # sizes that overflow
+    "sonara.icqt(CQ, hop_length=2**62)",
+    "sonara.icqt(CQ, fmin=1e-30)",
+    "sonara.icqt(CQ, filter_scale=inf)",
+    "sonara.icqt(CQ, bins_per_octave=2**40)",
+    "sonara.checkerboard_kernel(2**62)",
+    "sonara.diagonal_filter('hann', 2**62)",
+    "sonara.path_enhance(np.ones((8, 8), np.float32), 2**62)",
+    "sonara.logfrequency(n_bins=2**62)",
+    "sonara.logfrequency(n_fft=2**62)",
+    "sonara.pitch_filterbank(n_pitches=2**62)",
+    "sonara.pitch_filterbank(n_fft=2**62)",
+    "sonara.decompose_nmf(np.ones((16, 8), np.float32), n_components=2**62)",
+    "sonara.transition_uniform(2**40)",
+    "sonara.transition_loop(2**40, 0.9)",
+    "sonara.transition_cycle(2**40, 0.9)",
+    "sonara.transition_local(2**40, 3)",
 ]
 WRONG_WITHOUT_AN_END = [
     "sonara.cqt(y, bins_per_octave=0)",
@@ -260,6 +291,56 @@ WRONG_WITHOUT_AN_END = [
     "sonara.pyin(y, fmin=1e-3, fmax=1e9)",
     "sonara.stream_with_resample(FLAC, block_length=0)",
     "sonara.stream_with_resample(FLAC, hop_length=0)",
+    # sizes no memory holds
+    "sonara.pitch_basis(tuning=-600)",
+    "sonara.pitch_basis(fmin=1e-7)",
+    "sonara.pitch_basis(fmin=1e-3)",
+    "sonara.cqt(y, tuning=-300)",
+    "sonara.vqt(y, tuning=-300)",
+    "sonara.cqt(y, fmin=1e-30)",
+    "sonara.vqt(y, fmin=1e-30)",
+    "sonara.cqt(y, filter_scale=1e9)",
+    "sonara.vqt(y, filter_scale=1e9)",
+    "sonara.cqt(y, n_bins=2**40)",
+    "sonara.vqt(y, n_bins=2**40)",
+    "sonara.cqt(y, hop_length=2**40)",
+    "sonara.vqt(y, hop_length=2**40)",
+    "sonara.chroma_cqt(y=y, n_octaves=2**40)",
+    "sonara.chroma_cens(y=y, n_octaves=2**40)",
+    "sonara.chroma_vqt(y=y, intervals='ji5', bins_per_octave=2**40)",
+    "sonara.chroma_vqt(y=y, intervals='ji5', bins_per_octave=2**20)",
+    "sonara.chroma_vqt(V=np.abs(CQ), intervals='ji5', bins_per_octave=2**40)",
+    "sonara.chroma_cens(C=np.abs(CQ), bins_per_octave=12, win_len_smooth=2**40 + 1)",
+    "sonara.chroma_cens(C=np.abs(CQ), bins_per_octave=12, win_len_smooth=2**62 + 1)",
+    "sonara.pitch_to_chroma(2**40)",
+    "sonara.pitch_to_chroma(2**62)",
+    "sonara.plp(np.ones(22050, np.float32), hop_length=1, tempo_max=1e9)",
+    "sonara.iirt(y, win_length=10**12)",
+    "sonara.iirt(y, win_length=2**62)",
+    "sonara.semitone_filterbank(n_bands=2**60)",
+    "sonara.icqt(CQ, hop_length=2**40)",
+    "sonara.icqt(CQ, fmin=1e-7)",
+    "sonara.icqt(CQ, filter_scale=1e9)",
+    "sonara.icqt(CQ, bins_per_octave=2**20)",
+    "sonara.checkerboard_kernel(2**20)",
+    "sonara.recurrence_novelty(np.ones((8, 8), np.float32), kernel_size=2**40)",
+    "sonara.diagonal_filter('hann', 2**20)",
+    "sonara.diagonal_filter('hann', 2**20, slope=2.0)",
+    "sonara.path_enhance(np.ones((8, 8), np.float32), 2**20)",
+    "sonara.path_enhance(np.ones((8, 8), np.float32), 9, n_filters=2**40)",
+    "sonara.path_enhance(np.ones((8, 8), np.float32), 9, n_filters=2**62)",
+    "sonara.logfrequency(n_bins=2**40)",
+    "sonara.logfrequency(n_fft=2**40)",
+    "sonara.logfrequency(bins_per_octave=2**20)",
+    "sonara.logfrequency(bins_per_octave=2**40)",
+    "sonara.pitch_filterbank(n_pitches=2**40)",
+    "sonara.pitch_filterbank(n_fft=2**40)",
+    "sonara.decompose_nmf(np.ones((16, 8), np.float32), n_components=2**22)",
+    "sonara.decompose_nmf(np.ones((16, 8), np.float32), n_components=2**40)",
+    "sonara.transition_uniform(2**20)",
+    "sonara.transition_loop(2**20, 0.9)",
+    "sonara.transition_cycle(2**20, 0.9)",
+    "sonara.transition_local(2**20, 3)",
 ]
 # These have an answer, and used not to give it.
 RIGHT = {
@@ -296,6 +377,9 @@ RIGHT = {
     "all(callable(getattr(sonara.decompose, n)) and callable(getattr(sonara, n)) for n in ('hpss', 'decompose_nmf', 'pitch_nmf', 'nn_filter'))": False,
     "callable(sonara.core.iirt) and callable(sonara.iirt)": False,
     "sonara.pitch_basis().shape == (1025, 89)": False,
+    "sonara.pitch_basis(n_fft=256).shape == (129, 89)": False,
+    "np.array_equal(sonara.hpss(P[:40, :20], kernel_size=10**9), sonara.hpss(P[:40, :20], kernel_size=81))": True,
+    "np.array_equal(sonara.hpss(P[:40, :20], kernel_size=2**64 - 1), sonara.hpss(P[:40, :20], kernel_size=81))": True,
     "len(sonara.semitone_filterbank()[0]) == 85 and len(sonara.semitone_filterbank(tuning=0.5)[0][69]) == 5": False,
     "sonara.pitch_nmf(np.zeros((1025, 6), np.float32), beta_loss='itakura-saito', fit=True, max_iter=5)[1].sum() == 0.0": False,
 }

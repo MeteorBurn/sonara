@@ -1376,11 +1376,15 @@ pub fn plp(
 
     // Hann window times cosine and sine of every tempo, from the centre of the window.
     let half = (PLP_WINDOW_SEC * frame_rate / 2.0 - 0.5).round().max(1.0) as usize;
+    let n_tempi = (fastest - slowest) as usize + 1;
+    // No frame lies further from the centre than the signal is long.
+    let reach = half.min(n.saturating_sub(1));
+    crate::util::utils::check_size(&[("tempo_max", n_tempi), ("hop_length", 2 * reach + 1)])?;
     let table = |wave: fn(f64) -> f64| {
         Array2::from_shape_fn(
-            ((fastest - slowest) as usize + 1, 2 * half + 1),
+            (n_tempi, 2 * reach + 1),
             |(tempo, i)| {
-                let m = i as f64 - half as f64;
+                let m = i as f64 - reach as f64;
                 let window = 0.5 + 0.5 * (std::f64::consts::PI * m / half as f64).cos();
                 let turns = (slowest + tempo as f64) / 60.0 / frame_rate * m;
                 (window * wave(2.0 * std::f64::consts::PI * turns)) as Float
@@ -1389,13 +1393,13 @@ pub fn plp(
     };
     let (cosines, sines) = (table(f64::cos), table(f64::sin));
     // Frames of the signal under the window at frame `t`, and the columns of the tables for them
-    let seen = |t: usize| (t.saturating_sub(half), (t + half + 1).min(n));
+    let seen = |t: usize| (t.saturating_sub(reach), (t + reach + 1).min(n));
 
     let strongest: Vec<Option<(usize, Float, Float)>> = (0..n)
         .into_par_iter()
         .map(|t| {
             let (from, to) = seen(t);
-            let columns = s![.., from + half - t..to + half - t];
+            let columns = s![.., from + reach - t..to + reach - t];
             let around = oenv.slice(s![from..to]);
             let re = cosines.slice(columns).dot(&around);
             let im = sines.slice(columns).dot(&around);
@@ -1415,7 +1419,7 @@ pub fn plp(
     for (t, found) in strongest.into_iter().enumerate() {
         let Some((tempo, a, b)) = found else { continue };
         let (from, to) = seen(t);
-        let columns = s![tempo, from + half - t..to + half - t];
+        let columns = s![tempo, from + reach - t..to + reach - t];
         let mut around = pulse.slice_mut(s![from..to]);
         around.scaled_add(a, &cosines.slice(columns));
         around.scaled_add(b, &sines.slice(columns));
@@ -1878,6 +1882,10 @@ mod tests {
         let y = click_train(22050, 2.0, 120.0);
         let pulse = plp(y.view(), 22050, 512, 30.0, 300.0).unwrap();
         assert!(!pulse.is_empty());
+        assert!(plp(y.view(), 22050, 1, 30.0, 1e9).is_err());
+        // The table grows with a short clip, not with the window.
+        let short = Array1::from_shape_fn(200, |i| (i as Float * 0.1).sin());
+        assert!(plp(short.view(), 96000, 1, 30.0, 400.0).is_ok());
     }
 
     #[test]

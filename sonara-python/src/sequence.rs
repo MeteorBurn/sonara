@@ -46,57 +46,8 @@ fn parse_index_pairs(obj: &Bound<'_, PyAny>, param: &str) -> PyResult<Vec<(usize
         }
         return Ok(out);
     }
-    // Fast path: 2-D signed integer array (`int64` / `int32`).
-    if let Ok(arr) = obj.cast::<PyArray2<i64>>() {
-        let ro = arr.try_readonly()?;
-        let view = ro.as_array();
-        if view.ncols() != 2 {
-            return Err(PyValueError::new_err(format!(
-                "{param}: expected shape (L, 2), got {:?}",
-                view.dim()
-            )));
-        }
-        if view.nrows() == 0 {
-            return Err(PyValueError::new_err(format!("{param}: must not be empty")));
-        }
-        let mut out = Vec::with_capacity(view.nrows());
-        for row in view.rows() {
-            if row[0] < 0 || row[1] < 0 {
-                return Err(PyValueError::new_err(format!(
-                    "{param}: entries must be non-negative, got ({}, {})",
-                    row[0], row[1]
-                )));
-            }
-            out.push((row[0] as usize, row[1] as usize));
-        }
-        return Ok(out);
-    }
-    if let Ok(arr) = obj.cast::<PyArray2<i32>>() {
-        let ro = arr.try_readonly()?;
-        let view = ro.as_array();
-        if view.ncols() != 2 {
-            return Err(PyValueError::new_err(format!(
-                "{param}: expected shape (L, 2), got {:?}",
-                view.dim()
-            )));
-        }
-        if view.nrows() == 0 {
-            return Err(PyValueError::new_err(format!("{param}: must not be empty")));
-        }
-        let mut out = Vec::with_capacity(view.nrows());
-        for row in view.rows() {
-            if row[0] < 0 || row[1] < 0 {
-                return Err(PyValueError::new_err(format!(
-                    "{param}: entries must be non-negative, got ({}, {})",
-                    row[0], row[1]
-                )));
-            }
-            out.push((row[0] as usize, row[1] as usize));
-        }
-        return Ok(out);
-    }
 
-    // Generic sequence of pairs (list of tuples, etc.).
+    // Generic sequence of pairs (list of tuples, array of another integer type, etc.).
     let iter = obj.try_iter().map_err(|_| {
         PyValueError::new_err(format!(
             "{param}: expected a sequence of (row, col) integer pairs"
@@ -294,6 +245,22 @@ pub fn py_viterbi_binary<'py>(
     Ok(states.into_pyarray(py))
 }
 
+/// Most states of a transition matrix: 1 GiB of `f32`, the limit of one table in the Rust crate.
+const MAX_STATES: usize = 1 << 14;
+
+/// Refuse a matrix without states or of absurd size; the Rust functions have no error to return.
+fn check_n_states(n_states: usize) -> PyResult<()> {
+    if n_states == 0 {
+        return Err(PyValueError::new_err("n_states: must be > 0"));
+    }
+    if n_states > MAX_STATES {
+        return Err(PyValueError::new_err(format!(
+            "n_states: must be at most {MAX_STATES}, got {n_states}"
+        )));
+    }
+    Ok(())
+}
+
 /// Uniform HMM transition matrix of shape `(n_states, n_states)`.
 #[pyfunction]
 #[pyo3(name = "transition_uniform", signature = (n_states))]
@@ -301,9 +268,7 @@ pub fn py_transition_uniform<'py>(
     py: Python<'py>,
     n_states: usize,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    if n_states == 0 {
-        return Err(PyValueError::new_err("n_states: must be > 0"));
-    }
+    check_n_states(n_states)?;
     Ok(rs::transition_uniform(n_states).into_pyarray(py))
 }
 
@@ -315,9 +280,7 @@ pub fn py_transition_loop<'py>(
     n_states: usize,
     prob: f32,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    if n_states == 0 {
-        return Err(PyValueError::new_err("n_states: must be > 0"));
-    }
+    check_n_states(n_states)?;
     if !prob.is_finite() || !(0.0..=1.0).contains(&prob) {
         return Err(PyValueError::new_err(format!(
             "prob: must be in [0, 1], got {prob}"
@@ -334,9 +297,7 @@ pub fn py_transition_cycle<'py>(
     n_states: usize,
     prob: f32,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    if n_states == 0 {
-        return Err(PyValueError::new_err("n_states: must be > 0"));
-    }
+    check_n_states(n_states)?;
     if !prob.is_finite() || !(0.0..=1.0).contains(&prob) {
         return Err(PyValueError::new_err(format!(
             "prob: must be in [0, 1], got {prob}"
@@ -353,9 +314,7 @@ pub fn py_transition_local<'py>(
     n_states: usize,
     width: usize,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    if n_states == 0 {
-        return Err(PyValueError::new_err("n_states: must be > 0"));
-    }
+    check_n_states(n_states)?;
     if width == 0 {
         return Err(PyValueError::new_err("width: must be > 0"));
     }

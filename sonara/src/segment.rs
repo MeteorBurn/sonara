@@ -10,6 +10,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
+use ndarray::linalg::general_mat_mul;
 use ndarray::{s, Array1, Array2, ArrayView2};
 use rayon::prelude::*;
 
@@ -558,8 +559,10 @@ fn frames_f64_with_norms(data: ArrayView2<Float>) -> (Array2<f64>, Vec<f64>, Vec
     (cols, norm_sq, norms)
 }
 
+/// Distance between two frames from their Gram product; exactly `0.0` for equal frames.
 #[inline]
 fn pairwise_distance(
+    (a, b): (&[f64], &[f64]),
     dot: f64,
     ns_a: f64,
     ns_b: f64,
@@ -567,16 +570,22 @@ fn pairwise_distance(
     nb: f64,
     metric: DistanceMetric,
 ) -> f64 {
-    match metric {
-        DistanceMetric::Euclidean => (ns_a + ns_b - 2.0 * dot).max(0.0).sqrt(),
-        DistanceMetric::SqEuclidean => (ns_a + ns_b - 2.0 * dot).max(0.0),
-        DistanceMetric::Cosine => {
-            if na == 0.0 || nb == 0.0 {
-                1.0
-            } else {
-                (1.0 - dot / (na * nb)).clamp(0.0, 2.0)
-            }
-        }
+    if metric == DistanceMetric::Cosine && (na == 0.0 || nb == 0.0) {
+        return 1.0;
+    }
+    let (d, scale) = match metric {
+        DistanceMetric::Cosine => ((1.0 - dot / (na * nb)).clamp(0.0, 2.0), 1.0),
+        _ => ((ns_a + ns_b - 2.0 * dot).max(0.0), ns_a + ns_b),
+    };
+    // An n-term dot product is off by at most n * eps/2 relative to the norms, so dot and norms
+    // together give n * eps; + 4 covers the few final operations.
+    if d > 0.0 && d <= (a.len() + 4) as f64 * f64::EPSILON * scale && a == b {
+        return 0.0;
+    }
+    if metric == DistanceMetric::Euclidean {
+        d.sqrt()
+    } else {
+        d
     }
 }
 
@@ -613,6 +622,54 @@ fn bandwidth_value(
         BandwidthMode::MeanKAvgAndPair => (a_i + a_j + d) / 3.0,
     }
 }
+
+/// Nearest frames of one column: `(frame, distance)` in order of distance, with the `k`-th and
+/// mean distance (`0.0` when there is no candidate).
+struct NearestLinks {
+    neighbors: Vec<(usize, f64)>,
+    kth_dist: f64,
+    mean_dist: f64,
+}
+
+/// Take the `k` nearest of the `(distance, frame)` candidates; ties go to the smaller index.
+fn nearest_links(candidates: &mut Vec<(f64, usize)>, k: usize) -> NearestLinks {
+    let k = k.min(candidates.len());
+    if k == 0 {
+        return NearestLinks { neighbors: Vec::new(), kth_dist: 0.0, mean_dist: 0.0 };
+    }
+    let order = |a: &(f64, usize), b: &(f64, usize)| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1));
+    if k < candidates.len() {
+        candidates.select_nth_unstable_by(k - 1, order);
+        candidates.truncate(k);
+    }
+    candidates.sort_by(order);
+    NearestLinks {
+        neighbors: candidates.iter().map(|&(d, i)| (i, d)).collect(),
+        kth_dist: candidates[k - 1].0,
+        mean_dist: candidates.iter().map(|&(d, _)| d).sum::<f64>() / k as f64,
+    }
+}
+
+/// Matrix value of a link of distance `d`; `bandwidth` is evaluated for affinities only.
+#[inline]
+fn link_value(mode: RecurrenceMode, d: f64, bandwidth: impl FnOnce() -> f64) -> Float {
+    match mode {
+        RecurrenceMode::Connectivity => 1.0,
+        RecurrenceMode::Distance => d as Float,
+        RecurrenceMode::Affinity if d == 0.0 => 1.0,
+        RecurrenceMode::Affinity => {
+            let b = bandwidth();
+            if b > 0.0 {
+                (-d / b).exp() as Float
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+/// Columns whose Gram products are computed together in [`recurrence_matrix`].
+const GRAM_BLOCK: usize = 32;
 
 /// Compute a recurrence (self-similarity) matrix
 /// (Serrà et al. 2009 eq. 2, 2012 eq. 2; Zelnik-Manor & Perona 2004 eq. 1–2).
@@ -683,87 +740,55 @@ pub fn recurrence_matrix(
     });
 
     let (cols, norm_sq, norms) = frames_f64_with_norms(data);
-    let gram = cols.dot(&cols.t());
-    let gram_raw = gram.as_slice().expect("fresh Array2 is contiguous");
-
-    struct ColLinks {
-        neighbors: Vec<(usize, f64)>,
-        kth_dist: Option<f64>,
-        mean_dist: f64,
-    }
+    let cols_raw = cols.as_slice().expect("fresh Array2 is contiguous");
+    let frame = |i: usize| &cols_raw[i * n_feat..(i + 1) * n_feat];
 
     // For each column j (frame j), find its k nearest neighbors i with |i - j| >= width.
-    let col_links: Vec<ColLinks> = (0..n)
+    // The Gram matrix is computed in blocks of columns: whole, it is twice the size of the result.
+    let blocks: Vec<Vec<NearestLinks>> = (0..n.div_ceil(GRAM_BLOCK))
         .into_par_iter()
         .map_init(
-            || Vec::<(f64, usize)>::with_capacity(n),
-            |buf, j| {
-                buf.clear();
-                let g_col = &gram_raw[j * n..(j + 1) * n];
-                let ns_j = norm_sq[j];
-                let n_j = norms[j];
-                for i in 0..n {
-                    if i.abs_diff(j) < width {
-                        continue;
-                    }
-                    let d = pairwise_distance(g_col[i], ns_j, norm_sq[i], n_j, norms[i], metric);
-                    buf.push((d, i));
-                }
-                if buf.is_empty() {
-                    return ColLinks {
-                        neighbors: Vec::new(),
-                        kth_dist: None,
-                        mean_dist: 0.0,
-                    };
-                }
-                let k_eff = k_req.min(buf.len());
-                if k_eff < buf.len() {
-                    buf.select_nth_unstable_by(k_eff - 1, |a, b| {
-                        a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1))
-                    });
-                    buf.truncate(k_eff);
-                }
-                buf.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-                let kth = buf[k_eff - 1].0;
-                let mean_d = buf.iter().map(|&(d, _)| d).sum::<f64>() / k_eff as f64;
-                let links = buf.iter().map(|&(d, i)| (i, d)).collect();
-                ColLinks {
-                    neighbors: links,
-                    kth_dist: Some(kth),
-                    mean_dist: mean_d,
-                }
+            || {
+                let gram = Array2::<f64>::zeros((GRAM_BLOCK.min(n), n));
+                (gram, Vec::<(f64, usize)>::with_capacity(n))
+            },
+            |(gram, buf), block| {
+                let start = block * GRAM_BLOCK;
+                let end = (start + GRAM_BLOCK).min(n);
+                let mut gram = gram.slice_mut(s![..end - start, ..]);
+                general_mat_mul(1.0, &cols.slice(s![start..end, ..]), &cols.t(), 0.0, &mut gram);
+                (start..end)
+                    .zip(gram.rows())
+                    .map(|(j, dots)| {
+                        buf.clear();
+                        for (i, &dot) in dots.iter().enumerate() {
+                            if i.abs_diff(j) < width {
+                                continue;
+                            }
+                            let d = pairwise_distance(
+                                (frame(j), frame(i)), dot, norm_sq[j], norm_sq[i], norms[j], norms[i],
+                                metric,
+                            );
+                            buf.push((d, i));
+                        }
+                        let mut links = nearest_links(buf, k_req);
+                        if sym {
+                            // By index, for the search of the reverse link below.
+                            links.neighbors.sort_unstable_by_key(|&(i, _)| i);
+                        }
+                        links
+                    })
+                    .collect()
             },
         )
         .collect();
+    let col_links: Vec<NearestLinks> = blocks.into_iter().flatten().collect();
 
-    let mut s_vec = vec![0.0_f64; n];
-    let mut a_vec = vec![0.0_f64; n];
-    let mut valid_s = Vec::with_capacity(n);
-    let mut linked = vec![false; n * n];
-    let mut dists = vec![0.0_f64; n * n];
-
-    for (j, col) in col_links.into_iter().enumerate() {
-        if let Some(sk) = col.kth_dist {
-            s_vec[j] = sk;
-            valid_s.push(sk);
-        }
-        a_vec[j] = col.mean_dist;
-        for (i, d) in col.neighbors {
-            linked[i * n + j] = true;
-            dists[i * n + j] = d;
-        }
-    }
-
-    if sym {
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let both = linked[i * n + j] && linked[j * n + i];
-                linked[i * n + j] = both;
-                linked[j * n + i] = both;
-            }
-        }
-    }
-
+    let mut valid_s: Vec<f64> = col_links
+        .iter()
+        .filter(|col| !col.neighbors.is_empty())
+        .map(|col| col.kth_dist)
+        .collect();
     let med_k = if matches!(bandwidth, BandwidthMode::MedKScalar) {
         median_f64(&mut valid_s)
     } else {
@@ -771,33 +796,17 @@ pub fn recurrence_matrix(
     };
 
     let mut out = Array2::<Float>::zeros((n, n));
-    let out_raw = out.as_slice_mut().expect("fresh Array2 is contiguous");
-
-    for i in 0..n {
-        for j in 0..n {
-            let idx = i * n + j;
-            if !linked[idx] {
+    for (j, col) in col_links.iter().enumerate() {
+        for &(i, d) in &col.neighbors {
+            let row = &col_links[i];
+            if sym && row.neighbors.binary_search_by_key(&j, |&(f, _)| f).is_err() {
                 continue;
             }
-            out_raw[idx] = match mode {
-                RecurrenceMode::Connectivity => 1.0,
-                RecurrenceMode::Distance => dists[idx] as Float,
-                RecurrenceMode::Affinity => {
-                    let d = dists[idx];
-                    if d == 0.0 {
-                        1.0
-                    } else {
-                        let b = bandwidth_value(
-                            bandwidth, med_k, s_vec[i], s_vec[j], a_vec[i], a_vec[j], d,
-                        );
-                        if b > 0.0 {
-                            (-d / b).exp() as Float
-                        } else {
-                            0.0
-                        }
-                    }
-                }
-            };
+            out[(i, j)] = link_value(mode, d, || {
+                bandwidth_value(
+                    bandwidth, med_k, row.kth_dist, col.kth_dist, row.mean_dist, col.mean_dist, d,
+                )
+            });
         }
     }
 
@@ -890,16 +899,16 @@ pub fn cross_similarity(
     let (cols_r, ns_r, n_r) = frames_f64_with_norms(data_ref);
     // gram[i * n + j] = dot(data_ref[:, i], data[:, j])
     let gram = cols_r.dot(&cols_d.t());
-    let gram_raw = gram.as_slice().expect("fresh Array2 is contiguous");
-
-    struct CrossColLinks {
-        neighbors: Vec<(usize, f64)>,
-        kth_dist: f64,
-        mean_dist: f64,
-    }
+    // With one feature the product comes column-major.
+    let gram = gram.as_standard_layout();
+    let gram_raw = gram.as_slice().expect("standard layout is contiguous");
+    let raw_d = cols_d.as_slice().expect("fresh Array2 is contiguous");
+    let raw_r = cols_r.as_slice().expect("fresh Array2 is contiguous");
+    // Feature columns of (data_ref[:, i], data[:, j]).
+    let pair = |i: usize, j: usize| (&raw_r[i * f1..(i + 1) * f1], &raw_d[j * f1..(j + 1) * f1]);
 
     // Forward links: for each j in 0..n (data), find k_data nearest i in 0..n_ref (data_ref).
-    let col_links: Vec<CrossColLinks> = (0..n)
+    let col_links: Vec<NearestLinks> = (0..n)
         .into_par_iter()
         .map_init(
             || Vec::<(f64, usize)>::with_capacity(n_ref),
@@ -909,24 +918,11 @@ pub fn cross_similarity(
                 let norm_j = n_d[j];
                 for i in 0..n_ref {
                     let dot = gram_raw[i * n + j];
-                    let d = pairwise_distance(dot, ns_r[i], ns_j, n_r[i], norm_j, metric);
+                    let d =
+                        pairwise_distance(pair(i, j), dot, ns_r[i], ns_j, n_r[i], norm_j, metric);
                     buf.push((d, i));
                 }
-                if k_data < buf.len() {
-                    buf.select_nth_unstable_by(k_data - 1, |a, b| {
-                        a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1))
-                    });
-                    buf.truncate(k_data);
-                }
-                buf.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-                let kth = buf[k_data - 1].0;
-                let mean_d = buf.iter().map(|&(d, _)| d).sum::<f64>() / k_data as f64;
-                let links = buf.iter().map(|&(d, i)| (i, d)).collect();
-                CrossColLinks {
-                    neighbors: links,
-                    kth_dist: kth,
-                    mean_dist: mean_d,
-                }
+                nearest_links(buf, k_data)
             },
         )
         .collect();
@@ -956,7 +952,7 @@ pub fn cross_similarity(
                     let g_row = &gram_raw[i * n..(i + 1) * n];
                     for j in 0..n {
                         buf.push(pairwise_distance(
-                            g_row[j], ns_r[i], ns_d[j], n_r[i], n_d[j], metric,
+                            pair(i, j), g_row[j], ns_r[i], ns_d[j], n_r[i], n_d[j], metric,
                         ));
                     }
                     if k_ref < buf.len() {
@@ -996,24 +992,9 @@ pub fn cross_similarity(
     let mut out = Array2::<Float>::zeros((n_ref, n));
     for (j, col) in col_links.into_iter().enumerate() {
         for (i, d) in col.neighbors {
-            out[(i, j)] = match mode {
-                RecurrenceMode::Connectivity => 1.0,
-                RecurrenceMode::Distance => d as Float,
-                RecurrenceMode::Affinity => {
-                    if d == 0.0 {
-                        1.0
-                    } else {
-                        let b = bandwidth_value(
-                            bandwidth, med_k, s_ref[i], s_data[j], a_ref[i], a_data[j], d,
-                        );
-                        if b > 0.0 {
-                            (-d / b).exp() as Float
-                        } else {
-                            0.0
-                        }
-                    }
-                }
-            };
+            out[(i, j)] = link_value(mode, d, || {
+                bandwidth_value(bandwidth, med_k, s_ref[i], s_data[j], a_ref[i], a_data[j], d)
+            });
         }
     }
 
@@ -1131,7 +1112,8 @@ where
 ///
 /// Returns [`SonaraError::InvalidParameter`] if `r` is empty or contains non-finite values,
 /// `n == 0`, `n_filters == 0`, `max_ratio <= 0` or non-finite, `min_ratio <= 0` or `> max_ratio`,
-/// or `diagonal_filter` rejects the window (e.g., Hann with `n == 2`).
+/// `diagonal_filter` rejects the window (e.g., Hann with `n == 2`), or the kernels would be
+/// absurdly many or large.
 #[allow(clippy::too_many_arguments)]
 pub fn path_enhance(
     r: ArrayView2<Float>,
@@ -1182,6 +1164,9 @@ pub fn path_enhance(
         });
     }
 
+    // A kernel keeps about 12 taps per frame of its window, each of three numbers.
+    crate::util::utils::check_size(&[("n_filters", n_filters), ("n", n.saturating_mul(36))])?;
+
     let ratios: Vec<Float> = if n_filters == 1 {
         vec![min_r]
     } else {
@@ -1193,49 +1178,72 @@ pub fn path_enhance(
             .collect()
     };
 
-    let mut best = Array2::<Float>::from_elem((nr, nc), Float::NEG_INFINITY);
-    let mut scratch = Array2::<Float>::zeros((nr, nc));
-
+    // The mean is left out of the kernels, so `taps` stays sparse; it is subtracted as a box sum.
+    let mut kernels = Vec::with_capacity(ratios.len());
     for ratio in ratios {
-        let kernel = filters::diagonal_filter(window, n, ratio, None, zero_mean)?;
-        let m = kernel.nrows();
-        let anchor = (m / 2) as isize;
-        let mut taps: Vec<(isize, isize, f64)> = Vec::new();
-        for a in 0..m {
-            for b in 0..m {
-                let w = f64::from(kernel[(a, b)]);
-                if w != 0.0 {
-                    taps.push((a as isize, b as isize, w));
-                }
-            }
-        }
-
-        let scratch_raw = scratch.as_slice_mut().expect("fresh Array2 is contiguous");
-        scratch_raw
-            .par_chunks_mut(nc)
-            .enumerate()
-            .for_each(|(i, row_out)| {
-                let ii = i as isize;
-                for (j, slot) in row_out.iter_mut().enumerate() {
-                    let jj = j as isize;
-                    let mut acc = 0.0_f64;
-                    for &(a, b, w) in &taps {
-                        let sr = symm_index(ii + anchor - a, nr);
-                        let sc = symm_index(jj + anchor - b, nc);
-                        acc += w * f64::from(r[(sr, sc)]);
-                    }
-                    *slot = acc as Float;
-                }
-            });
-
-        let best_raw = best.as_slice_mut().expect("contiguous");
-        let cur_raw = scratch.as_slice().expect("contiguous");
-        for (dst, &val) in best_raw.iter_mut().zip(cur_raw.iter()) {
-            if val > *dst {
-                *dst = val;
-            }
-        }
+        let kernel = filters::diagonal_filter(window, n, ratio, None, false)?;
+        let taps: Vec<(usize, usize, f64)> = kernel
+            .indexed_iter()
+            .filter(|&(_, &w)| w != 0.0)
+            .map(|((a, b), &w)| (a, b, f64::from(w)))
+            .collect();
+        kernels.push((kernel.nrows(), taps));
     }
+
+    // Reflect the columns once; rows need only one index per tap and are mapped on the fly.
+    let pad = kernels.iter().map(|&(m, _)| m / 2).max().unwrap_or(0);
+    let cols: Vec<usize> = (0..nc + 2 * pad)
+        .map(|j| symm_index(j as isize - pad as isize, nc))
+        .collect();
+    let mut padded = Vec::<Float>::with_capacity(nr * cols.len());
+    for row in r.rows() {
+        padded.extend(cols.iter().map(|&j| row[j]));
+    }
+    let source_row = |i: usize, anchor: usize, a: usize| {
+        let sr = symm_index((i + anchor) as isize - a as isize, nr);
+        &padded[sr * cols.len()..][..cols.len()]
+    };
+
+    let mut best = Array2::<Float>::from_elem((nr, nc), Float::NEG_INFINITY);
+    let best_raw = best.as_slice_mut().expect("fresh Array2 is contiguous");
+    best_raw.par_chunks_mut(nc).enumerate().for_each_init(
+        || (vec![0.0_f64; nc], vec![0.0_f64; cols.len()]),
+        |(acc, col_sums), (i, best_row)| {
+            for (m, taps) in &kernels {
+                let anchor = m / 2;
+                acc.fill(0.0);
+                if zero_mean {
+                    col_sums.fill(0.0);
+                    for a in 0..*m {
+                        for (sum, &v) in col_sums.iter_mut().zip(source_row(i, anchor, a)) {
+                            *sum += f64::from(v);
+                        }
+                    }
+                    let mean = 1.0 / (m * m) as f64;
+                    let first = pad + anchor + 1 - m;
+                    let mut box_sum: f64 = col_sums[first..first + m].iter().sum();
+                    for (j, slot) in acc.iter_mut().enumerate() {
+                        if j > 0 {
+                            box_sum += col_sums[first + j + m - 1] - col_sums[first + j - 1];
+                        }
+                        *slot = -mean * box_sum;
+                    }
+                }
+                for &(a, b, w) in taps {
+                    let src = &source_row(i, anchor, a)[pad + anchor - b..][..nc];
+                    for (slot, &v) in acc.iter_mut().zip(src) {
+                        *slot += w * f64::from(v);
+                    }
+                }
+                for (dst, &sum) in best_row.iter_mut().zip(acc.iter()) {
+                    let val = sum as Float;
+                    if val > *dst {
+                        *dst = val;
+                    }
+                }
+            }
+        },
+    );
 
     if clip {
         for v in best.iter_mut() {
@@ -1373,11 +1381,20 @@ mod tests {
             false,
         )
         .unwrap();
-        for i in 0usize..20 {
-            for j in 0usize..20 {
-                assert_eq!(sym_rec[(i, j)], sym_rec[(j, i)]);
-            }
-        }
+        let one_way = recurrence_matrix(
+            data.view(),
+            Some(4),
+            1,
+            DistanceMetric::Euclidean,
+            false,
+            RecurrenceMode::Connectivity,
+            BandwidthMode::MedKScalar,
+            false,
+        )
+        .unwrap();
+        let mutual = &one_way * &one_way.t();
+        assert_ne!(one_way, mutual, "the data must have one-sided links");
+        assert_eq!(sym_rec, mutual);
 
         // Identical frames in affinity mode get 1.0 (not 0.0 as in librosa).
         let const_data = Array2::<Float>::ones((3, 10));
@@ -1395,6 +1412,80 @@ mod tests {
         for j in 0..10 {
             let linked_ones = aff.column(j).iter().filter(|&&v| v == 1.0).count();
             assert_eq!(linked_ones, 3);
+        }
+    }
+
+    #[test]
+    fn test_similarity_of_single_feature_data() {
+        let (one, mode) = (ndarray::array![[0.0, 3.0, 4.0]], RecurrenceMode::Distance);
+        let (metric, bandwidth) = (DistanceMetric::Euclidean, BandwidthMode::MedKScalar);
+        let expected = ndarray::array![[0.0, 3.0, 4.0], [3.0, 0.0, 1.0], [4.0, 1.0, 0.0]];
+        let rec = recurrence_matrix(one.view(), Some(2), 1, metric, false, mode, bandwidth, false);
+        assert_eq!(rec.unwrap(), expected);
+        let cross = cross_similarity(one.view(), one.view(), Some(3), metric, mode, bandwidth);
+        assert_eq!(cross.unwrap(), expected);
+    }
+
+    #[test]
+    fn test_identical_frames_get_exact_zero_distance() {
+        let metrics = [
+            DistanceMetric::Euclidean,
+            DistanceMetric::SqEuclidean,
+            DistanceMetric::Cosine,
+        ];
+        let (affinity, bandwidth) = (RecurrenceMode::Affinity, BandwidthMode::MedKScalar);
+        let mut failures = Vec::new();
+        for n_feat in [12, 1025] {
+            // 16-frame pseudo-random loop repeated 8 times.
+            let mut state = 1_u32;
+            let pattern = Array2::from_shape_simple_fn((n_feat, 16), || {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 8) as Float / 16_777_216.0
+            });
+            let data = Array2::from_shape_fn((n_feat, 128), |(f, t)| pattern[(f, t % 16)]);
+            let mut nudged = pattern.clone();
+            nudged.row_mut(0).mapv_inplace(|v| v + 1e-3);
+
+            for metric in metrics {
+                let rec = recurrence_matrix(
+                    data.view(), Some(5), 1, metric, false, affinity, bandwidth, false,
+                )
+                .unwrap();
+                let cross = cross_similarity(
+                    data.view(), data.view(), Some(5), metric, affinity, bandwidth,
+                )
+                .unwrap();
+                for (name, m) in [("recurrence", &rec), ("cross", &cross)] {
+                    let ones = m.iter().filter(|&&v| v == 1.0).count();
+                    let bad_cols = (0..128)
+                        .filter(|&j| {
+                            let links = m.column(j).iter().filter(|&&v| v == 1.0).count();
+                            links != 5 || m.column(j).sum() != 5.0
+                        })
+                        .count();
+                    if bad_cols > 0 {
+                        failures.push(format!(
+                            "{name} {metric:?} n_feat={n_feat}: {bad_cols}/128 bad columns, {ones}/640 ones"
+                        ));
+                    }
+                }
+
+                // A slightly different frame keeps a positive distance.
+                let dist = cross_similarity(
+                    pattern.view(), nudged.view(), Some(16), metric, RecurrenceMode::Distance, bandwidth,
+                )
+                .unwrap();
+                assert!(dist.iter().all(|&d| d > 0.0), "{metric:?} n_feat={n_feat}");
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+
+        // A rounding-sized distance between different frames is returned unchanged.
+        let (a, b) = ([1.0, 0.0], [1.0, 1e-9]);
+        for metric in metrics {
+            let dot = 1.0 - f64::EPSILON;
+            assert!(pairwise_distance((&a, &b), dot, 1.0, 1.0, 1.0, 1.0, metric) > 0.0);
+            assert_eq!(pairwise_distance((&a, &a), dot, 1.0, 1.0, 1.0, 1.0, metric), 0.0);
         }
     }
 
@@ -1447,5 +1538,35 @@ mod tests {
             single_on += single[(i, j)];
         }
         assert!(multi_on > single_on * 1.5, "multi {multi_on} <= 1.5 * single {single_on}");
+    }
+
+    #[test]
+    fn test_path_enhance_matches_direct_sum_at_borders() {
+        // Kernels of 10 and 13 cells (even and odd), larger than one side of each matrix.
+        let hann = WindowSpec::Named("hann".into());
+        for (nr, nc) in [(4, 23), (23, 4)] {
+            let r = Array2::from_shape_fn((nr, nc), |(i, j)| ((i * 37 + j * 61) % 17) as Float / 16.0);
+            for zero_mean in [false, true] {
+                let out = path_enhance(r.view(), 10, &hann, 2.0, None, 3, zero_mean, false).unwrap();
+                let kernels = [0.5, 1.0, 2.0]
+                    .map(|q| filters::diagonal_filter(&hann, 10, q, None, zero_mean).unwrap());
+                assert_eq!(kernels.each_ref().map(|k| k.nrows()), [13, 10, 13]);
+                for ((i, j), &got) in out.indexed_iter() {
+                    let want = kernels.iter().map(|kernel| {
+                        let anchor = (kernel.nrows() / 2) as isize;
+                        kernel
+                            .indexed_iter()
+                            .map(|((a, b), &w)| {
+                                let sr = symm_index(i as isize + anchor - a as isize, nr);
+                                let sc = symm_index(j as isize + anchor - b as isize, nc);
+                                f64::from(w) * f64::from(r[(sr, sc)])
+                            })
+                            .sum::<f64>()
+                    });
+                    let want = want.fold(f64::NEG_INFINITY, f64::max);
+                    assert_abs_diff_eq!(f64::from(got), want, epsilon = 1e-6);
+                }
+            }
+        }
     }
 }

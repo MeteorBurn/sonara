@@ -18,9 +18,10 @@ use num_complex::Complex;
 use rayon::prelude::*;
 
 use crate::core::audio::resample_rubato;
-use crate::core::{convert, fft, spectrum};
+use crate::core::{convert, fft, intervals::interval_ratios, spectrum};
 use crate::error::{Result, SonaraError};
 use crate::types::*;
+use crate::util::utils::{check_size, MAX_TABLE_VALUES};
 
 // ============================================================
 // Public API
@@ -85,7 +86,8 @@ pub fn cqt(
 /// in every octave.
 ///
 /// Uses octave-wise recursive downsampling: processes one octave at a time,
-/// low-passing the signal and halving its rate between octaves for efficiency.
+/// low-passing the signal and halving its rate between octaves for efficiency, as long as the
+/// bands of the remaining rows fit the new rate.
 pub fn vqt(
     y: ArrayView1<Float>,
     sr: u32,
@@ -125,7 +127,8 @@ pub fn vqt(
 /// `filter_scale <= 0` or non-finite, `gamma < 0` or non-finite, `tuning` is non-finite,
 /// custom interval ratios are empty / wrong length / non-finite / outside `[1, 2)` /
 /// not strictly ascending, or if any frequency band exceeds Nyquist
-/// (`f_k * (1 + 0.75 * alpha_k / filter_scale) + 0.5 * gamma > sr / 2`).
+/// (`f_k * (1 + 0.75 * alpha_k / filter_scale) + 0.5 * gamma > sr / 2`), or if the grid, the hop
+/// or a filter would be absurdly long.
 #[allow(clippy::too_many_arguments)]
 pub fn vqt_with_intervals(
     y: ArrayView1<Float>,
@@ -174,6 +177,15 @@ pub fn vqt_with_intervals(
         });
     }
 
+    // An octave of filters is a table of rows times the longest filter or hop.
+    let octave_rows = if bins_per_octave < n_bins {
+        ("bins_per_octave", bins_per_octave)
+    } else {
+        ("n_bins", n_bins)
+    };
+    check_size(&[("n_bins", n_bins)])?;
+    check_size(&[("hop_length", hop_length), octave_rows])?;
+
     // Generate target frequencies and per-bin relative bandwidths, and check Nyquist.
     let (freqs, alphas) = build_vqt_grid(n_bins, fmin, bins_per_octave, tuning, intervals)?;
     check_nyquist(&freqs, &alphas, sr, filter_scale, gamma)?;
@@ -186,17 +198,35 @@ pub fn vqt_with_intervals(
     // Number of octaves to process
     let n_octaves = (n_bins as Float / bins_per_octave as Float).ceil() as usize;
 
+    let longest_by = longest_by(sr_f, fmin, filter_scale, tuning, bins_per_octave);
+    let check_filters = |freqs: ArrayView1<Float>, alphas: &[Float], sr, len: usize, hop: usize| {
+        let longest = filter_lengths(freqs, sr, filter_scale, gamma, alphas)
+            .into_iter()
+            .fold(0.0, Float::max) as usize;
+        check_size(&[(longest_by, longest), octave_rows])?;
+        check_spectra(longest_by, longest, len, hop)
+    };
+    // At the lowest rate the hop allows, so that a hopeless call ends before the first octave.
+    let halvings = hop_length.trailing_zeros();
+    check_filters(
+        freqs.view(),
+        &alphas,
+        sr_f / (1_u64 << halvings) as Float,
+        y.len() >> halvings,
+        hop_length >> halvings,
+    )?;
+
     // Process signal — start with the full signal and current sample rate
     let mut y_current = y.to_owned();
     let mut sr_current = sr_f;
     let mut hop_current = hop_length;
 
-    // Pre-downsample before the top octave when even the highest requested bin sits
-    // below 3/8 of the halved rate (same Schörkhuber & Klapuri condition as between octaves).
+    // Pre-downsample before the top octave when all requested bins fit the halved rate
+    // (same condition as between octaves).
     // Eliminates the 36-bin anomaly where low-frequency CQT ran at full sample rate.
     while hop_current.is_multiple_of(2)
         && y_current.len() >= 2 * hop_current
-        && freqs[n_bins - 1] <= 0.375 * (sr_current / 2.0)
+        && rows_fit_rate(freqs.view(), &alphas, sr_current / 2.0, filter_scale, gamma)
     {
         y_current = resample_rubato(y_current.view(), 2, 1)?;
         sr_current /= 2.0;
@@ -218,6 +248,14 @@ pub fn vqt_with_intervals(
         let oct_freqs = freqs.slice(s![bin_start..bin_end]).to_owned();
         let oct_alphas = &alphas[bin_start..bin_end];
 
+        check_filters(
+            oct_freqs.view(),
+            oct_alphas,
+            sr_current,
+            y_current.len(),
+            hop_current,
+        )?;
+
         // Build filterbank for this octave
         let oct_result = cqt_response(
             y_current.view(),
@@ -232,11 +270,16 @@ pub fn vqt_with_intervals(
         let n_frames = oct_result.ncols();
         octave_results.push((oct_result, n_frames));
 
-        // Halve the rate for the next octave. Its rows must stay below 3/8 of the new rate, where
-        // the low-pass is flat (Schörkhuber and Klapuri 2010, footnote 4); else the rate is kept.
+        // Halve the rate for the next octave if all rows still to come fit it; else it is kept.
         if oct + 1 < n_octaves
             && hop_current.is_multiple_of(2)
-            && freqs[bin_start - 1] <= 0.375 * (sr_current / 2.0)
+            && rows_fit_rate(
+                freqs.slice(s![..bin_start]),
+                &alphas[..bin_start],
+                sr_current / 2.0,
+                filter_scale,
+                gamma,
+            )
         {
             // Not `resample`: its short 2:1 filter lets about -50 dB of the high sound fold down.
             y_current = resample_rubato(y_current.view(), 2, 1)?;
@@ -340,6 +383,12 @@ const ICQT_STEPS: usize = 10;
 /// Between the frames of such rows the sound was never measured and does not come back.
 ///
 /// The result has `hop_length * (n_frames - 1)` samples.
+///
+/// # Errors
+///
+/// Returns [`SonaraError::InvalidParameter`] if `cq` is empty or holds non-finite numbers,
+/// `hop_length == 0`, `bins_per_octave == 0`, `fmin <= 0` or non-finite, or if the hop or the
+/// filters would be absurdly long.
 pub fn icqt(
     cq: ArrayView2<ComplexFloat>,
     sr: u32,
@@ -364,11 +413,18 @@ pub fn icqt(
     let fmin = fmin.unwrap_or(32.7032);
     let sr_f = sr as Float;
     check_rows(n_bins, fmin, bins_per_octave)?;
+    // With a hop of up to a second only a long recording makes a long signal, and that is fine.
+    if hop_length > sr as usize {
+        check_size(&[("hop_length", hop_length), ("cq", n_frames)])?;
+    }
 
     let freqs = convert::cqt_frequencies(n_bins, fmin, bins_per_octave);
     let alpha = 2.0_f32.powf(1.0 / bins_per_octave as Float) - 1.0;
     let alphas = vec![alpha; n_bins];
-    let atoms: Vec<Array2<Float>> = filter_lengths(freqs.view(), sr_f, filter_scale, 0.0, &alphas)
+    let lengths = filter_lengths(freqs.view(), sr_f, filter_scale, 0.0, &alphas);
+    let longest_by = longest_by(sr_f, fmin, filter_scale, 0.0, bins_per_octave);
+    check_size(&[(longest_by, lengths.iter().sum::<Float>() as usize)])?;
+    let atoms: Vec<Array2<Float>> = lengths
         .iter()
         .zip(&freqs)
         .map(|(&length, &freq)| cq_filter(freq, length, sr_f))
@@ -391,7 +447,7 @@ pub fn icqt(
         if power <= enough {
             break;
         }
-        let change = correlate(direction.view(), &atoms, hop_length);
+        let change = correlate(direction.view(), &atoms, hop_length, n_frames);
         let step = (power / energy(change.iter().flat_map(|c| [&c.re, &c.im]))) as Float;
         y.scaled_add(step, &direction);
         residual.zip_mut_with(&change, |r, &c| *r -= c * step);
@@ -465,7 +521,8 @@ pub fn griffinlim_cqt(
 
 /// Compute CQT response for a single octave.
 ///
-/// Builds a frequency-domain filterbank and applies it to the STFT of the signal.
+/// Builds a frequency-domain filterbank and applies it to the STFT of the signal, except for rows
+/// whose band reaches below 0 Hz.
 fn cqt_response(
     y: ArrayView1<Float>,
     sr: Float,
@@ -476,7 +533,23 @@ fn cqt_response(
     alphas: &[Float],
 ) -> Result<Array2<ComplexFloat>> {
     let n_bins = freqs.len();
-    let lengths = filter_lengths(freqs, sr, filter_scale, gamma, alphas);
+    let n_frames = 1 + y.len() / hop_length;
+    let mut output = Array2::<ComplexFloat>::zeros((n_bins, n_frames));
+    let mut lengths = filter_lengths(freqs, sr, filter_scale, gamma, alphas);
+
+    // The spectrum below ends at 0 Hz. A row whose band reaches further down is summed in time; its
+    // filter is short. Without a length it then has no part in the spectrum.
+    for i in 0..n_bins {
+        if freqs[i] < half_lobe(freqs[i], alphas[i], filter_scale, gamma) {
+            let filter = cq_filter(freqs[i], std::mem::take(&mut lengths[i]), sr);
+            output
+                .slice_mut(s![i..=i, ..])
+                .assign(&correlate(y, &[filter], hop_length, n_frames));
+        }
+    }
+    if lengths.iter().all(|&length| length == 0.0) {
+        return Ok(output);
+    }
 
     // FFT size: power of 2, at least max(longest_filter, 2 * hop_length)
     let max_len = lengths.iter().copied().fold(0.0_f32, Float::max).ceil() as usize;
@@ -497,7 +570,6 @@ fn cqt_response(
         PadMode::Constant,
     )?;
 
-    let n_frames = stft_matrix.ncols();
     let n_fft_bins = n_fft / 2 + 1;
     let stft_raw = stft_matrix.as_slice().expect("stft output is contiguous");
     let basis_raw = basis.as_slice().expect("filterbank is contiguous");
@@ -506,7 +578,6 @@ fn cqt_response(
     // Parseval: output = conj(basis) @ stft_matrix / n_fft (Brown and Puckette 1992, eq. 5).
     // Each CQ filter row is narrow-band in frequency: restrict to its active non-zero bin span
     // (> -120 dB of peak) and compute rows in parallel with contiguous STFT row reads.
-    let mut output = Array2::<ComplexFloat>::zeros((n_bins, n_frames));
     let out_raw = output.as_slice_mut().expect("contiguous");
 
     out_raw
@@ -540,6 +611,20 @@ fn cqt_response(
         });
 
     Ok(output)
+}
+
+/// Refuse filters longer than the signal whose spectra, one of the filter's length per frame, would
+/// exceed `4 * MAX_TABLE_VALUES`. A real clip of 1 s at hop 1 with 36 rows per octave needs 0.77e9
+/// values and about 11 GB, which is left to the user; cents passed as `tuning` on a track need more.
+fn check_spectra(longest_by: &'static str, longest: usize, len: usize, hop: usize) -> Result<()> {
+    let frames = len / hop;
+    if longest > len && longest.saturating_mul(frames) > 4 * MAX_TABLE_VALUES {
+        return Err(SonaraError::InvalidParameter {
+            param: longest_by,
+            reason: format!("asks for {frames} spectra of {longest} values, too many"),
+        });
+    }
+    Ok(())
 }
 
 /// Refuse rows that have no frequencies: without a first one, or without a step between them.
@@ -578,66 +663,12 @@ fn build_vqt_grid(
         return Ok((freqs, vec![alpha; n_bins]));
     }
 
-    let ratios: Vec<Float> = match intervals {
-        VqtIntervals::Equal => unreachable!(),
-        VqtIntervals::Pythagorean => {
-            crate::core::intervals::pythagorean_intervals(bins_per_octave).to_vec()
-        }
-        VqtIntervals::Ji3 => crate::core::intervals::plimit_intervals(3, bins_per_octave).to_vec(),
-        VqtIntervals::Ji5 => crate::core::intervals::plimit_intervals(5, bins_per_octave).to_vec(),
-        VqtIntervals::Ji7 => crate::core::intervals::plimit_intervals(7, bins_per_octave).to_vec(),
-        VqtIntervals::Custom(slice) => {
-            if slice.is_empty() {
-                return Err(SonaraError::InvalidParameter {
-                    param: "intervals",
-                    reason: "custom interval ratios must not be empty".into(),
-                });
-            }
-            if slice.len() != bins_per_octave {
-                return Err(SonaraError::InvalidParameter {
-                    param: "intervals",
-                    reason: format!(
-                        "custom interval ratio count ({}) must match bins_per_octave ({bins_per_octave})",
-                        slice.len()
-                    ),
-                });
-            }
-            slice.to_vec()
-        }
-    };
-
-    if ratios.len() != bins_per_octave {
-        return Err(SonaraError::InvalidParameter {
-            param: "intervals",
-            reason: format!(
-                "interval table produced {} ratios, expected {bins_per_octave}",
-                ratios.len()
-            ),
-        });
-    }
-    for (i, &r) in ratios.iter().enumerate() {
-        if !r.is_finite() || !(1.0..2.0).contains(&r) {
-            return Err(SonaraError::InvalidParameter {
-                param: "intervals",
-                reason: format!("ratio[{i}] must be finite and in [1, 2), got {r}"),
-            });
-        }
-        if i > 0 && r <= ratios[i - 1] {
-            return Err(SonaraError::InvalidParameter {
-                param: "intervals",
-                reason: format!(
-                    "ratios must be strictly ascending, got {} after {}",
-                    r,
-                    ratios[i - 1]
-                ),
-            });
-        }
-    }
+    let ratios = interval_ratios(intervals, bins_per_octave, |r| f64::from(r as Float))?;
 
     // Periodic-over-octave relative bandwidth:
     // 1/b_j = (log2(r_{j+1}) - log2(r_{j-1})) / 2, with r_{-1} = r_{B-1}/2 and r_B = 2*r_0.
     let b = ratios.len();
-    let log_r: Vec<f64> = ratios.iter().map(|&r| f64::from(r).log2()).collect();
+    let log_r: Vec<f64> = ratios.iter().map(|r| r.log2()).collect();
     let mut alpha_oct = Vec::with_capacity(b);
     for j in 0..b {
         let log_prev = if j == 0 {
@@ -658,7 +689,7 @@ fn build_vqt_grid(
     let freqs = Array1::from_shape_fn(n_bins, |k| {
         let oct = (k / b) as i32;
         let deg = k % b;
-        (base * 2.0_f64.powi(oct) * f64::from(ratios[deg])) as Float
+        (base * 2.0_f64.powi(oct) * ratios[deg]) as Float
     });
     let alphas: Vec<Float> = (0..n_bins).map(|k| alpha_oct[k % b]).collect();
 
@@ -690,6 +721,48 @@ fn check_nyquist(
         }
     }
     Ok(())
+}
+
+/// Whether every row can be computed at the rate `sr`. Its frequency must stay below 3/8 of the
+/// rate, where the low-pass is flat (Schörkhuber and Klapuri 2010, footnote 4), and its band below
+/// half of it. All rows are asked: on an unequal grid a lower one can reach higher than the top one.
+fn rows_fit_rate(
+    freqs: ArrayView1<Float>,
+    alphas: &[Float],
+    sr: Float,
+    filter_scale: Float,
+    gamma: Float,
+) -> bool {
+    freqs.iter().zip(alphas).all(|(&f, &alpha)| {
+        f <= 0.375 * sr && f + half_lobe(f, alpha, filter_scale, gamma) <= sr / 2.0
+    })
+}
+
+/// How far the band of a row reaches to each side, in Hz: half the main lobe of a Hann window of
+/// length `N = filter_scale * sr / (alpha * freq + gamma)`, `2 * sr / N`, the same at every rate.
+fn half_lobe(freq: Float, alpha: Float, filter_scale: Float, gamma: Float) -> Float {
+    2.0 * (alpha * freq + gamma) / filter_scale
+}
+
+/// The argument that lengthens the filters most, for the error when they are too long.
+fn longest_by(
+    sr: Float,
+    fmin: Float,
+    filter_scale: Float,
+    tuning: Float,
+    bins_per_octave: usize,
+) -> &'static str {
+    let step = 1.0 / bins_per_octave as f64;
+    [
+        ("fmin", f64::from(sr / fmin)),
+        ("filter_scale", f64::from(filter_scale)),
+        ("tuning", (-f64::from(tuning) * step).exp2()),
+        ("bins_per_octave", 1.0 / (step.exp2() - 1.0)),
+    ]
+    .into_iter()
+    .max_by(|a, b| a.1.total_cmp(&b.1))
+    .expect("not empty")
+    .0
 }
 
 /// Length of each filter in samples at the rate `sr`, not rounded.
@@ -733,8 +806,12 @@ fn cq_filter(freq: Float, length: Float, sr: Float) -> Array2<Float> {
 }
 
 /// The CQT by its definition: every frame of `y` times the conjugate of every filter.
-fn correlate(y: ArrayView1<Float>, filters: &[Array2<Float>], hop: usize) -> Array2<ComplexFloat> {
-    let n_frames = y.len() / hop;
+fn correlate(
+    y: ArrayView1<Float>,
+    filters: &[Array2<Float>],
+    hop: usize,
+    n_frames: usize,
+) -> Array2<ComplexFloat> {
     let mut out = vec![Complex::new(0.0, 0.0); filters.len() * n_frames];
     out.par_chunks_mut(n_frames)
         .zip(filters)
@@ -903,6 +980,78 @@ mod tests {
         assert_level_of_sines(22050, 500, 84, 41);
     }
 
+    /// Magnitude of `row` for a sine of `tone` Hz, against the definition summed at the input rate.
+    fn assert_definition(
+        fmin: Float,
+        ratios: &[Float],
+        n_bins: usize,
+        gamma: Float,
+        row: usize,
+        alpha: f64,
+        tone: Float,
+    ) {
+        let (sr, hop, b) = (22050, 512, ratios.len());
+        let y = sine_signal(tone, sr, 2.0);
+        let intervals = VqtIntervals::Custom(ratios);
+        let c = vqt_with_intervals(
+            y.view(),
+            sr,
+            hop,
+            Some(fmin),
+            n_bins,
+            b,
+            1.0,
+            gamma,
+            0.0,
+            intervals,
+        )
+        .unwrap();
+        let frame = c.ncols() / 2;
+        let level = f64::from(c[(row, frame)].norm());
+
+        let octave = 2.0_f64.powi((row / b) as i32);
+        let freq = f64::from(fmin) * octave * f64::from(ratios[row % b]);
+        let length = f64::from(sr) / (alpha * freq + f64::from(gamma));
+        let mut direct = Complex::new(0.0, 0.0);
+        for (i, &v) in y.iter().enumerate() {
+            let m = i as f64 - (frame * hop) as f64;
+            if m.abs() < length / 2.0 {
+                let turn = 2.0 * std::f64::consts::PI * m;
+                let win = 0.5 + 0.5 * (turn / length).cos();
+                let phase = -turn * freq / f64::from(sr);
+                direct += Complex::from_polar(f64::from(v) * win / length, phase);
+            }
+        }
+        let direct = direct.norm();
+        assert!(
+            (level / direct - 1.0).abs() < 0.02,
+            "gamma {gamma}, {n_bins} rows, {tone} Hz on row {row}: {level}, by definition {direct}"
+        );
+    }
+
+    /// 24 rows are halved before the top octave, 84 rows between the octaves.
+    #[test]
+    fn halving_keeps_the_level_with_a_large_gamma() {
+        let ratios: Vec<Float> = (0..12).map(|k| 2.0_f32.powf(k as Float / 12.0)).collect();
+        let alpha = (1.0_f64 / 12.0).exp2() - 1.0;
+        for gamma in [100.0, 200.0, 400.0] {
+            for n_bins in [24, 84] {
+                for (row, tone) in [(0, 32.7032), (12, 65.4064)] {
+                    assert_definition(32.7032, &ratios, n_bins, gamma, row, alpha, tone);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn halving_leaves_room_for_wide_rows() {
+        // One note per octave.
+        assert_definition(60.0, &[1.0], 1, 0.0, 0, 1.0, 1.8 * 60.0);
+        // The middle row reaches higher than the top one: its neighbours are far apart.
+        let alpha = (0.5 * 1.9_f64.log2()).exp2() - 1.0;
+        assert_definition(65.0, &[1.0, 1.8, 1.9], 3, 0.0, 1, alpha, 180.0);
+    }
+
     #[test]
     fn high_sound_does_not_fold_into_low_rows() {
         for freq in [5000.0, 7000.0, 10000.0] {
@@ -990,6 +1139,38 @@ mod tests {
         assert!(vqt(y.view(), 8000, 512, None, 84, 12, 1.0, 0.0).is_err());
         // 72 bins from C1 at 8000 Hz has top bin ~1976 Hz, upper edge ~2064 Hz <= 4000 Hz.
         assert!(cqt(y.view(), 8000, 512, None, 72, 12, 1.0).is_ok());
+    }
+
+    #[test]
+    fn long_filters_are_refused_only_when_absurd() {
+        // Short clips at hop 1 with 36 rows per octave from C1; the first transform takes 11 GB.
+        let alphas = [2.0_f32.powf(1.0 / 36.0) - 1.0];
+        let c1 = Array1::from_elem(1, DEFAULT_CQT_FMIN);
+        for (sr, len) in [(22050.0, 22050), (48000.0, 12000)] {
+            let longest = filter_lengths(c1.view(), sr, 1.0, 0.0, &alphas)[0] as usize;
+            assert!(longest > len);
+            assert!(check_spectra("fmin", longest, len, 1).is_ok(), "{len} samples at {sr} Hz");
+        }
+
+        // Cents passed as tuning, on a second and on whole tracks.
+        for (seconds, tuning) in [
+            (1, -300.0),
+            (1, -1000.0),
+            (300, -150.0),
+            (300, -300.0),
+            (300, -1000.0),
+            (600, -150.0),
+            (600, -300.0),
+            (600, -1000.0),
+        ] {
+            let y = Array1::<Float>::zeros(22050 * seconds);
+            let result =
+                vqt_with_intervals(y.view(), 22050, 512, None, 84, 12, 1.0, 0.0, tuning, VqtIntervals::Equal);
+            assert!(
+                matches!(result, Err(SonaraError::InvalidParameter { param: "tuning", .. })),
+                "tuning {tuning} on {seconds} s"
+            );
+        }
     }
 
     #[test]
@@ -1117,6 +1298,35 @@ mod tests {
             VqtIntervals::Equal,
         )
         .is_err());
+        // Sizes no memory holds, each named by its argument. The last filter is summed in time.
+        for (name, hop, fmin, n_bins, bpo, scale, tuning) in [
+            ("n_bins", 512, 32.7, 1 << 40, 12, 1.0, 0.0),
+            ("hop_length", 1 << 62, 32.7, 84, 12, 1.0, 0.0),
+            ("filter_scale", 512, 32.7, 84, 12, 1e9, 0.0),
+            ("tuning", 512, 32.7, 84, 12, 1.0, -300.0),
+            ("tuning", 512, 32.7, 84, 12, 1.0, -1000.0),
+            ("fmin", 512, 1e-30, 84, 12, 1.0, 0.0),
+            ("fmin", 512, 1e-30, 7, 1, 1.0, 0.0),
+        ] {
+            let intervals = VqtIntervals::Equal;
+            let error = vqt_with_intervals(
+                y.view(),
+                22050,
+                hop,
+                Some(fmin),
+                n_bins,
+                bpo,
+                scale,
+                0.0,
+                tuning,
+                intervals,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, SonaraError::InvalidParameter { param, .. } if param == name),
+                "{name}: {error}"
+            );
+        }
         // Empty, out-of-range, non-finite, and non-ascending custom ratios
         assert!(vqt_with_intervals(
             y.view(),

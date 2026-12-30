@@ -14,35 +14,13 @@ use sonara::types::WindowSpec;
 pub(crate) fn parse_filterbank_norm(
     norm: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<rs::FilterBankNorm> {
-    let Some(obj) = norm else {
-        return Ok(rs::FilterBankNorm::None);
+    let norm = match norm {
+        None => None,
+        Some(obj) => obj.extract().map_err(|_| {
+            PyValueError::new_err("norm must be None, 'slaney', or a positive float / inf")
+        })?,
     };
-    if obj.is_none() {
-        return Ok(rs::FilterBankNorm::None);
-    }
-    if obj.extract::<bool>().is_ok() {
-        return Err(PyValueError::new_err(
-            "norm must be None, 'slaney', or a positive float / inf, not bool",
-        ));
-    }
-    if let Ok(s) = obj.extract::<String>() {
-        return match s.trim().to_ascii_lowercase().as_str() {
-            "none" => Ok(rs::FilterBankNorm::None),
-            "slaney" => Ok(rs::FilterBankNorm::Slaney),
-            "1" | "l1" => Ok(rs::FilterBankNorm::Lp(1.0)),
-            "2" | "l2" => Ok(rs::FilterBankNorm::Lp(2.0)),
-            "inf" | "linf" | "l_inf" | "max" => Ok(rs::FilterBankNorm::Lp(f64::INFINITY)),
-            _ => Err(PyValueError::new_err(format!(
-                "invalid norm {s:?}; expected None, 'slaney', or a positive number / inf"
-            ))),
-        };
-    }
-    if let Ok(p) = obj.extract::<f64>() {
-        return Ok(rs::FilterBankNorm::Lp(p));
-    }
-    Err(PyValueError::new_err(
-        "norm must be None, 'slaney', or a positive float / inf",
-    ))
+    parse_fb_norm_input(norm)
 }
 
 /// Parse an optional `fmin` argument as Hz (`float`) or note name (`"C1"`).
@@ -334,25 +312,10 @@ pub fn py_pitch_basis<'py>(
         None => rs::FilterBankWindow::Boxcar,
         Some(s) => rs::FilterBankWindow::parse(s).into_pyresult()?,
     };
-    let norm_p: Option<f64> = match norm {
-        None => None,
-        Some(NormInput::Bool(_)) => {
-            return Err(PyValueError::new_err(
-                "norm must be None or a positive float / inf, not bool",
-            ));
-        }
-        Some(NormInput::Str(s)) => match s.trim().to_ascii_lowercase().as_str() {
-            "none" => None,
-            "1" | "l1" => Some(1.0),
-            "2" | "l2" => Some(2.0),
-            "inf" | "linf" | "l_inf" | "max" => Some(f64::INFINITY),
-            _ => {
-                return Err(PyValueError::new_err(format!(
-                    "invalid norm {s:?}; expected None or a positive number / inf"
-                )));
-            }
-        },
-        Some(NormInput::Float(p)) => Some(p),
+    let norm_p = match parse_fb_norm_input(norm) {
+        Ok(rs::FilterBankNorm::None) => None,
+        Ok(rs::FilterBankNorm::Lp(p)) => Some(p),
+        _ => return Err(PyValueError::new_err("norm must be None or a positive float / inf")),
     };
     let h_vec = harmonics.map(|a| a.as_array().to_vec());
     let hw_vec = harmonic_weights.map(|a| a.as_array().to_vec());

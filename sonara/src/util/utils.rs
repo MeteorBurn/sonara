@@ -68,6 +68,32 @@ pub fn valid_audio(y: ArrayView1<Float>) -> Result<bool> {
     Ok(true)
 }
 
+/// Most values one working table may hold when its size follows from an argument and not from the
+/// length of the data. The number is ours, no source gives one: 1 GiB of `f32`, far above any use.
+pub(crate) const MAX_TABLE_VALUES: usize = 1 << 28;
+
+/// The product of `factors`, the size of a table, or an error that names the largest of them when
+/// it exceeds [`MAX_TABLE_VALUES`] or `usize`.
+pub(crate) fn check_size(factors: &[(&'static str, usize)]) -> Result<usize> {
+    let size = factors
+        .iter()
+        .try_fold(1_usize, |size, &(_, factor)| size.checked_mul(factor));
+    match size {
+        Some(size) if size <= MAX_TABLE_VALUES => Ok(size),
+        _ => {
+            let (param, _) = factors.iter().max_by_key(|f| f.1).expect("has factors");
+            let sizes: Vec<String> = factors.iter().map(|f| f.1.to_string()).collect();
+            Err(SonaraError::InvalidParameter {
+                param,
+                reason: format!(
+                    "asks for a table of {} values, more than {MAX_TABLE_VALUES}",
+                    sizes.join(" x ")
+                ),
+            })
+        }
+    }
+}
+
 /// Check that `x` is a valid positive integer.
 pub fn is_positive_int(x: f32) -> bool {
     x > 0.0 && x == x.floor() && x.is_finite()
@@ -725,6 +751,15 @@ mod tests {
     }
 
     #[test]
+    fn check_size_names_the_largest_factor() {
+        assert_eq!(check_size(&[("a", 1 << 20), ("b", 1 << 8)]).unwrap(), 1 << 28);
+        for (a, b) in [(1 << 20, (1 << 8) + 1), (1 << 40, 1 << 30)] {
+            let error = check_size(&[("b", b), ("a", a)]).unwrap_err();
+            assert!(matches!(error, SonaraError::InvalidParameter { param: "a", .. }));
+        }
+    }
+
+    #[test]
     fn test_pad_center() {
         let data = array![1.0, 2.0, 3.0];
         let padded = pad_center(data.view(), 7).unwrap();
@@ -962,12 +997,11 @@ mod tests {
             vec![1, 3, 5]
         );
 
-        // Long f32 signal: f64 prefix sums prevent running-sum drift.
-        let mut long = Array1::from_elem(200_000, 1.0_f32);
-        long[199_950] = 1.1;
-        let pl = peak_pick_with_method(long.view(), 2, 2, 4, 4, 0.05, 5, PeakPickMethod::DpValue)
+        // Constant 0.1 equals its window mean everywhere; f32 prefix sums drift and lose peaks.
+        let flat = Array1::from_elem(2000, 0.1_f32);
+        let pf = peak_pick_with_method(flat.view(), 2, 2, 4, 4, 0.0, 1, PeakPickMethod::DpCount)
             .unwrap();
-        assert_eq!(pl, vec![199_950]);
+        assert_eq!(pf.len(), 2000);
 
         // NaN rejected in DP modes; negative delta rejected everywhere.
         let bad = array![0.0, Float::NAN, 1.0];

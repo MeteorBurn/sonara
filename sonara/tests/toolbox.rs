@@ -151,7 +151,7 @@ fn functions(path: &std::path::Path) -> Vec<Line> {
         "inverse::mfcc_to_audio" => inverse::mfcc_to_audio(mfcc.view(), 22050.0, 2048, 512, 128, 8),
         "rhythm::tempogram" => rhythm::tempogram(None, Some(env.view()), 22050, 512, 384),
         "rhythm::fourier_tempogram" => rhythm::fourier_tempogram(None, Some(env.view()), 22050, 512, 384),
-        "rhythm::tempogram_ratio" => rhythm::tempogram_ratio(rhythm::tempogram(None, Some(env.view()), 22050, 512, 384).unwrap().view(), 22050, 512),
+        "rhythm::tempogram_ratio" => rhythm::tempogram_ratio(rhythm::tempogram(None, Some(env.view()), 22050, 512, 384).unwrap().view()),
         "spectral::tonnetz" => spectral::tonnetz(Some(y), None, 22050, 512),
         "spectral::spectral_bandwidth" => spectral::spectral_bandwidth(Some(y), None, 22050.0, 2048, 512, 2.0),
         "spectral::spectral_rolloff" => spectral::spectral_rolloff(Some(y), None, 22050.0, 2048, 512, 0.85),

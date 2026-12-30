@@ -11,6 +11,7 @@ use crate::core::{convert, intervals};
 use crate::dsp::windows;
 use crate::error::{Result, SonaraError};
 use crate::types::{FilterBank, Float, WindowSpec};
+use crate::util::utils::check_size;
 
 /// Create a Mel filter bank.
 ///
@@ -280,7 +281,8 @@ pub(crate) const C1_HZ_F64: f64 = 32.703_195_662_574_83;
 /// # Errors
 /// Returns [`SonaraError::InvalidParameter`] if `n_input == 0`,
 /// `bins_per_octave == 0`, `n_chroma == 0`, `bins_per_octave` is not an
-/// integer multiple of `n_chroma`, `base >= 12`, or `fmin` is not finite and > 0.
+/// integer multiple of `n_chroma`, `base >= 12`, `fmin` is not finite and > 0, or the matrix
+/// would be absurdly large.
 pub fn pitch_to_chroma(
     n_input: usize,
     bins_per_octave: usize,
@@ -288,6 +290,24 @@ pub fn pitch_to_chroma(
     fmin: Option<Float>,
     base: usize,
 ) -> Result<FilterBank> {
+    let classes = pitch_to_chroma_classes(n_input, bins_per_octave, n_chroma, fmin, base)?;
+    check_size(&[("n_input", n_input), ("n_chroma", n_chroma)])?;
+    let mut fb = FilterBank::zeros((n_chroma, n_input));
+    for (k, class) in classes.enumerate() {
+        fb[(class, k)] = 1.0;
+    }
+    Ok(fb)
+}
+
+/// The pitch class of each input bin, `class(k)` of [`pitch_to_chroma`], with its checks except for
+/// the size of the matrix.
+pub(crate) fn pitch_to_chroma_classes(
+    n_input: usize,
+    bins_per_octave: usize,
+    n_chroma: usize,
+    fmin: Option<Float>,
+    base: usize,
+) -> Result<impl Iterator<Item = usize>> {
     if n_input == 0 {
         return Err(SonaraError::InvalidParameter {
             param: "n_input",
@@ -328,21 +348,19 @@ pub fn pitch_to_chroma(
         });
     }
 
+    check_size(&[("bins_per_octave", bins_per_octave)])?;
+
     let midi_fmin = 69.0 + 12.0 * (fmin_f64 / 440.0).log2();
     let offset = ((midi_fmin - base as f64) * (bins_per_octave as f64) / 12.0 + 0.5).floor() as i64;
     let m = (bins_per_octave / n_chroma) as i64;
     let half_m = m / 2;
     let n_i64 = n_chroma as i64;
 
-    let mut fb = FilterBank::zeros((n_chroma, n_input));
-    for k in 0..n_input {
-        let class = (offset + k as i64 + half_m)
+    Ok((0..n_input).map(move |k| {
+        (offset + k as i64 + half_m)
             .div_euclid(m)
-            .rem_euclid(n_i64) as usize;
-        fb[(class, k)] = 1.0;
-    }
-
-    Ok(fb)
+            .rem_euclid(n_i64) as usize
+    }))
 }
 
 /// Map CQT bins to chroma (base C).
@@ -370,8 +388,8 @@ pub fn cq_to_chroma(
 ///
 /// # Errors
 ///
-/// Returns [`SonaraError::InvalidParameter`] if `n == 0` or `var` is `Some(v)` with
-/// `!v.is_finite() || v <= 0.0`.
+/// Returns [`SonaraError::InvalidParameter`] if `n == 0`, `var` is `Some(v)` with
+/// `!v.is_finite() || v <= 0.0`, or the kernel would be absurdly large.
 pub fn checkerboard_kernel(n: usize, var: Option<Float>, normalize: bool) -> Result<Array2<Float>> {
     if n == 0 {
         return Err(SonaraError::InvalidParameter {
@@ -390,6 +408,7 @@ pub fn checkerboard_kernel(n: usize, var: Option<Float>, normalize: bool) -> Res
     if n == 1 {
         return Ok(Array2::zeros((1, 1)));
     }
+    check_size(&[("n", n); 2])?;
 
     let half = (n - 1) as f64 * 0.5;
     let sigma = var.map(|v| f64::from(v) * half);
@@ -453,7 +472,7 @@ fn quintic_bspline(x: f64) -> f64 {
 
 /// Mirror index `q` into `0..n` without repeating the edge (period `2 * (n - 1)`).
 #[inline]
-fn mirror_index(q: isize, n: usize) -> usize {
+pub(crate) fn mirror_index(q: isize, n: usize) -> usize {
     if n <= 1 {
         return 0;
     }
@@ -477,8 +496,8 @@ fn mirror_index(q: isize, n: usize) -> usize {
 /// # Errors
 ///
 /// Returns [`SonaraError::InvalidParameter`] if `n == 0`, `slope <= 0` or non-finite (when
-/// `angle` is `None`), `angle` is non-finite, the window is invalid, or the window sums to
-/// zero (e.g., Hann with `n == 2`).
+/// `angle` is `None`), `angle` is non-finite, the window is invalid, the window sums to
+/// zero (e.g., Hann with `n == 2`), or the kernel would be absurdly large.
 pub fn diagonal_filter(
     window: &WindowSpec,
     n: usize,
@@ -513,6 +532,16 @@ pub fn diagonal_filter(
         }
     };
 
+    let straight = theta.abs() < 1.1e-5;
+    let c = theta.cos();
+    let s = theta.sin();
+    let m = if straight {
+        n
+    } else {
+        (n as f64 * (c.abs() + s.abs()) + 0.5).floor() as usize
+    };
+    check_size(&[("n", m); 2])?;
+
     let win = windows::get_window(window, n, false)?;
     let w: Vec<f64> = win.iter().map(|&v| f64::from(v)).collect();
     let w_sum: f64 = w.iter().sum();
@@ -523,16 +552,13 @@ pub fn diagonal_filter(
         });
     }
 
-    let mut k_f64 = if theta.abs() < 1.1e-5 {
+    let mut k_f64 = if straight {
         let mut mat = Array2::<f64>::zeros((n, n));
         for i in 0..n {
             mat[(i, i)] = w[i];
         }
         mat
     } else {
-        let c = theta.cos();
-        let s = theta.sin();
-        let m = (n as f64 * (c.abs() + s.abs()) + 0.5).floor() as usize;
         let mh = (m - 1) as f64 * 0.5;
         let h = (n - 1) as f64 * 0.5;
         let max_coord = (n - 1) as f64;
@@ -933,9 +959,9 @@ pub(crate) fn frequency_filterbank_f64(
                         .powf(1.0 / p)
                 };
                 if row_norm > 0.0 {
-                    let inv = 1.0 / row_norm;
+                    // Not `* (1 / norm)`: the reciprocal of a subnormal norm is infinite.
                     for v in &mut row_f64 {
-                        *v *= inv;
+                        *v /= row_norm;
                     }
                 }
             }
@@ -985,7 +1011,7 @@ pub fn frequency_filterbank(
 ///
 /// Returns [`SonaraError::InvalidParameter`] if `sr <= 0` or non-finite, `n_fft < 2`,
 /// `bins_per_octave == 0`, `n_bins == Some(0)`, `fmin <= 0` or `>= sr / 2` (after tuning),
-/// `tuning` is non-finite, or `norm` is invalid.
+/// `tuning` is non-finite, `norm` is invalid, or the bank would be absurdly large.
 #[allow(clippy::too_many_arguments)]
 pub fn logfrequency(
     sr: Float,
@@ -1038,26 +1064,23 @@ pub fn logfrequency(
     let bpo = bins_per_octave as f64;
     let f_min = fmin_raw * (f64::from(tuning) / bpo).exp2();
     let f_top = f64::from(sr) * 0.5;
-    if !f_min.is_finite() || f_min >= f_top {
+    if !f_min.is_finite() || f_min <= 0.0 || f_min >= f_top {
         return Err(SonaraError::InvalidParameter {
             param: "fmin",
-            reason: format!("tuned fmin ({f_min}) must be < Nyquist ({f_top})"),
+            reason: format!("tuned fmin ({f_min}) must be > 0 and < Nyquist ({f_top})"),
         });
     }
 
+    let columns = ("n_fft", 1 + n_fft / 2);
     let f_out: Vec<f64> = match n_bins {
         None => {
             let n_octaves = (f_top / f_min).log2();
-            let count = (n_octaves * bpo).floor() as usize + 1;
-            let mut freqs: Vec<f64> = (0..count)
+            let count = ((n_octaves * bpo).floor() as usize).saturating_add(1);
+            check_size(&[("bins_per_octave", count), columns])?;
+            (0..count)
                 .map(|k| f_min * (k as f64 / bpo).exp2())
                 .filter(|&f| f <= f_top)
-                .collect();
-            if freqs.len() < 2 {
-                // Ensure bandwidths exist; single band below Nyquist cannot infer spacing.
-                freqs.truncate(1);
-            }
-            freqs
+                .collect()
         }
         Some(0) => {
             return Err(SonaraError::InvalidParameter {
@@ -1065,7 +1088,10 @@ pub fn logfrequency(
                 reason: "must be > 0".into(),
             });
         }
-        Some(n) => (0..n).map(|k| f_min * (k as f64 / bpo).exp2()).collect(),
+        Some(n) => {
+            check_size(&[("n_bins", n), columns])?;
+            (0..n).map(|k| f_min * (k as f64 / bpo).exp2()).collect()
+        }
     };
 
     let f_in = fft_frequencies_f64(f64::from(sr), n_fft);
@@ -1083,7 +1109,7 @@ pub fn logfrequency(
 ///
 /// Returns [`SonaraError::InvalidParameter`] if `sr <= 0` or non-finite, `n_fft < 2`,
 /// `n_pitches == 0`, `bins_per_octave == 0`, `fmin <= 0` or non-finite, `tuning` is non-finite,
-/// custom interval ratios are invalid, or `norm` is invalid.
+/// custom interval ratios are invalid, `norm` is invalid, or the bank would be absurdly large.
 #[allow(clippy::too_many_arguments)]
 pub fn pitch_filterbank(
     sr: Float,
@@ -1114,6 +1140,7 @@ pub fn pitch_filterbank(
             reason: "must be > 0".into(),
         });
     }
+    check_size(&[("n_pitches", n_pitches), ("n_fft", 1 + n_fft / 2)])?;
 
     let fmin_f64 = match fmin {
         Some(v) => {
@@ -1172,9 +1199,8 @@ fn normalize_columns_lp_f64(mat: &mut Array2<f64>, p: f64) {
                 .powf(1.0 / p)
         };
         if col_norm > 0.0 {
-            let inv = 1.0 / col_norm;
             for i in 0..n_rows {
-                mat[(i, j)] *= inv;
+                mat[(i, j)] /= col_norm;
             }
         }
     }
@@ -1228,6 +1254,11 @@ fn dct_residual_basis_f64(n_features: usize, n_residual: usize, norm: Option<f64
     res
 }
 
+/// Most steps, harmonics of all pitches times FFT bins, `pitch_basis` takes for its default
+/// harmonics: about 15 s. The number is ours; 252 pitches from C1, 36 per octave, at 96 kHz with an
+/// FFT of 131072 need under a third of it, measured 4.5 s.
+const MAX_HARMONIC_STEPS: f64 = 17_179_869_184.0;
+
 /// Build a pitch-informed NMF spectral template basis `(1 + n_fft/2, n_pitches + n_residual)`.
 ///
 /// Combines additive harmonic comb templates (`w_m = 1 / m` over strict half-bin width
@@ -1243,7 +1274,8 @@ fn dct_residual_basis_f64(n_features: usize, n_residual: usize, norm: Option<f64
 /// Returns [`SonaraError::InvalidParameter`] if `sr <= 0` or non-finite, `n_fft < 2`,
 /// `n_pitches == 0`, `bins_per_octave == 0`, `fmin <= 0` or non-finite, `tuning` is non-finite,
 /// `harmonics` / `harmonic_weights` have mismatched or invalid values, `residual` has wrong
-/// row count or negative/non-finite entries, `offset < 0` or non-finite, or `norm` is invalid.
+/// row count or negative/non-finite entries, `offset < 0` or non-finite, `norm` is invalid, the
+/// matrix would be absurdly large, or the lowest pitch lies so low that its harmonics never end.
 #[allow(clippy::too_many_arguments)]
 pub fn pitch_basis(
     sr: Float,
@@ -1375,9 +1407,41 @@ pub fn pitch_basis(
         }
     };
 
+    let (columns, n_columns) = if n_residual > n_pitches {
+        ("n_residual", n_residual)
+    } else {
+        ("n_pitches", n_pitches)
+    };
+    check_size(&[("n_fft", n_fft), (columns, n_columns)])?;
     let f_in = fft_frequencies_f64(f64::from(sr), n_fft);
     let n_freq = f_in.len();
     let f_top = f_in[n_freq - 1];
+
+    let bpo = bins_per_octave as f64;
+    let tol = (1.0 / (2.0 * bpo)).exp2() - 1.0;
+    let fundamental = |j: usize| fmin_f64 * ((j as f64 + f64::from(tuning)) / bpo).exp2();
+    let n_harmonics = |f0: f64| (f_top / ((1.0 - tol) * f0)).floor().max(1.0);
+
+    if custom_harmonics.is_none() {
+        let total: f64 = (0..n_pitches).map(|j| n_harmonics(fundamental(j))).sum();
+        if total * n_freq as f64 > MAX_HARMONIC_STEPS {
+            let (param, _) = [
+                ("fmin", f_top / fmin_f64),
+                ("tuning", (-f64::from(tuning) / bpo).exp2()),
+                ("n_fft", n_freq as f64),
+            ]
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .expect("not empty");
+            return Err(SonaraError::InvalidParameter {
+                param,
+                reason: format!(
+                    "the harmonics from {:e} to {f_top} Hz at {n_freq} FFT bins would take too long",
+                    fundamental(0)
+                ),
+            });
+        }
+    }
 
     let res_f64: Array2<f64> = match residual {
         Some(r_mat) => {
@@ -1407,16 +1471,13 @@ pub fn pitch_basis(
     let total_cols = n_pitches + n_res_cols;
     let mut w_full = Array2::<f64>::zeros((n_freq, total_cols));
 
-    let bpo = bins_per_octave as f64;
-    let tol = (1.0 / (2.0 * bpo)).exp2() - 1.0;
-
     for j in 0..n_pitches {
-        let f0 = fmin_f64 * ((j as f64 + f64::from(tuning)) / bpo).exp2();
+        let f0 = fundamental(j);
         let default_pairs: Vec<(f64, f64)>;
         let pairs: &[(f64, f64)] = match &custom_harmonics {
             Some(p) => p.as_slice(),
             None => {
-                let max_h = ((f_top / ((1.0 - tol) * f0)).floor() as usize).max(1);
+                let max_h = n_harmonics(f0) as usize;
                 default_pairs = (1..=max_h)
                     .map(|m| (m as f64, 1.0 / m as f64))
                     .collect();
@@ -1531,8 +1592,9 @@ pub fn semitone_filterbank(
     };
 
     let tune_scale = (f64::from(tuning) / 12.0).exp2();
-    let mut bank = Vec::with_capacity(n_bands);
-    let mut rates = Vec::with_capacity(n_bands);
+    // Not `with_capacity(n_bands)`: too many bands end at the Nyquist check of the design.
+    let mut bank = Vec::new();
+    let mut rates = Vec::new();
 
     for k in 0..n_bands {
         let fc_nom = base_fmin * (k as f64 / 12.0).exp2();
@@ -1861,6 +1923,7 @@ mod tests {
         assert!(pitch_to_chroma(84, 12, 12, Some(-10.0), 0).is_err());
         assert!(pitch_to_chroma(84, 12, 12, Some(Float::NAN), 0).is_err());
         assert!(pitch_to_chroma(84, 12, 12, Some(Float::INFINITY), 0).is_err());
+        assert!(pitch_to_chroma(1 << 62, 12, 12, None, 0).is_err());
     }
 
     #[test]
@@ -1888,6 +1951,8 @@ mod tests {
         let (_, rates_m) = semitone_filterbank(None, 85, -0.5).unwrap();
         assert_eq!(rates_m[36], 4410);
         assert_eq!(rates_m[70], 22050);
+
+        assert!(semitone_filterbank(None, 1 << 60, 0.0).is_err());
     }
 
     #[test]
@@ -1964,6 +2029,25 @@ mod tests {
             .filter(|r| r.iter().all(|&v| v == 0.0))
             .count();
         assert_eq!(zero_rows, 32);
+    }
+
+    #[test]
+    fn test_gaussian_filterbank_with_lp_norm_is_finite() {
+        // Row 112 lies so far from every FFT bin that its norm is subnormal.
+        for p in [1.0, 2.0, f64::INFINITY] {
+            let fb = logfrequency(
+                22050.0,
+                2048,
+                Some(200),
+                12,
+                Some(110.0),
+                0.0,
+                FilterBankWindow::Gaussian,
+                FilterBankNorm::Lp(p),
+            )
+            .unwrap();
+            assert!(fb.iter().all(|v| v.is_finite()), "p = {p}");
+        }
     }
 
     #[test]
@@ -2170,5 +2254,25 @@ mod tests {
             Some(2.0),
         )
         .is_err());
+
+        // Pitches so low that their harmonics would take forever; C1 with a short FFT is none.
+        let low = |n_fft, fmin, tuning| {
+            let window = FilterBankWindow::Triangle;
+            pitch_basis(
+                22050.0, n_fft, 84, fmin, 12, tuning, None, None, window, 5, None, 1e-4, Some(2.0),
+            )
+        };
+        assert!(low(256, None, 0.0).is_ok());
+        for (fmin, tuning, name) in [
+            (Some(1e-3), 0.0, "fmin"),
+            (Some(1e-30), 0.0, "fmin"),
+            (None, -600.0, "tuning"),
+        ] {
+            let error = low(2048, fmin, tuning).unwrap_err();
+            assert!(
+                matches!(error, SonaraError::InvalidParameter { param, .. } if param == name),
+                "{error}"
+            );
+        }
     }
 }

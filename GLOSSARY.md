@@ -246,8 +246,12 @@ A time-frequency representation whose rows correspond to discrete musical pitche
 _Avoid_: note spectrogram, chroma spectrogram
 
 **Interval system**:
-The tuning law that defines the pitch ratios within one octave, such as equal temperament, Pythagorean tuning, or p-limit just intonation.
-_Avoid_: scale (ambiguous with musical mode or amplitude scaling), temperament (excludes just intonation)
+The rule that defines the pitch ratios within one octave, such as equal temperament, Pythagorean tuning, or p-limit just intonation.
+_Avoid_: scale (ambiguous with musical mode or amplitude scaling), temperament (excludes just intonation), tuning (on its own)
+
+**Tuning offset**:
+How far the pitch of a track, or of a grid laid over it, lies from A4 = 440 Hz. A record gives it in cents; a toolbox function takes it in fractions of one grid step.
+_Avoid_: tuning (without saying which unit), interval system
 
 **Pitch template**:
 A spectral profile for one musical pitch, modeling its fundamental and harmonic overtones across frequency bins.

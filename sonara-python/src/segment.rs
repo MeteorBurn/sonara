@@ -40,7 +40,7 @@ fn parse_boundary_mode(boundary: &str, fillvalue: f32) -> PyResult<rs::BoundaryM
     }
 }
 
-fn parse_metric(metric: &str) -> PyResult<rs::DistanceMetric> {
+pub(crate) fn parse_metric(metric: &str) -> PyResult<rs::DistanceMetric> {
     match metric.trim().to_ascii_lowercase().as_str() {
         "euclidean" => Ok(rs::DistanceMetric::Euclidean),
         "sqeuclidean" => Ok(rs::DistanceMetric::SqEuclidean),
