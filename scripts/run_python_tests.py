@@ -24,6 +24,7 @@ STANDARD_TESTS = (
     "test_loudness",
     "test_native_dynamics",
     "test_misc_features",
+    "test_repet_foreground",
     "test_augment",
     "test_bindings",
     "test_toolbox_arguments",

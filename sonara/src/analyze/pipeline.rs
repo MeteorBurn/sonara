@@ -143,6 +143,7 @@ pub(crate) fn analyze_signal_inner(
         tuning_frames,
         dissonance_frames,
         hpss_percussive_ratio,
+        repet_foreground_ratio,
         band_power,
         percussive_power,
     } = frame_pass(y_raw, sr, &tables, config, extended, frame_chunk);
@@ -773,6 +774,7 @@ pub(crate) fn analyze_signal_inner(
         tuning_offset_cents,
         tuning_confidence,
         hpss_percussive_ratio,
+        repet_foreground_ratio,
         tempo_curve,
         tempo_variability,
         time_signature,

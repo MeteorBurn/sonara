@@ -153,6 +153,8 @@ pub(crate) fn result_to_dict<'py>(py: Python<'py>, r: &rs::TrackAnalysis) -> PyR
         // abstention: silence reads 0.0, so the key is present exactly when
         // the feature ran.
         ("hpss_percussive_ratio", r.hpss_percussive_ratio),
+        // REPET-SIM foreground share: opt-in, travels with `repet_foreground`.
+        ("repet_foreground_ratio", r.repet_foreground_ratio),
     ] {
         if let Some(v) = value {
             d.set_item(key, v)?;
@@ -769,6 +771,7 @@ pub(crate) fn analysis_from_dict(cached: &Bound<'_, PyDict>) -> PyResult<rs::Tra
         tuning_offset_cents: opt_field!(cached, "tuning_offset_cents", f32, "a float or None"),
         tuning_confidence: opt_field!(cached, "tuning_confidence", f32, "a float"),
         hpss_percussive_ratio: opt_field!(cached, "hpss_percussive_ratio", f32, "a float"),
+        repet_foreground_ratio: opt_field!(cached, "repet_foreground_ratio", f32, "a float"),
         tempo_curve: opt_field!(cached, "tempo_curve", Vec<f32>, "a list of floats"),
         tempo_variability: opt_field!(cached, "tempo_variability", f32, "a float"),
         time_signature: opt_field!(cached, "time_signature", String, "a string"),

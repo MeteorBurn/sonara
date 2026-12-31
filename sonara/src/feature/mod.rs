@@ -8,6 +8,7 @@ pub mod inverse;
 pub(crate) mod mel_bands;
 pub(crate) mod mfcc;
 pub(crate) mod psychoacoustics;
+pub(crate) mod repet;
 pub mod rhythm;
 pub(crate) mod rhythm_levels;
 pub(crate) mod roughness;

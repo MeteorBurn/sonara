@@ -16,6 +16,7 @@ use crate::feature::frame_basics::{
     frame_bandwidth_rolloff_flatness, frame_power_mag_centroid, frame_rms, FrameSpectralBasics,
 };
 use crate::feature::hpss::{hpss_kernel, hpss_median, HpssStream};
+use crate::feature::repet::RepetStream;
 use crate::feature::spectral_shape::{
     spectral_shape_decrease, spectral_shape_moments, spectral_shape_octave_bands,
     spectral_shape_slope_with_scratch,
@@ -51,6 +52,8 @@ struct FrameResult {
     /// `(|X|, its median over frequency)` for `hpss`, `bar_levels` and `structure`; `None`
     /// when unwanted.
     hpss: Option<(Vec<Float>, Vec<Float>)>,
+    /// Magnitude column `|X|` for `repet_foreground`; `None` when unwanted.
+    repet: Option<Vec<Float>>,
     /// Σ|X|² of the low, mid and high band for `bar_levels` and `structure`; zeros when
     /// unwanted.
     band_power: [f64; 3],
@@ -82,6 +85,7 @@ pub(crate) struct FramePass {
     /// Per frame; empty without `dissonance`.
     pub(crate) dissonance_frames: Vec<Float>,
     pub(crate) hpss_percussive_ratio: Option<Float>,
+    pub(crate) repet_foreground_ratio: Option<Float>,
     /// Per frame, Σ|X|² of the low, mid and high band; empty without `bar_levels` and `structure`.
     pub(crate) band_power: Vec<[f64; 3]>,
     /// Per frame, Σp² of the percussive part; empty without `bar_levels` and `structure`.
@@ -173,6 +177,9 @@ pub(crate) fn frame_pass(
     let wants_hpss = config.wants("hpss") || wants_bar_power;
     let (hpss_frames, hpss_bins) = hpss_kernel(sr, n_fft, hop_length);
     let mut hpss_stream = wants_hpss.then(|| HpssStream::new(n_bins, n_frames, hpss_frames));
+    let wants_repet = config.wants("repet_foreground");
+    let mut repet_stream =
+        wants_repet.then(|| RepetStream::new(sr, n_fft, hop_length, n_bins, n_frames));
 
     let freqs_raw = tables.freqs.as_slice().unwrap();
 
@@ -393,6 +400,8 @@ pub(crate) fn frame_pass(
                 let percussive = hpss_median(&scratch.mag_col, hpss_bins);
                 (scratch.mag_col.clone(), percussive)
             }),
+            // Reuse `hpss`'s cloned magnitude column when both features run.
+            repet: (wants_repet && !wants_hpss).then(|| scratch.mag_col.clone()),
             band_power,
         }
     };
@@ -472,6 +481,15 @@ pub(crate) fn frame_pass(
             let scratch = seq_scratch.as_mut().expect("sequential scratch initialized");
             (base..end).map(|t| compute_frame(scratch, t)).collect()
         };
+        if let Some(stream) = repet_stream.as_mut() {
+            for f in &mut frame_results {
+                if let Some((mag, _)) = f.hpss.as_ref() {
+                    stream.push_frame(mag);
+                } else if let Some(mag) = f.repet.take() {
+                    stream.push_frame(&mag);
+                }
+            }
+        }
         // The median over time looks ahead: the stream holds each frame back
         // until its window is complete, across chunks and at the track's end.
         if let Some(stream) = hpss_stream.as_mut() {
@@ -513,6 +531,7 @@ pub(crate) fn frame_pass(
     let hpss_percussive_ratio = hpss_stream
         .filter(|_| config.wants("hpss"))
         .map(|stream| stream.ratio());
+    let repet_foreground_ratio = repet_stream.and_then(RepetStream::finish);
 
     FramePass {
         n_frames,
@@ -537,6 +556,7 @@ pub(crate) fn frame_pass(
         tuning_frames,
         dissonance_frames,
         hpss_percussive_ratio,
+        repet_foreground_ratio,
         band_power,
         percussive_power,
     }

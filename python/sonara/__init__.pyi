@@ -677,6 +677,20 @@ def feature_dependencies() -> List[Dict[str, Union[str, bool, List[str]]]]: ...
 #                          abstention and no confidence, so key freshness on
 #                          the presence of this key
 
+# --- repet_foreground --- features=["repet_foreground"] (opt-in: full mode or an explicit request)
+# Non-repeating foreground share via REPET-SIM (Rafii & Pardo 2012/2013) with
+# Wiener soft masking (power=2, margin=1; Fitzgerald 2012) on the main-pass
+# STFT magnitudes above 200 Hz, pooled into ~0.232 s columns with ±2.0 s
+# self-exclusion and k=10 nearest cosine neighbors aggregated by median.
+#   repet_foreground_ratio float, 0..1 — share of non-repeating foreground
+#                          spectral energy above 200 Hz. Near 0 on exact
+#                          repeated loops, digital silence, constant DC, and
+#                          stationary broadband noise; rises with vocals,
+#                          solos, and non-repeating leads (on MUSDB18-HQ test,
+#                          median 0.156 on full mixes vs 0.085 on vocal-free
+#                          accompaniments). Absent when audio is too short to
+#                          form the neighborhood pool (~6.5 s).
+
 # --- rhythm_levels --- features=["rhythm_levels"] (also playlist/full modes)
 # Strength of the metrical levels next to the beat, from the autocorrelation
 # of the onset envelope the tempo is estimated from. Computed in the main pass,

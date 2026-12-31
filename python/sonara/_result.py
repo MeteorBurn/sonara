@@ -79,6 +79,8 @@ class TrackAnalysis(dict):
             rhythm.append(("Rhythm levels", _fmt_decided(levels, self["rhythm_level_confidence"])))
         if "hpss_percussive_ratio" in self:
             rhythm.append(("Percussive share", f"{self['hpss_percussive_ratio']:.0%}"))
+        if "repet_foreground_ratio" in self:
+            rhythm.append(("Foreground share", f"{self['repet_foreground_ratio']:.0%}"))
         # --- silence ---
         if "leading_silence_sec" in self or "trailing_silence_sec" in self:
             lead = self.get("leading_silence_sec", 0.0)

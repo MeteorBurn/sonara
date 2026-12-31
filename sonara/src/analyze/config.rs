@@ -40,6 +40,7 @@ pub struct AnalysisConfig {
     /// **Opt-in (Full mode or explicit request):**
     /// `beatgrid` (exact beat times, grid offset, downbeats, grid stability),
     /// `hpss` (percussive share of the energy),
+    /// `repet_foreground` (non-repeating foreground energy share above 200 Hz),
     /// `structure` (segments, intro/outro),
     /// `bar_levels` (level of three bands and of the percussive sound in every bar),
     /// `embedding` (similarity vector; auto-pulls the features it is built from),

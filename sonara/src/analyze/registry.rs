@@ -171,6 +171,8 @@ const FEATURE_REGISTRY: &[FeatureSpec] = &[
     feature("beatgrid", true, true, false, C, &[]),
     // Reads the magnitude column every pass computes, so no extended pass.
     feature("hpss", false, true, false, C, &[]),
+    // Pooled REPET-SIM (>= 200 Hz) reads the same main-pass magnitude column.
+    feature("repet_foreground", false, true, false, C, &[]),
     // Reads the onset envelope and the tempo every pass computes.
     feature("rhythm_levels", false, false, false, C, &[]),
     feature("structure", true, true, false, C, &[]),
@@ -357,6 +359,7 @@ mod tests {
             "time_signature",
             "beatgrid",
             "hpss",
+            "repet_foreground",
             "rhythm_levels",
             "structure",
             "bar_levels",
@@ -447,6 +450,9 @@ mod tests {
         assert!(!dep_of("bpm").needs_extended);
         assert!(dep_of("beatgrid").opt_in_only && dep_of("beatgrid").needs_extended);
         assert!(dep_of("hpss").opt_in_only && !dep_of("hpss").needs_extended);
+        assert!(
+            dep_of("repet_foreground").opt_in_only && !dep_of("repet_foreground").needs_extended
+        );
         assert!(
             !dep_of("rhythm_levels").opt_in_only
                 && !dep_of("rhythm_levels").needs_extended

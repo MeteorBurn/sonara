@@ -444,6 +444,19 @@ pub struct TrackAnalysis {
     pub hpss_percussive_ratio: Option<Float>,
     // --- end hpss ---
 
+    // --- repet_foreground ---
+    // Opt-in (Full mode or features=["repet_foreground"]); `None` otherwise.
+    // REPET-SIM (Rafii & Pardo 2012/2013) with Wiener soft masking (power = 2,
+    // margin = 1; Fitzgerald 2012) on the main-pass STFT magnitudes above 200 Hz,
+    // pooled into ~0.232 s columns with ±2.0 s self-exclusion and k = 10 nearest
+    // cosine neighbors aggregated by median.
+    /// Dimensionless, `[0, 1]`: share of non-repeating foreground spectral energy
+    /// above 200 Hz. Near `0.0` on exact repeated loops, digital silence, constant
+    /// DC, and stationary broadband noise; rises with vocals, solos, and non-repeating
+    /// leads. `None` when the audio is too short to form the neighborhood pool (~6.5 s).
+    pub repet_foreground_ratio: Option<Float>,
+    // --- end repet_foreground ---
+
     // -- Rhythm (extended or full) --
     /// Local BPM per inter-beat interval (median-smoothed): value `i` covers
     /// the span between `beats[i]` and `beats[i+1]`

@@ -339,6 +339,7 @@ pub(crate) fn merge_feature_fields(out: &mut TrackAnalysis, fresh: &TrackAnalysi
             out.grid_stability = fresh.grid_stability;
         }
         "hpss" => out.hpss_percussive_ratio = fresh.hpss_percussive_ratio,
+        "repet_foreground" => out.repet_foreground_ratio = fresh.repet_foreground_ratio,
         "rhythm_levels" => {
             out.rhythm_level_double_ratio = fresh.rhythm_level_double_ratio;
             out.rhythm_level_one_and_half_ratio = fresh.rhythm_level_one_and_half_ratio;

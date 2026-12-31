@@ -397,6 +397,7 @@ fn test_full_mode_computes_every_feature() {
     assert!(r.fingerprint.is_some(), "fingerprint");
     assert!(r.true_peak_db.is_some(), "loudness");
     assert!(r.hpss_percussive_ratio.is_some(), "hpss");
+    assert!(r.repet_foreground_ratio.is_some(), "repet_foreground");
     assert!(r.rhythm_level_confidence.is_some(), "rhythm_levels");
     // A mode-driven run records no feature list.
     assert!(r.provenance.requested_features.is_none());
@@ -405,10 +406,25 @@ fn test_full_mode_computes_every_feature() {
     let p = analyze_signal(y.view(), SR, &playlist()).unwrap();
     assert!(p.rhythm_level_confidence.is_some());
     assert!(p.hpss_percussive_ratio.is_none());
-    assert!(analyze_signal(y.view(), SR, &compact())
-        .unwrap()
-        .rhythm_level_confidence
-        .is_none());
+    assert!(p.repet_foreground_ratio.is_none());
+    let c = analyze_signal(y.view(), SR, &compact()).unwrap();
+    assert!(c.rhythm_level_confidence.is_none());
+    assert!(c.repet_foreground_ratio.is_none());
+}
+
+#[test]
+fn test_repet_foreground_opt_in_and_augment() {
+    let y = sine(440.0, SR, 15.0);
+    let full_rec = analyze_signal(y.view(), SR, &full()).unwrap();
+    let alone = analyze_signal(y.view(), SR, &feature_config(&["repet_foreground"])).unwrap();
+    assert_eq!(alone.repet_foreground_ratio, full_rec.repet_foreground_ratio);
+    assert!(alone.hpss_percussive_ratio.is_none());
+    assert!(alone.bar_low_db.is_none());
+
+    let mut compact_rec = analyze_signal(y.view(), SR, &compact()).unwrap();
+    assert!(compact_rec.repet_foreground_ratio.is_none());
+    crate::analyze::augment::merge_feature_fields(&mut compact_rec, &alone, "repet_foreground");
+    assert_eq!(compact_rec.repet_foreground_ratio, full_rec.repet_foreground_ratio);
 }
 
 // Full turns psychoacoustics on without a feature list.

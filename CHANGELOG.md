@@ -4,10 +4,14 @@ All notable changes to sonara are documented in this file.
 
 ## [Unreleased]
 
-In track analysis only `key_confidence` changes. Everything else below is about
-toolbox functions.
+In track analysis `key_confidence` changes and opt-in `repet_foreground` is
+added. Everything else below is about toolbox functions.
 
 ### Added
+
+- **REPET-SIM foreground share (`repet_foreground`):** opt-in track analysis
+  feature yielding `repet_foreground_ratio` (`0..1`), the Wiener-masked share
+  of non-repeating foreground spectral energy above 200 Hz.
 
 - **Chroma and tonal space:** `chroma_cqt`, `chroma_cens`, `chroma_vqt`,
   `tonnetz` and `pitch_to_chroma`. `cqt` and `vqt` take `tuning`, in fractions
