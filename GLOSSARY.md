@@ -284,3 +284,11 @@ _Avoid_: mean-square power, band RMS
 **Nearest-neighbor filter**:
 A spectrogram filter that replaces each frame by aggregating the similar frames selected by a recurrence matrix, including the frame itself only when the matrix links it.
 _Avoid_: REPET-SIM (the full separation method with minimum masking), temporal smoothing
+
+**Repeating background**:
+The recurring spectral pattern estimated for each pooled time slice from the median of its nearest non-adjacent neighbors in the same track.
+_Avoid_: accompaniment (in the stem-separation sense), rhythm section, backing track
+
+**Foreground share**:
+The share of spectral energy above 200 Hz that does not repeat across a track's other moments — such as vocals, solos, and non-repeating leads — separated from the repeating background by REPET-SIM with Wiener soft masking.
+_Avoid_: vocalness, voice share, melody ratio, percussive share
